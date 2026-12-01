@@ -6,7 +6,11 @@ const {
   DisconnectReason,
   normalizeMessageContent,
   getContentType,
+  fetchLatestWaWebVersion,
+  fetchLatestBaileysVersion, // fallback only
+  Browsers,
 } = require('@whiskeysockets/baileys');
+
 const qrcode = require('qrcode-terminal');
 const fs = require('fs');
 const path = require('path');
@@ -592,13 +596,24 @@ function tanganiPesan(m) {
 }
 
 // ========== KONEKSI ==========
-
+async function resolveVersion() {
+  try {
+    const live = await fetchLatestWaWebVersion();
+    if (live.isLatest) return live.version;
+  } catch (err) {
+    console.warn('fetchLatestWaWebVersion gagal, fallback ke fetchLatestBaileysVersion:', err.message);
+  }
+  const fallback = await fetchLatestBaileysVersion();
+  return fallback.version;
+}
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('auth_session');
+  const version = await resolveVersion();
 
   sock = makeWASocket({
     auth: state,
-    printQRInTerminal: true,
+    version, // tetap pakai fetchLatestWaWebVersion() yang sudah kamu pasang
+    browser: Browsers.ubuntu('Chrome'), // ganti dari macOS ke ubuntu
   });
 
   sock.ev.on('creds.update', saveCreds);

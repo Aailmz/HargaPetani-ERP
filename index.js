@@ -39,6 +39,8 @@ const AUTO_JEDA_DETIK = Number(process.env.AUTO_JEDA_DETIK ?? 20); // tunggu pen
 const AUTO_TUNGGU_MAKS_DETIK = 120; // setelah ini tidak ditunda lagi walau pengirim masih mengetik terus
 const AUTO_SEBELUM_DETIK = 60; // pesan pengantar sebelum datanya ikut jadi konteks
 const AUTO_MAKS_PER_JAM = parseInt(process.env.AUTO_MAKS_PER_JAM, 10) || 60; // batas pemeriksaan per grup, menjaga biaya
+// Grup yang sama sekali tidak dicatat dan tidak dibalas: nama grup atau JID (...@g.us), dipisah koma
+const GRUP_DIABAIKAN = new Set(String(process.env.GRUP_DIABAIKAN || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 const PERINTAH_SINGKAT = 25; // teks tag sependek ini dianggap perintah ("simpan"), bukan isi
 const TEKS_PENDEK = 60; // tag dengan teks sependek ini dianggap "simpan yang tadi"
 const MAX_LAMPIRAN_PER_DUMP = 8;
@@ -105,6 +107,13 @@ async function namaGrup(jid) {
   } catch {
     return c?.nama || null;
   }
+}
+
+async function grupDiabaikan(chatJid) {
+  if (!GRUP_DIABAIKAN.size) return false;
+  if (GRUP_DIABAIKAN.has(chatJid.toLowerCase())) return true;
+  const nama = await namaGrup(chatJid);
+  return !!nama && GRUP_DIABAIKAN.has(nama.trim().toLowerCase());
 }
 
 // ========== BUFFER PESAN GRUP (cuma di memori) ==========
@@ -492,7 +501,7 @@ function bolehPeriksa(riwayat, chatJid, maks) {
 
 async function prosesDiskusi(chatJid) {
   const terbuka = dump.dumpTerbuka(chatJid);
-  if (!terbuka.length) return;
+  if (!terbuka.length || (await grupDiabaikan(chatJid))) return;
 
   const awal = Math.min(...terbuka.map((e) => dump.awalDiskusiMs(e)));
   const terakhir = diskusiTerakhir.get(chatJid) || 0;
@@ -598,6 +607,7 @@ function konteksBalasan(items, chatJid) {
 }
 
 async function prosesOtomatis(chatJid, senderJid, sejak) {
+  if (await grupDiabaikan(chatJid)) return;
   // Dihitung di dalam antrian: pesan yang sudah diambil lewat tag sudah bertanda `dipakai`
   const semua = (buffers.get(chatJid) || []).filter(
     (x) => x.senderJid === senderJid && x.ts >= sejak && !x.dipakai && !x.dicek && x.info?.tipe !== 'voice' && (x.teks || x.info),
@@ -714,6 +724,7 @@ function tanganiPesan(m) {
   const kunciAntrian = isGrup ? chatJid : senderJid || chatJid;
   enqueue(kunciAntrian, async () => {
     try {
+      if (isGrup && (await grupDiabaikan(chatJid))) return;
       await prosesPesan({ m, content, chatJid, isGrup, senderJid, pengirimNama, ci, balasBot });
     } catch (err) {
       console.error('❌ Error proses pesan:', err);
@@ -767,7 +778,8 @@ async function startBot() {
       console.log(`Identitas bot: ${[...botNomor].join(', ')}`);
       console.log(`Salinan file dikirim ke owner: ${sync.ownerJid() || '(OWNER_JID belum diisi)'}`);
       console.log(`Google Sheets: ${sync.statusSheets()}`);
-      console.log(`Simpan otomatis di grup (tanpa tag): ${AUTO_SIMPAN ? 'aktif' : 'mati'}\n`);
+      console.log(`Simpan otomatis di grup (tanpa tag): ${AUTO_SIMPAN ? 'aktif' : 'mati'}`);
+      console.log(`Grup diabaikan: ${[...GRUP_DIABAIKAN].join(', ') || '(tidak ada)'}\n`);
       // siapkan tab Sheets sekarang (buat/rapikan/isi ulang bila perlu), tanpa menunggu dump pertama
       Promise.resolve(sync.siapkanSheetsAwal()).catch((err) => console.error('❌ Persiapan Sheets gagal:', err.message));
     }

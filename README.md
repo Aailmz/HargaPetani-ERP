@@ -63,6 +63,7 @@ DUMP_SHEETS=off                                    # opsional, matikan sync Shee
 AUTO_SIMPAN=off                                    # opsional, matikan simpan otomatis di grup (bawaan aktif)
 AUTO_JEDA_DETIK=20                                 # opsional, tunggu pengirim selesai sebelum diperiksa
 AUTO_MAKS_PER_JAM=60                               # opsional, batas pemeriksaan otomatis per grup per jam
+GRUP_DIABAIKAN=GET JOBS,Nama Grup Lain             # opsional, grup yang tidak dicatat dan tidak dibalas sama sekali (nama persis atau JID, dipisah koma)
 MAX_DUMP_PER_JAM=30                                # opsional
 MAX_FILE_MB=10                                     # opsional
 DISKUSI_MENIT=60                                   # opsional, lama bot menyimak obrolan setelah bertanya (0 = mati)

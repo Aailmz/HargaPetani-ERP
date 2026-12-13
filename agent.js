@@ -539,7 +539,8 @@ async function loopTool(messages, ctx, tools, maksIterasi) {
 
       let hasil;
       try {
-        const fn = EKSEKUTOR[nama];
+        // hanya tool yang memang ditawarkan di mode ini (mode otomatis/diskusi tidak boleh menghapus dsb)
+        const fn = tools.some((t) => t.function.name === nama) ? EKSEKUTOR[nama] : null;
         hasil = fn ? await fn(argumen, ctx) : { error: `Tool ${nama} tidak dikenali.` };
       } catch (err) {
         console.error(`❌ Error tool ${nama}:`, err.message);
@@ -620,6 +621,56 @@ async function jalankanAgent({ chatKey, chat, pengirim, isOwner, konten, riwayat
   };
 }
 
+// ========== MODE OTOMATIS (pesan grup tanpa tag) ==========
+
+const ATURAN_OTOMATIS = `MODE OTOMATIS (PENTING, mengalahkan aturan di atas kalau bertentangan):
+Pesan ini TIDAK men-tag kamu dan tidak ditujukan ke kamu. Tugasmu hanya memilah pesan grup: data kerja disimpan, obrolan dilewati.
+- DATA: isi yang layak jadi catatan, misalnya order atau PO, daftar barang dengan jumlah atau harga, nota, kwitansi, struk, invoice, bukti transfer, stok, daftar harga, laporan pengiriman atau penerimaan, komplain, serta dokumen atau foto bukti kerja (barang datang, pengiriman, kondisi lapangan).
+- OBROLAN: sapaan, candaan, meme atau foto santai, tanya jawab ringan, koordinasi sesaat ("otw 5 menit lagi", "sudah sampai mana?", "oke siap"), pertanyaan yang belum berisi data.
+- Kalau itu obrolan, atau kamu ragu apakah itu data, jawab persis [DIAM] tanpa memanggil tool. Lebih baik melewatkan daripada mengisi catatan dengan basa-basi.
+- Kalau itu data, panggil simpan_data (atau lanjutkan_data kalau ada blok SUDAH TERSIMPAN dan ini kelanjutannya). Pesan obrolan yang ikut terbawa jangan dimasukkan sebagai isi data.
+- JANGAN bertanya dan jangan membalas. Aturan "tanya dulu" tidak berlaku. Kalau jelas data tetapi ada yang meragukan, tetap simpan dan tulis keraguannya di perlu_konfirmasi.`;
+
+/**
+ * Menilai pesan grup yang tidak ditujukan ke bot: disimpan kalau data, dilewati kalau obrolan.
+ * Tidak menyentuh konten tertunda milik chat, dan tidak pernah menghasilkan balasan.
+ * @param {{chat:{jid:string,isGrup:boolean,grupNama?:string}, pengirim:{jid:string,nama?:string}, konten:object, terbuka?:object[]}} p
+ */
+async function jalankanOtomatis({ chat, pengirim, konten, terbuka = [] }) {
+  const ctx = {
+    chat,
+    pengirim,
+    isOwner: false,
+    konten: { ...konten, lampiran: konten.lampiran.map((l, i) => ({ ...l, idx: i + 1 })) },
+    pending: null,
+    sudahAda: dump.cariEntriByPesan(chat.jid, konten.pesanIds),
+    rujukan: [],
+    adaTool: false,
+    entriBaru: [],
+    entriDiubah: [],
+    entriLanjut: [],
+    teksSudahDicatat: false,
+    filesUntukDikirim: [],
+  };
+
+  // jawaban atas pertanyaan terbuka diurus mode diskusi, jangan sampai jadi dump baru
+  const catatanTerbuka = terbuka.length
+    ? `\n- Data berikut masih punya pertanyaan terbuka: ${terbuka.map((e) => `${dump.formatId(e.id)} (${dump.daftarKonfirmasi(e.data).join(' / ')})`).join('; ')}. Kalau pesan ini hanya menjawab atau mengomentari pertanyaan itu, jawab [DIAM], karena ditangani terpisah.`
+    : '';
+
+  const pesanUser = buatPesanUser(ctx);
+  const messages = [
+    { role: 'system', content: `${buatSystemPrompt(ctx)}\n\n${ATURAN_OTOMATIS}${catatanTerbuka}` },
+    { role: 'user', content: pesanUser.lengkap },
+  ];
+  const tools = TOOLS.filter((t) => ['simpan_data', 'lanjutkan_data'].includes(t.function.name));
+  const { error } = await loopTool(messages, ctx, tools, 4);
+
+  for (const l of ctx.konten.lampiran) if (!l.dipakai) hapusFile(l.path);
+
+  return { error, entriBaru: ctx.entriBaru, entriDiubah: ctx.entriDiubah, entriLanjut: ctx.entriLanjut, teksUser: pesanUser.ringkas };
+}
+
 // ========== MODE DISKUSI (menyimak obrolan grup setelah bot bertanya) ==========
 
 const PROMPT_DISKUSI = `Kamu pencatat data tim "Harga Petani" dan sedang menyimak obrolan grup setelah kamu mengajukan pertanyaan konfirmasi tentang data yang tersimpan. Tidak ada yang men-tag kamu, kamu hanya ikut menyimak.
@@ -695,4 +746,4 @@ async function jalankanDiskusi({ chat, dumps, pesan }) {
   return { balasan: balasan || null, tanya: false, error, entriDiubah: ctx.entriDiubah, teksUser: ringkasPesanBaru };
 }
 
-module.exports = { jalankanAgent, jalankanDiskusi };
+module.exports = { jalankanAgent, jalankanOtomatis, jalankanDiskusi };

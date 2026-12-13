@@ -6,7 +6,8 @@ Versi ERP sebelumnya (SO, DO, invoice, PO) ada di git history, commit `a56cf4f`.
 
 ## Cara pakai
 
-- **Grup**: tag bot, atau balas pesan bot. Selain itu bot diam.
+- **Grup, simpan otomatis (tanpa tag):** pesan yang berisi data (order, nota, daftar harga, foto bukti kerja, PDF, Excel, dll) langsung disimpan ke database dan Sheets, ditandai reaksi ✅. Obrolan dilewati tanpa balasan. Beberapa pesan beruntun dari orang yang sama digabung (ditunggu ~20 detik). Kartu baru dikirim kalau ada yang perlu dikonfirmasi. Penilaian data atau obrolan dilakukan model, jadi bisa meleset: kalau terlewat, tag bot; kalau salah simpan, balas pesannya sambil tag bot dan bilang "hapus". Voice note dan video tidak disimpan otomatis. Teks pendek tanpa angka tidak diperiksa. Matikan dengan `AUTO_SIMPAN=off`.
+- **Grup, lewat tag:** tag bot, atau balas pesan bot. Bot hanya membalas obrolan kalau dipanggil begini.
   - `@bot` + teks/foto/file: langsung disimpan.
   - Kirim beberapa foto/pesan, lalu `@bot simpan`: pesan terbaru dari pengirim yang sama (maksimal 5 menit, 8 pesan) ikut disimpan sebagai satu dump.
   - Reply ke pesan orang lain sambil tag bot: pesan itu yang disimpan, **beserta seluruh thread-nya**. Balasan teks maupun voice note dari siapa pun (tanpa tag) ikut jadi konteks, diurutkan sesuai waktu dengan penanda siapa membalas siapa. Kalau reply-nya hanya berisi tag, artinya "catat ini".
@@ -17,7 +18,7 @@ Versi ERP sebelumnya (SO, DO, invoice, PO) ada di git history, commit `a56cf4f`.
 - Koreksi: "bukan, ini tagihan supplier", "hapus DUMP-0042", "ubah total jadi 500rb".
 - **Hal yang meragukan** (misal total tidak sama dengan qty x harga, satuan harga tidak jelas): bot tetap menyimpan datanya apa adanya, tapi menaruh pertanyaannya di daftar *Perlu dikonfirmasi*. Kartu menampilkannya dengan ajakan "Balas pesan ini", dan di Sheets statusnya jadi `Perlu konfirmasi` (bisa difilter).
 - **Menjawab/mengoreksi:** *balas (reply) kartu bot itu*, siapa pun orangnya, tanpa perlu tag. Bot tahu kartu itu milik dump yang mana, menerapkan koreksinya, dan menghapus poin yang sudah terjawab. Teks asli tidak pernah ditimpa: koreksi dicatat terpisah di teks asli (`--- Koreksi <waktu> oleh <nama> ---`). Alternatif: tag bot dan sebut ID-nya, misal `@bot DUMP-0007: 10 pack = 50 pcs, 1 pcs 8000`.
-- **Menyimak diskusi (otomatis, tanpa tag):** setelah bot mengajukan pertanyaan konfirmasi di grup, bot ikut menyimak obrolan grup selama `DISKUSI_MENIT` menit (bawaan 60). Obrolan dikumpulkan sampai reda ~20 detik, lalu model menilai apakah itu menjawab pertanyaan terbuka. Hanya kalau jelas dan cukup, data diperbarui dan bot melapor sekali dengan kartu. Obrolan yang tidak nyambung dibiarkan, dan selama orang masih berdiskusi bot menunggu. Kalau obrolan tampak menuju kesimpulan (ada yang menyimpulkan atau sepakat) tetapi hasilnya masih ambigu atau bertentangan, bot **bertanya satu kali** di grup dengan pertanyaan spesifik yang menyebut ID-nya, dan balasan atas pertanyaan itu langsung diterapkan ke dump yang benar. Pertanyaan dibatasi satu per `DISKUSI_TANYA_JEDA_MENIT` menit per grup. Jawaban dari beberapa orang digabung. Kutipan obrolan yang dipakai dicatat di log koreksi; obrolan lain tidak disimpan. Begitu semua pertanyaan terjawab, bot berhenti menyimak. **Di luar jendela itu, atau di grup yang tidak punya pertanyaan terbuka, bot tidak membaca obrolan sama sekali.** Batas 20 pemeriksaan per grup per jam menjaga biaya. Matikan dengan `DISKUSI_MENIT=0`.
+- **Menyimak diskusi (otomatis, tanpa tag):** setelah bot mengajukan pertanyaan konfirmasi di grup, bot ikut menyimak obrolan grup selama `DISKUSI_MENIT` menit (bawaan 60). Obrolan dikumpulkan sampai reda ~20 detik, lalu model menilai apakah itu menjawab pertanyaan terbuka. Hanya kalau jelas dan cukup, data diperbarui dan bot melapor sekali dengan kartu. Obrolan yang tidak nyambung dibiarkan, dan selama orang masih berdiskusi bot menunggu. Kalau obrolan tampak menuju kesimpulan (ada yang menyimpulkan atau sepakat) tetapi hasilnya masih ambigu atau bertentangan, bot **bertanya satu kali** di grup dengan pertanyaan spesifik yang menyebut ID-nya, dan balasan atas pertanyaan itu langsung diterapkan ke dump yang benar. Pertanyaan dibatasi satu per `DISKUSI_TANYA_JEDA_MENIT` menit per grup. Jawaban dari beberapa orang digabung. Kutipan obrolan yang dipakai dicatat di log koreksi; obrolan lain tidak disimpan. Begitu semua pertanyaan terjawab, bot berhenti menyimak. Di luar jendela itu, atau di grup yang tidak punya pertanyaan terbuka, obrolan hanya diperiksa oleh simpan otomatis (kalau aktif). Batas 20 pemeriksaan per grup per jam menjaga biaya. Matikan dengan `DISKUSI_MENIT=0`.
 - `@bot rekap` / `@bot rekap nota belanja json`: kirim file CSV/JSON. `@bot ada jenis apa aja`, `@bot cari cabe`.
 
 ## Penyimpanan
@@ -59,6 +60,9 @@ GOOGLE_SERVICE_ACCOUNT_PATH=credentials/xxx.json   # opsional
 GOOGLE_SPREADSHEET_ID=...                          # opsional
 DUMP_SHEET_TAB=Dump                                # opsional
 DUMP_SHEETS=off                                    # opsional, matikan sync Sheets
+AUTO_SIMPAN=off                                    # opsional, matikan simpan otomatis di grup (bawaan aktif)
+AUTO_JEDA_DETIK=20                                 # opsional, tunggu pengirim selesai sebelum diperiksa
+AUTO_MAKS_PER_JAM=60                               # opsional, batas pemeriksaan otomatis per grup per jam
 MAX_DUMP_PER_JAM=30                                # opsional
 MAX_FILE_MB=10                                     # opsional
 DISKUSI_MENIT=60                                   # opsional, lama bot menyimak obrolan setelah bertanya (0 = mati)

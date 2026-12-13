@@ -34,6 +34,11 @@ const DISKUSI_JEDA_DETIK = Number(process.env.DISKUSI_JEDA_DETIK ?? 20); // tung
 const DISKUSI_MAKS_PER_JAM = 20; // batas pemeriksaan obrolan per grup, menjaga biaya
 const DISKUSI_TANYA_JEDA_MENIT = Number(process.env.DISKUSI_TANYA_JEDA_MENIT ?? 10); // jarak minimal antar pertanyaan bot di satu grup
 const DISKUSI_TEKS_MIN = 3; // pesan lebih pendek dari ini (mis. "ok") tidak memicu pemeriksaan
+const AUTO_SIMPAN = String(process.env.AUTO_SIMPAN || 'on').toLowerCase() !== 'off'; // simpan data grup tanpa perlu tag
+const AUTO_JEDA_DETIK = Number(process.env.AUTO_JEDA_DETIK ?? 20); // tunggu pengirim selesai mengirim
+const AUTO_TUNGGU_MAKS_DETIK = 120; // setelah ini tidak ditunda lagi walau pengirim masih mengetik terus
+const AUTO_SEBELUM_DETIK = 60; // pesan pengantar sebelum datanya ikut jadi konteks
+const AUTO_MAKS_PER_JAM = parseInt(process.env.AUTO_MAKS_PER_JAM, 10) || 60; // batas pemeriksaan per grup, menjaga biaya
 const PERINTAH_SINGKAT = 25; // teks tag sependek ini dianggap perintah ("simpan"), bukan isi
 const TEKS_PENDEK = 60; // tag dengan teks sependek ini dianggap "simpan yang tadi"
 const MAX_LAMPIRAN_PER_DUMP = 8;
@@ -221,6 +226,26 @@ function itemDariKutipan(ci, chatJid) {
 }
 
 /**
+ * Unduh lampiran dan rangkai teks dari daftar pesan. Satu pesan saja (`tunggal`) tampil apa adanya,
+ * lebih dari satu tampil sebagai percakapan berurutan.
+ */
+async function rangkaiPesan(items, tunggal) {
+  const dipakai = items.filter((x) => x.info).slice(-MAX_LAMPIRAN_PER_DUMP);
+  dipakai.forEach((x, i) => {
+    x.lampiranIdx = i + 1;
+  });
+  const lampiran = await unduhLampiran(dipakai.map((x) => ({ waMsg: x.waMsg, info: x.info, id: x.id })));
+
+  const bagian = items.map((x) => {
+    const penanda = x.lampiranIdx ? ` [lampiran ${x.lampiranIdx}: ${x.info.tipe}]` : x.info ? ' [lampiran tidak diikutkan, terlalu banyak]' : '';
+    if (tunggal) return { id: x.id, teks: x.teks };
+    const label = `[${[x.ts ? jamWib(x.ts) : null, x.nama].filter(Boolean).join(' ')}${x.replyKe ? ` ↪ ${x.replyKe}` : ''}]`;
+    return { id: x.id, teks: `${label}${x.teks ? `: ${x.teks}` : ''}${penanda}`.trim() };
+  });
+  return { bagian, lampiran };
+}
+
+/**
  * Susun konten satu dump dari: pesan yang men-tag bot, pesan yang di-reply beserta seluruh thread-nya
  * (balasan teks/voice dari siapa pun), atau pesan-pesan terbaru pengirim yang sama ("simpan yang tadi").
  */
@@ -275,20 +300,7 @@ async function kumpulkanKonten({ m, content, chatJid, isGrup, senderJid, pengiri
     });
   }
 
-  const dipakai = items.filter((x) => x.info).slice(-MAX_LAMPIRAN_PER_DUMP);
-  dipakai.forEach((x, i) => {
-    x.lampiranIdx = i + 1;
-  });
-  const lampiran = await unduhLampiran(dipakai.map((x) => ({ waMsg: x.waMsg, info: x.info, id: x.id })));
-
-  // Satu pesan saja (kasus biasa) tampil apa adanya; lebih dari satu tampil sebagai percakapan berurutan
-  const tunggal = items.length === 1 && !adaTargetReply;
-  const bagian = items.map((x) => {
-    const penanda = x.lampiranIdx ? ` [lampiran ${x.lampiranIdx}: ${x.info.tipe}]` : x.info ? ' [lampiran tidak diikutkan, terlalu banyak]' : '';
-    if (tunggal) return { id: x.id, teks: x.teks };
-    const label = `[${[x.ts ? jamWib(x.ts) : null, x.nama].filter(Boolean).join(' ')}${x.replyKe ? ` ↪ ${x.replyKe}` : ''}]`;
-    return { id: x.id, teks: `${label}${x.teks ? `: ${x.teks}` : ''}${penanda}`.trim() };
-  });
+  const { bagian, lampiran } = await rangkaiPesan(items, items.length === 1 && !adaTargetReply);
 
   const catatan = [];
   if (perintahSingkat && teksSendiri) catatan.push(`Pesan tag: "${teksSendiri}"`);
@@ -465,15 +477,16 @@ function jadwalkanDiskusi(chatJid) {
   timerDiskusi.set(chatJid, timer);
 }
 
-function bolehPeriksaDiskusi(chatJid) {
+/** Batas pemeriksaan model per grup per jam (dipakai mode diskusi dan simpan otomatis). */
+function bolehPeriksa(riwayat, chatJid, maks) {
   const sekarang = Date.now();
-  const arr = (diskusiRiwayat.get(chatJid) || []).filter((t) => sekarang - t < 3600000);
-  if (arr.length >= DISKUSI_MAKS_PER_JAM) {
-    diskusiRiwayat.set(chatJid, arr);
+  const arr = (riwayat.get(chatJid) || []).filter((t) => sekarang - t < 3600000);
+  if (arr.length >= maks) {
+    riwayat.set(chatJid, arr);
     return false;
   }
   arr.push(sekarang);
-  diskusiRiwayat.set(chatJid, arr);
+  riwayat.set(chatJid, arr);
   return true;
 }
 
@@ -487,7 +500,7 @@ async function prosesDiskusi(chatJid) {
   const namaDi = new Map(arr.map((x) => [x.id, x.nama]));
   const pesan = arr.filter((x) => x.teks && x.ts >= awal).slice(-25);
   if (!pesan.some((x) => x.ts > terakhir)) return;
-  if (!bolehPeriksaDiskusi(chatJid)) {
+  if (!bolehPeriksa(diskusiRiwayat, chatJid, DISKUSI_MAKS_PER_JAM)) {
     console.log(`(Diskusi ${chatJid} dilewati: batas ${DISKUSI_MAKS_PER_JAM} pemeriksaan per jam)`);
     return;
   }
@@ -538,6 +551,123 @@ async function prosesDiskusi(chatJid) {
   if (hasil.entriDiubah.length) pascaSimpan([], hasil.entriDiubah, []).catch((err) => console.error('❌ Pasca-simpan gagal:', err.message));
 }
 
+// ========== SIMPAN OTOMATIS (pesan grup tanpa tag) ==========
+// Saringan murah dulu (lampiran atau teks berbentuk data), baru model yang memutuskan data atau obrolan.
+// Kalau data: disimpan dan diberi reaksi ✅. Kalau obrolan: bot diam.
+
+const autoTunggu = new Map(); // `${chatJid}|${senderJid}` -> { timer, mulai }
+const autoRiwayat = new Map(); // chatJid -> daftar waktu pemeriksaan
+
+/** Voice note dan video tidak bisa dibaca isinya, jadi tidak dianggap data tanpa tag. */
+function sepertiData(teks, info) {
+  if (info && info.tipe !== 'voice' && info.tipe !== 'video') return true;
+  const t = teks.replace(/@\d+/g, '').trim();
+  return t.length >= 150 || t.split('\n').filter((x) => x.trim()).length >= 3 || (t.length >= 8 && /\d/.test(t));
+}
+
+/** Ditunda sampai pengirim berhenti mengirim, supaya beberapa foto/pesan beruntun jadi satu dump. */
+function jadwalkanOtomatis(chatJid, senderJid, teks, info) {
+  if (!AUTO_SIMPAN) return;
+  const kunci = `${chatJid}|${senderJid}`;
+  const lama = autoTunggu.get(kunci);
+  if (!lama && !sepertiData(teks, info)) return;
+  if (lama && Date.now() - lama.mulai > AUTO_TUNGGU_MAKS_DETIK * 1000) return;
+
+  const mulai = lama?.mulai ?? Date.now();
+  clearTimeout(lama?.timer);
+  const timer = setTimeout(() => {
+    autoTunggu.delete(kunci);
+    enqueue(chatJid, () => prosesOtomatis(chatJid, senderJid, mulai - AUTO_SEBELUM_DETIK * 1000)).catch((err) => console.error('❌ Simpan otomatis gagal:', err.message));
+  }, AUTO_JEDA_DETIK * 1000);
+  autoTunggu.set(kunci, { timer, mulai });
+}
+
+/** Pesan yang dibalas oleh pesan-pesan ini, sebagai konteks (cukup teksnya). */
+function konteksBalasan(items, chatJid) {
+  const byId = new Map((buffers.get(chatJid) || []).map((x) => [x.id, x]));
+  const ada = new Set(items.map((x) => x.id));
+  const hasil = [];
+  for (const x of items) {
+    if (!x.replyToId || ada.has(x.replyToId)) continue;
+    ada.add(x.replyToId);
+    const ci = ambilContextInfo(normalizeMessageContent(x.waMsg.message));
+    const target = byId.get(x.replyToId) || (ci?.quotedMessage ? itemDariKutipan(ci, chatJid) : null);
+    if (target?.teks) hasil.push({ id: target.id, ts: target.ts, nama: target.nama, replyKe: null, teks: target.teks, info: null });
+  }
+  return hasil;
+}
+
+async function prosesOtomatis(chatJid, senderJid, sejak) {
+  // Dihitung di dalam antrian: pesan yang sudah diambil lewat tag sudah bertanda `dipakai`
+  const semua = (buffers.get(chatJid) || []).filter(
+    (x) => x.senderJid === senderJid && x.ts >= sejak && !x.dipakai && !x.dicek && x.info?.tipe !== 'voice' && (x.teks || x.info),
+  );
+
+  // Sekali periksa dibatasi jumlahnya, sisanya diperiksa di putaran berikutnya
+  let jumlahFile = 0;
+  let batas = 0;
+  while (batas < semua.length && batas < MAX_PESAN_THREAD) {
+    if (semua[batas].info && ++jumlahFile > MAX_LAMPIRAN_PER_DUMP) break;
+    batas++;
+  }
+  const antre = semua.slice(0, batas);
+  const sisa = semua.length > antre.length;
+  for (const x of antre) x.dicek = true;
+
+  if (antre.some((x) => sepertiData(x.teks, x.info))) await periksaDanSimpan(chatJid, senderJid, antre);
+  if (sisa) await prosesOtomatis(chatJid, senderJid, sejak);
+}
+
+async function periksaDanSimpan(chatJid, senderJid, antre) {
+  if (!bolehPeriksa(autoRiwayat, chatJid, AUTO_MAKS_PER_JAM)) {
+    console.log(`(Simpan otomatis ${chatJid} dilewati: batas ${AUTO_MAKS_PER_JAM} pemeriksaan per jam)`);
+    return;
+  }
+
+  const konteks = konteksBalasan(antre, chatJid);
+  const namaDi = new Map((buffers.get(chatJid) || []).map((x) => [x.id, x.nama]));
+  const items = [
+    ...konteks,
+    ...antre.map((x) => ({ id: x.id, ts: x.ts, nama: x.nama, replyKe: x.replyToId ? namaDi.get(x.replyToId) || x.replyKeNomor : null, teks: x.teks, info: x.info, waMsg: x.waMsg })),
+  ].sort((a, b) => a.ts - b.ts);
+
+  const { bagian, lampiran } = await rangkaiPesan(items, items.length === 1);
+  const konten = {
+    teks: bagian.map((b) => b.teks).filter(Boolean).join('\n'),
+    bagian: bagian.filter((b) => b.teks),
+    lampiran,
+    pesanIds: [...new Set([...items.map((x) => x.id), ...antre.map((x) => x.replyToId)])].filter(Boolean),
+  };
+
+  const terakhir = antre[antre.length - 1];
+  const chat = { jid: chatJid, isGrup: true, grupNama: await namaGrup(chatJid) };
+  const hasil = await agent.jalankanOtomatis({ chat, pengirim: { jid: senderJid, nama: terakhir.nama }, konten, terbuka: dump.dumpTerbuka(chatJid) });
+  if (hasil.error) console.error('❌ Simpan otomatis, agent error:', hasil.error);
+
+  const ids = [...new Set([...hasil.entriBaru, ...hasil.entriDiubah])];
+  if (!ids.length) return; // obrolan biasa: diam, pesannya tetap bisa disimpan lewat tag
+
+  for (const x of antre) x.dipakai = true;
+  console.log(`📥 [${chat.grupNama || chatJid}] tersimpan otomatis: ${ids.map(dump.formatId).join(', ')}`);
+  simpanChatHistory(chatJid, 'user', hasil.teksUser);
+  simpanChatHistory(chatJid, 'assistant', `Tersimpan otomatis: ${ids.map(dump.formatId).join(', ')}`);
+
+  try {
+    await sock.sendMessage(chatJid, { react: { text: '✅', key: terakhir.waMsg.key } });
+    // Ada yang meragukan: kirim kartunya supaya bisa dibalas
+    for (const id of ids) {
+      const entri = dump.getEntri(id);
+      if (!entri || !dump.daftarKonfirmasi(entri.data).length) continue;
+      const terkirim = await kirimTeks(chatJid, dump.formatKartu(entri), terakhir.waMsg);
+      if (terkirim?.key?.id) dump.catatPesan(id, chatJid, [terkirim.key.id]);
+    }
+  } catch (err) {
+    console.error('❌ Gagal mengirim tanda tersimpan:', err.message);
+  }
+
+  pascaSimpan(hasil.entriBaru, hasil.entriDiubah, hasil.entriLanjut).catch((err) => console.error('❌ Pasca-simpan gagal:', err.message));
+}
+
 // ========== TERIMA PESAN ==========
 
 /** Tautan reply sebuah pesan (membalas pesan mana), dipakai untuk merangkai thread. */
@@ -568,9 +698,10 @@ function tanganiPesan(m) {
   const ditag = !!ci?.mentionedJid?.some((j) => botNomor.has(nomorDariJid(j)));
   const balasBot = !!ci?.quotedMessage && botNomor.has(nomorDariJid(ci.participant));
 
-  // Grup: hanya merespons kalau di-tag atau membalas pesan bot. Selain itu cuma diingat sebentar di memori.
+  // Grup tanpa tag: diingat di memori, dan disimpan otomatis kalau isinya data. Membalas obrolan hanya kalau di-tag.
   if (isGrup && !ditag && !balasBot) {
     simpanKeBuffer(chatJid, { id: m.key.id, ts: Date.now(), senderJid, nama: pengirimNama, waMsg: m, teks, info, dipakai: false, ...infoReply(ci) });
+    jadwalkanOtomatis(chatJid, senderJid, teks, info);
     if (teks.length >= DISKUSI_TEKS_MIN) jadwalkanDiskusi(chatJid);
     return;
   }
@@ -635,7 +766,8 @@ async function startBot() {
       console.log('\n✅ Bot dump data terkoneksi!');
       console.log(`Identitas bot: ${[...botNomor].join(', ')}`);
       console.log(`Salinan file dikirim ke owner: ${sync.ownerJid() || '(OWNER_JID belum diisi)'}`);
-      console.log(`Google Sheets: ${sync.statusSheets()}\n`);
+      console.log(`Google Sheets: ${sync.statusSheets()}`);
+      console.log(`Simpan otomatis di grup (tanpa tag): ${AUTO_SIMPAN ? 'aktif' : 'mati'}\n`);
       // siapkan tab Sheets sekarang (buat/rapikan/isi ulang bila perlu), tanpa menunggu dump pertama
       Promise.resolve(sync.siapkanSheetsAwal()).catch((err) => console.error('❌ Persiapan Sheets gagal:', err.message));
     }

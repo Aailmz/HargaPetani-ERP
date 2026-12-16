@@ -6,7 +6,7 @@ Versi ERP sebelumnya (SO, DO, invoice, PO) ada di git history, commit `a56cf4f`.
 
 ## Cara pakai
 
-- **Grup, simpan otomatis (tanpa tag):** pesan yang berisi data (order, nota, daftar harga, foto bukti kerja, PDF, Excel, dll) langsung disimpan ke database dan Sheets, ditandai reaksi ✅. Obrolan dilewati tanpa balasan. Beberapa pesan beruntun dari orang yang sama digabung (ditunggu ~20 detik). Kartu baru dikirim kalau ada yang perlu dikonfirmasi. Penilaian data atau obrolan dilakukan model, jadi bisa meleset: kalau terlewat, tag bot; kalau salah simpan, balas pesannya sambil tag bot dan bilang "hapus". Voice note dan video tidak disimpan otomatis. Teks pendek tanpa angka tidak diperiksa. Matikan dengan `AUTO_SIMPAN=off`.
+- **Grup, simpan otomatis (tanpa tag):** hanya pesan yang terindikasi **pesanan** (order/PO, minta kirim atau siapkan barang, tambahan atau pembatalannya; teks, foto, PDF, atau Excel) yang langsung disimpan ke database dan Sheets, ditandai reaksi ✅. Yang lain (obrolan, daftar harga, nota, bukti transfer, dll) dilewati tanpa balasan dan baru disimpan kalau bot di-tag. Beberapa pesan beruntun dari orang yang sama digabung (ditunggu ~20 detik). Kartu baru dikirim kalau ada yang perlu dikonfirmasi. Penilaian pesanan atau bukan dilakukan model, jadi bisa meleset: kalau terlewat, tag bot; kalau salah simpan, balas pesannya sambil tag bot dan bilang "hapus". Voice note dan video tidak disimpan otomatis. Teks pendek tanpa angka atau kata pesanan tidak diperiksa. Cara kerja bot tidak bisa diubah lewat instruksi di chat. Matikan dengan `AUTO_SIMPAN=off`.
 - **Grup, lewat tag:** tag bot, atau balas pesan bot. Bot hanya membalas obrolan kalau dipanggil begini.
   - `@bot` + teks/foto/file: langsung disimpan.
   - Kirim beberapa foto/pesan, lalu `@bot simpan`: pesan terbaru dari pengirim yang sama (maksimal 5 menit, 8 pesan) ikut disimpan sebagai satu dump.
@@ -84,3 +84,66 @@ node index.js      # scan QR saat pertama kali
 - Excel lama (`.xls`) belum dibaca; hanya `.xlsx`.
 - Voice note belum ditranskrip.
 - Sinkronisasi ke Sheets hanya satu arah (bot ke Sheets).
+
+---
+
+## Modul ERP Pengiriman & Dokumen (Elowrie / Aljabar)
+
+Lapisan ERP ditambahkan di folder `erp/`, `templates/`, dan `scripts/` di atas bot dump yang ada (fitur dump lama tetap berjalan untuk konten non-PO).
+
+### 1. Persiapan & Impor Master Excel
+
+Salin `.env.example` menjadi `.env`, lalu isi variabel yang dibutuhkan (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `OWNER_JID`, `ERP_USERS`, dll.).
+
+Impor master toko, produk, histori pengiriman, harga, dan stok masuk dari Excel (idempoten, aman dijalankan berulang):
+
+```bash
+npm install
+node scripts/import-excel.js ./data-source/RINCIAN_STOCK_PENGIRIMAN___PROFIT.xlsx
+```
+
+Hasil impor dan laporan validasi tersimpan di `data/import-report.md`.
+
+### 2. Variabel `.env` Tambahan ERP
+
+```env
+ERP_USERS=62812xxxxxxx,62813xxxxxxx      # nomor yang boleh membuat/membatalkan pengiriman & lengkapi master (selain OWNER_JID)
+GUDANG_DEFAULT=DEPOK
+STOK_CUTOFF=2026-08-08
+EXCEL_SUMBER=./data-source/RINCIAN_STOCK_PENGIRIMAN___PROFIT.xlsx
+DIR_DOKUMEN=./data/dokumen
+DRAFT_MENIT=30
+AUTO_SIMPAN=off                          # bawaan off agar setiap PO melalui draft + konfirmasi
+```
+
+### 3. Alur Pemakaian di WhatsApp
+
+1. Kirim PO (teks, foto, PDF, atau Excel), contoh:
+   `kirim ke gelael mt haryono tgl 21 nov: lemon madu 500 x12, pure lemon 250 x24, po PO-0000-202611-02630`
+2. Bot mencocokkan toko & produk ke master, mengambil harga terakhir, mengecek stok teoritis (`teoritis, belum opname`), lalu membalas **Kartu Draft** (belum menulis ke database/Sheets/PDF).
+3. Koreksi bila perlu (`gudang kodau`, `ganti qty pure lemon jadi 12`, `batal`), atau balas **`ya`** untuk menyimpan dan menerima 2 PDF (**Invoice** + **Surat Jalan**) langsung di chat.
+4. Tanya stok & rekap: `stok lemon madu 250 berapa?`, `kirim apa saja ke gelael?`, `rekap september per toko`.
+5. Batalkan pengiriman (soft delete, nomor tidak dipakai ulang): `batalkan 2111/GELAELMT/INV2026`.
+
+### 4. Uji Tanpa WhatsApp & Tanpa Kunci AI (`scripts/simulate.js`)
+
+```bash
+node scripts/simulate.js buat_draft_po '{"toko":"gelael mt haryono","tanggal":"21 nov","no_po_toko":"PO-0000-202611-02630","item":[{"produk":"lemon madu 500","qty":12},{"produk":"pure lemon 250","qty":24}]}'
+node scripts/simulate.js ubah_draft '{"gudang":"KODAU"}'
+node scripts/simulate.js ubah_draft '{"gudang":"DEPOK"}'
+node scripts/simulate.js konfirmasi_draft '{}'
+node scripts/simulate.js cek_stok '{"produk":"lemon madu 250"}'
+node scripts/simulate.js rekap_pengiriman '{"toko":"gelael mt haryono"}'
+node scripts/simulate.js batalkan_pengiriman '{"no_inv":"2111/GELAELMT/INV2026","alasan":"uji demo"}'
+```
+
+### 5. Menjalankan Unit Test
+
+```bash
+npm test
+```
+
+### 6. Cermin Google Sheets ERP (Opsional)
+
+Jika `GOOGLE_SERVICE_ACCOUNT_PATH` dan `GOOGLE_SPREADSHEET_ID` diisi, bot otomatis menyinkronkan 4 tab cermin (`Pengiriman`, `Master Toko`, `Master Produk`, `Stok`) dengan jeda debounce 5 detik. Jika kredensial kosong, sinkronisasi dilewati tanpa error.
+

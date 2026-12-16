@@ -1,0 +1,200 @@
+// Render PDF Invoice & Surat Jalan dari template HTML menggunakan Puppeteer (PRD Bagian 8, BR-04, BR-08, BR-14)
+
+const fs = require('fs');
+const path = require('path');
+const puppeteer = require('puppeteer');
+const { rupiah, tglDMY } = require('../utils');
+
+const ROOT = path.resolve(__dirname, '..');
+const TPL_INV = path.join(ROOT, 'templates', 'invoice.html');
+const TPL_SJ = path.join(ROOT, 'templates', 'surat-jalan.html');
+const LOGO_ALJABAR = path.join(ROOT, 'assets', 'logo-aljabar.png');
+const LOGO_ELOWRIE = path.join(ROOT, 'assets', 'logo-elowrie.png');
+
+let _browserPromise = null;
+
+/** BR-14: Escape semua teks dari input user sebelum masuk template HTML. */
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fileKeDataUri(filePath) {
+  if (!fs.existsSync(filePath)) return '';
+  const b64 = fs.readFileSync(filePath).toString('base64');
+  return `data:image/png;base64,${b64}`;
+}
+
+function namaFileAman(prefix, nomor) {
+  const bersih = String(nomor || 'DOK')
+    .replace(/\//g, '_')
+    .replace(/[^A-Za-z0-9._-]/g, '_');
+  return `${prefix}-${bersih}.pdf`;
+}
+
+function renderInvoiceHtml(data) {
+  const tpl = fs.readFileSync(TPL_INV, 'utf8');
+  const items = data.items || [];
+  const minRows = Math.max(3, items.length);
+  const rowsHtml = [];
+
+  for (let i = 0; i < minRows; i++) {
+    const it = items[i];
+    if (it) {
+      // BR-04: satuan selalu Botol
+      const satuan = 'Botol';
+      const total = it.total != null ? it.total : it.qty * it.harga;
+      rowsHtml.push(`<tr>
+        <td class="c">${i + 1}</td>
+        <td>${escapeHtml(it.produk || it.nama_produk || '')}</td>
+        <td class="c">${escapeHtml(it.qty)}</td>
+        <td class="c">${escapeHtml(satuan)}</td>
+        <td class="r">${escapeHtml(rupiah(it.harga))}</td>
+        <td class="r">${escapeHtml(rupiah(total))}</td>
+      </tr>`);
+    } else {
+      rowsHtml.push(`<tr>
+        <td class="c"></td>
+        <td></td>
+        <td class="c"></td>
+        <td class="c"></td>
+        <td class="r"></td>
+        <td class="r">-</td>
+      </tr>`);
+    }
+  }
+
+  const subtotal = data.subtotal != null
+    ? data.subtotal
+    : items.reduce((acc, it) => acc + (it.total != null ? it.total : it.qty * it.harga), 0);
+
+  const tgl = tglDMY(data.tanggal);
+  const namaToko = (data.nama_dokumen || data.toko_nama || '').toUpperCase();
+
+  return tpl
+    .replace('{{LOGO_ALJABAR}}', fileKeDataUri(LOGO_ALJABAR))
+    .replace('{{LOGO_ELOWRIE}}', fileKeDataUri(LOGO_ELOWRIE))
+    .replace('{{NAMA_TOKO}}', escapeHtml(namaToko))
+    .replace('{{ALAMAT_TOKO}}', escapeHtml(data.alamat || ''))
+    .replace('{{NO_INV}}', escapeHtml(data.no_inv || ''))
+    .replace('{{TGL_INV}}', escapeHtml(tgl))
+    .replace('{{TGL_KIRIM}}', escapeHtml(tgl))
+    .replace('{{NO_PO}}', escapeHtml(data.no_po_toko || ''))
+    .replace('{{BARIS_ITEM}}', rowsHtml.join('\n'))
+    .replace('{{SUBTOTAL}}', escapeHtml(rupiah(subtotal)))
+    .replace('{{GRAND_TOTAL}}', escapeHtml(rupiah(subtotal)));
+}
+
+function renderSuratJalanHtml(data) {
+  const tpl = fs.readFileSync(TPL_SJ, 'utf8');
+  const items = data.items || [];
+  const minRows = Math.max(4, items.length);
+  // BR-08 (ASUMSI): KONSINYASI -> PRODUCT CONSIGNMENT FRESH; selain itu kosong
+  const keterangan =
+    String(data.jenis_toko || '').toUpperCase() === 'KONSINYASI'
+      ? 'PRODUCT CONSIGNMENT FRESH'
+      : '';
+
+  const rowsHtml = [];
+  for (let i = 0; i < minRows; i++) {
+    const it = items[i];
+    const ketCell = i === 0 ? `<td class="ket" rowspan="${minRows}">${escapeHtml(keterangan)}</td>` : '';
+    if (it) {
+      rowsHtml.push(`<tr>
+        <td class="c">${i + 1}</td>
+        <td>${escapeHtml(it.produk || it.nama_produk || '')}</td>
+        <td class="c">${escapeHtml(it.qty)}</td>
+        <td class="c">Botol</td>
+        ${ketCell}
+      </tr>`);
+    } else {
+      rowsHtml.push(`<tr>
+        <td class="c"></td>
+        <td>-</td>
+        <td class="c"></td>
+        <td class="c"></td>
+        ${ketCell}
+      </tr>`);
+    }
+  }
+
+  const tgl = tglDMY(data.tanggal);
+  const namaToko = (data.nama_dokumen || data.toko_nama || '').toUpperCase();
+
+  return tpl
+    .replace('{{LOGO_ALJABAR}}', fileKeDataUri(LOGO_ALJABAR))
+    .replace('{{LOGO_ELOWRIE}}', fileKeDataUri(LOGO_ELOWRIE))
+    .replace('{{NAMA_TOKO}}', escapeHtml(namaToko))
+    .replace('{{ALAMAT_TOKO}}', escapeHtml(data.alamat || ''))
+    .replace('{{NO_SJ}}', escapeHtml(data.no_sj || data.no_inv || ''))
+    .replace('{{TGL_KIRIM}}', escapeHtml(tgl))
+    .replace('{{BARIS_ITEM}}', rowsHtml.join('\n'));
+}
+
+async function getBrowser() {
+  if (!_browserPromise) {
+    _browserPromise = puppeteer.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    });
+  }
+  return _browserPromise;
+}
+
+async function tutupBrowser() {
+  if (_browserPromise) {
+    const b = await _browserPromise;
+    _browserPromise = null;
+    await b.close();
+  }
+}
+
+async function renderHtmlKePdf(html, outPath) {
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const browser = await getBrowser();
+  const page = await browser.newPage();
+  try {
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.pdf({
+      path: outPath,
+      format: 'A4',
+      landscape: true,
+      printBackground: true,
+      preferCSSPageSize: true,
+    });
+  } finally {
+    await page.close();
+  }
+  return outPath;
+}
+
+/**
+ * Buat 2 PDF: Invoice dan Surat Jalan.
+ * Mengembalikan { pdf_inv, pdf_sj }.
+ */
+async function buatDokumenPengiriman(data, dirDokumen) {
+  const outDir = dirDokumen || path.resolve(process.env.DIR_DOKUMEN || path.join(ROOT, 'data', 'dokumen'));
+  const invPath = path.join(outDir, namaFileAman('INV', data.no_inv));
+  const sjPath = path.join(outDir, namaFileAman('SJ', data.no_sj || data.no_inv));
+
+  const invHtml = renderInvoiceHtml(data);
+  const sjHtml = renderSuratJalanHtml(data);
+
+  await renderHtmlKePdf(invHtml, invPath);
+  await renderHtmlKePdf(sjHtml, sjPath);
+
+  return { pdf_inv: invPath, pdf_sj: sjPath };
+}
+
+module.exports = {
+  escapeHtml,
+  namaFileAman,
+  renderInvoiceHtml,
+  renderSuratJalanHtml,
+  buatDokumenPengiriman,
+  tutupBrowser,
+};

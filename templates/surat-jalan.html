@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page {
+    size: A4 landscape;
+    margin: 12mm 14mm;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 11px;
+    color: #111;
+    margin: 0;
+    padding: 0;
+  }
+  .kop {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .kop img.logo-kiri {
+    height: 52px;
+    object-fit: contain;
+  }
+  .kop img.logo-kanan {
+    height: 54px;
+    object-fit: contain;
+  }
+  .kop .judul {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-align: center;
+  }
+  .kontak {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+  .kontak .email-link {
+    color: #111;
+    text-decoration: underline;
+    display: block;
+    margin-top: 2px;
+  }
+  .garis-kop {
+    border: 0;
+    border-top: 2px solid #222;
+    margin: 4px 0 14px 0;
+  }
+  .info-baris {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 18px;
+    gap: 20px;
+  }
+  .blok-kiri {
+    width: 55%;
+  }
+  .label-abu {
+    background: #d9d9d9;
+    font-weight: 700;
+    padding: 4px 8px;
+    font-size: 10.5px;
+    margin-bottom: 6px;
+    display: inline-block;
+    min-width: 240px;
+  }
+  .nama-toko {
+    font-weight: 700;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    margin-bottom: 3px;
+  }
+  .alamat-toko {
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-line;
+  }
+  .blok-kanan {
+    width: 40%;
+  }
+  table.meta {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+  table.meta td.lbl {
+    padding: 4px 8px 4px 0;
+    white-space: nowrap;
+    width: 38%;
+  }
+  table.meta td.val {
+    border: 1px solid #333;
+    padding: 4px 8px;
+    text-align: center;
+    font-weight: 600;
+    height: 24px;
+  }
+  table.barang {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+  }
+  table.barang thead {
+    display: table-header-group;
+  }
+  table.barang tr {
+    page-break-inside: avoid;
+  }
+  table.barang th {
+    background: #d9d9d9;
+    border: 1px solid #333;
+    padding: 6px 8px;
+    font-weight: 700;
+    text-align: center;
+  }
+  table.barang td {
+    border: 1px solid #333;
+    padding: 5px 8px;
+    height: 24px;
+  }
+  td.c { text-align: center; }
+  td.ket {
+    text-align: center;
+    vertical-align: middle;
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .ttd-baris {
+    display: flex;
+    justify-content: space-around;
+    margin-top: 46px;
+    page-break-inside: avoid;
+  }
+  .ttd-kolom {
+    width: 24%;
+    text-align: center;
+  }
+  .ttd-garis {
+    border-bottom: 1px solid #222;
+    margin-top: 72px;
+  }
+</style>
+</head>
+<body>
+  <div class="kop">
+    <img class="logo-kiri" src="{{LOGO_ALJABAR}}" alt="Aljabar Sejahtera Asia">
+    <div class="judul">SURAT JALAN</div>
+    <img class="logo-kanan" src="{{LOGO_ELOWRIE}}" alt="Elowrie">
+  </div>
+
+  <div class="kontak">
+    <div>Telp : 0888 0106 1809</div>
+    <div>
+      Email :
+      <span class="email-link">basyuni.prasetyo@aljabarsejahteraasia.com</span>
+    </div>
+    <div style="min-width:140px;">Website :</div>
+  </div>
+  <hr class="garis-kop">
+
+  <div class="info-baris">
+    <div class="blok-kiri">
+      <div class="label-abu">ALAMAT PENGIRIMAN :</div>
+      <div class="nama-toko">{{NAMA_TOKO}}</div>
+      <div class="alamat-toko">{{ALAMAT_TOKO}}</div>
+    </div>
+    <div class="blok-kanan">
+      <table class="meta">
+        <tr><td class="lbl">PENGIRIMAN #</td><td class="val">{{NO_SJ}}</td></tr>
+        <tr><td class="lbl">TANGGAL</td><td class="val">{{TGL_KIRIM}}</td></tr>
+        <tr><td class="lbl">PEMESANAN #</td><td class="val"></td></tr>
+      </table>
+    </div>
+  </div>
+
+  <table class="barang">
+    <thead>
+      <tr>
+        <th style="width:5%;">NO.</th>
+        <th style="width:27%;">NAMA PRODUK</th>
+        <th style="width:7%;">QTY</th>
+        <th style="width:9%;">SATUAN</th>
+        <th style="width:52%;">KETERANGAN</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{BARIS_ITEM}}
+    </tbody>
+  </table>
+
+  <div class="ttd-baris">
+    <div class="ttd-kolom">
+      <div>Diterima Oleh</div>
+      <div class="ttd-garis"></div>
+    </div>
+    <div class="ttd-kolom">
+      <div>Dikirim Oleh</div>
+      <div class="ttd-garis"></div>
+    </div>
+    <div class="ttd-kolom">
+      <div>Gudang</div>
+      <div class="ttd-garis"></div>
+    </div>
+  </div>
+</body>
+</html>

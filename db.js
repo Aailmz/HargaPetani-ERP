@@ -11,7 +11,12 @@ const DATA_DIR = process.env.DUMP_DATA_DIR || path.join(__dirname, 'data');
 const DIR_FILES = path.join(DATA_DIR, 'files');
 const DIR_TMP = path.join(DATA_DIR, 'tmp');
 const DIR_EXPORT = path.join(DATA_DIR, 'exports');
-for (const d of [DATA_DIR, DIR_FILES, DIR_TMP, DIR_EXPORT]) fs.mkdirSync(d, { recursive: true });
+const DIR_DOKUMEN = process.env.DIR_DOKUMEN
+  ? path.resolve(process.env.DIR_DOKUMEN)
+  : path.join(DATA_DIR, 'dokumen');
+for (const d of [DATA_DIR, DIR_FILES, DIR_TMP, DIR_EXPORT, DIR_DOKUMEN]) {
+  fs.mkdirSync(d, { recursive: true });
+}
 
 const db = new Database(path.join(DATA_DIR, 'dump.db'));
 db.pragma('journal_mode = WAL');
@@ -163,12 +168,16 @@ function bersihkanBerkalaan() {
 
 bersihkanBerkalaan();
 
+// Inisialisasi skema ERP di database yang sama
+require('./erp/schema').init(db);
+
 module.exports = {
   db,
   DATA_DIR,
   DIR_FILES,
   DIR_TMP,
   DIR_EXPORT,
+  DIR_DOKUMEN,
   simpanChatHistory,
   getChatHistory,
   simpanPending,

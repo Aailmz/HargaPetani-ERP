@@ -20,6 +20,7 @@ const dump = require('./dump');
 const agent = require('./agent');
 const media = require('./media');
 const sync = require('./sync');
+const { cekAksesErp } = require('./erp/tools');
 const { nomorDariJid, potong } = require('./utils');
 
 // ========== KONFIGURASI ==========
@@ -34,7 +35,7 @@ const DISKUSI_JEDA_DETIK = Number(process.env.DISKUSI_JEDA_DETIK ?? 20); // tung
 const DISKUSI_MAKS_PER_JAM = 20; // batas pemeriksaan obrolan per grup, menjaga biaya
 const DISKUSI_TANYA_JEDA_MENIT = Number(process.env.DISKUSI_TANYA_JEDA_MENIT ?? 10); // jarak minimal antar pertanyaan bot di satu grup
 const DISKUSI_TEKS_MIN = 3; // pesan lebih pendek dari ini (mis. "ok") tidak memicu pemeriksaan
-const AUTO_SIMPAN = String(process.env.AUTO_SIMPAN || 'on').toLowerCase() !== 'off'; // simpan data grup tanpa perlu tag
+const AUTO_SIMPAN = String(process.env.AUTO_SIMPAN || 'off').toLowerCase() === 'on'; // bawaan off untuk bot ERP (selalu draft dulu)
 const AUTO_JEDA_DETIK = Number(process.env.AUTO_JEDA_DETIK ?? 20); // tunggu pengirim selesai mengirim
 const AUTO_TUNGGU_MAKS_DETIK = 120; // setelah ini tidak ditunda lagi walau pengirim masih mengetik terus
 const AUTO_SEBELUM_DETIK = 60; // pesan pengantar sebelum datanya ikut jadi konteks
@@ -333,7 +334,14 @@ async function kirimTeks(replyJid, text, quotedMsg) {
 
 async function kirimFile(replyJid, filePath) {
   const nama = path.basename(filePath);
-  const mimetype = nama.endsWith('.json') ? 'application/json' : 'text/csv';
+  const low = nama.toLowerCase();
+  const mimetype = low.endsWith('.pdf')
+    ? 'application/pdf'
+    : low.endsWith('.json')
+    ? 'application/json'
+    : low.endsWith('.csv')
+    ? 'text/csv'
+    : 'application/octet-stream';
   return sock.sendMessage(replyJid, { document: fs.readFileSync(filePath), fileName: nama, mimetype });
 }
 
@@ -405,11 +413,13 @@ async function prosesPesan({ m, content, chatJid, isGrup, senderJid, pengirimNam
     entriBaru = hasil.ids;
     balasan = hasil.balasan || 'Voice note-nya gagal terunduh, boleh kirim ulang?';
   } else {
+    const isOwner = sync.isOwner(senderJid);
     const hasil = await agent.jalankanAgent({
       chatKey: chat.jid,
       chat,
       pengirim,
-      isOwner: sync.isOwner(senderJid),
+      isOwner,
+      isErp: cekAksesErp(senderJid, isOwner),
       konten,
       riwayat: getChatHistory(chat.jid),
     });
@@ -561,17 +571,20 @@ async function prosesDiskusi(chatJid) {
 }
 
 // ========== SIMPAN OTOMATIS (pesan grup tanpa tag) ==========
-// Saringan murah dulu (lampiran atau teks berbentuk data), baru model yang memutuskan data atau obrolan.
-// Kalau data: disimpan dan diberi reaksi ✅. Kalau obrolan: bot diam.
+// Saringan murah dulu (lampiran atau teks berbentuk data), baru model yang memutuskan pesanan atau bukan.
+// Kalau pesanan: disimpan dan diberi reaksi ✅. Selain itu: bot diam.
 
 const autoTunggu = new Map(); // `${chatJid}|${senderJid}` -> { timer, mulai }
 const autoRiwayat = new Map(); // chatJid -> daftar waktu pemeriksaan
+
+// Pesanan tanpa angka tetap harus sampai ke model ("pesan cabe sekilo ya")
+const KATA_PESANAN = /\b(po|order|orderan|pesan|pesen|pesanan|kirimin|sekilo|setengah|seperempat|kilo|karung|ikat|dus)\b/i;
 
 /** Voice note dan video tidak bisa dibaca isinya, jadi tidak dianggap data tanpa tag. */
 function sepertiData(teks, info) {
   if (info && info.tipe !== 'voice' && info.tipe !== 'video') return true;
   const t = teks.replace(/@\d+/g, '').trim();
-  return t.length >= 150 || t.split('\n').filter((x) => x.trim()).length >= 3 || (t.length >= 8 && /\d/.test(t));
+  return t.length >= 150 || t.split('\n').filter((x) => x.trim()).length >= 3 || (t.length >= 8 && (/\d/.test(t) || KATA_PESANAN.test(t)));
 }
 
 /** Ditunda sampai pengirim berhenti mengirim, supaya beberapa foto/pesan beruntun jadi satu dump. */
@@ -778,7 +791,7 @@ async function startBot() {
       console.log(`Identitas bot: ${[...botNomor].join(', ')}`);
       console.log(`Salinan file dikirim ke owner: ${sync.ownerJid() || '(OWNER_JID belum diisi)'}`);
       console.log(`Google Sheets: ${sync.statusSheets()}`);
-      console.log(`Simpan otomatis di grup (tanpa tag): ${AUTO_SIMPAN ? 'aktif' : 'mati'}`);
+      console.log(`Simpan otomatis di grup (tanpa tag): ${AUTO_SIMPAN ? 'aktif, pesanan saja' : 'mati'}`);
       console.log(`Grup diabaikan: ${[...GRUP_DIABAIKAN].join(', ') || '(tidak ada)'}\n`);
       // siapkan tab Sheets sekarang (buat/rapikan/isi ulang bila perlu), tanpa menunggu dump pertama
       Promise.resolve(sync.siapkanSheetsAwal()).catch((err) => console.error('❌ Persiapan Sheets gagal:', err.message));

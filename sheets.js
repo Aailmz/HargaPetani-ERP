@@ -194,6 +194,50 @@ async function sesuaikanTinggiBaris(namaTab, jumlahBaris) {
   });
 }
 
+/** Baca range dari tab (nama tab otomatis dibungkus tanda kutip tunggal). */
+async function bacaRange(namaTab, a1Range, valueRenderOption = 'UNFORMATTED_VALUE') {
+  const r = await getSheets().spreadsheets.values.get({
+    spreadsheetId: spreadsheetId(),
+    range: `'${namaTab}'!${a1Range}`,
+    valueRenderOption,
+  });
+  return r.data.values || [];
+}
+
+/** Tulis range ke tab tertentu. */
+async function tulisRange(namaTab, a1Range, values, valueInputOption = 'USER_ENTERED') {
+  await getSheets().spreadsheets.values.update({
+    spreadsheetId: spreadsheetId(),
+    range: `'${namaTab}'!${a1Range}`,
+    valueInputOption,
+    requestBody: { values },
+  });
+}
+
+/** Sisipkan baris kosong sebelum baris tertentu (1-based) agar baris SUM di bawah ikut bergeser. */
+async function sisipBaris(namaTab, startRow1Based, jumlah = 1) {
+  const sheetId = await sheetIdDari(namaTab);
+  if (sheetId === null || jumlah < 1) return;
+  await getSheets().spreadsheets.batchUpdate({
+    spreadsheetId: spreadsheetId(),
+    requestBody: {
+      requests: [
+        {
+          insertDimension: {
+            range: {
+              sheetId,
+              dimension: 'ROWS',
+              startIndex: startRow1Based - 1,
+              endIndex: startRow1Based - 1 + jumlah,
+            },
+            inheritFromBefore: true,
+          },
+        },
+      ],
+    },
+  });
+}
+
 module.exports = {
   appendRow,
   updateRow,
@@ -206,4 +250,7 @@ module.exports = {
   tulisBanyak,
   rapikanTab,
   sesuaikanTinggiBaris,
+  bacaRange,
+  tulisRange,
+  sisipBaris,
 };

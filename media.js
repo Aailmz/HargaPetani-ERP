@@ -21,6 +21,11 @@ const client = new OpenAI({
   maxRetries: 1,
 });
 const MODEL_VISION = process.env.AI_VISION_MODEL || process.env.AI_MODEL;
+const MODEL_AUDIO = process.env.AI_AUDIO_MODEL || '';
+
+function audioAktif() {
+  return Boolean(MODEL_AUDIO);
+}
 
 // sharp cuma dipakai buat mengecilkan gambar sebelum dikirim ke model (file asli tetap utuh)
 let sharp = null;
@@ -152,6 +157,36 @@ async function bacaExcel(buffer) {
   return bagian.join('\n\n') || '[Excel kosong]';
 }
 
+async function bacaAudio(buffer, mimetype) {
+  if (!MODEL_AUDIO) return '[voice note, belum ditranskrip]';
+  const mime = String(mimetype || 'audio/ogg').split(';')[0].trim() || 'audio/ogg';
+  const completion = await client.chat.completions.create({
+    model: MODEL_AUDIO,
+    temperature: 0.1,
+    max_tokens: 1800,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text:
+              'Transkrip rekaman suara (voice note WhatsApp) ini untuk keperluan pencatatan data bisnis. ' +
+              'Tulis HANYA apa yang benar-benar terdengar, jangan menebak dan jangan mengarang angka, nama, atau jumlah. ' +
+              'Jawab dalam bahasa Indonesia dengan format:\n' +
+              'RINGKASAN: satu kalimat singkat inti isi suara.\n' +
+              'TRANSKRIP: transkrip lengkap ucapan apa adanya (pertahankan nama orang/toko, barang, angka, jumlah, satuan, tanggal). ' +
+              'Bagian yang tidak jelas terdengar tulis [tidak jelas].\n' +
+              'KEJELASAN: satu dari "jelas", "sebagian tidak jelas", atau "tidak terdengar/bising", disusul bagian penting yang meragukan jika ada.',
+          },
+          { type: 'file', file: { file_data: `data:${mime};base64,${buffer.toString('base64')}` } },
+        ],
+      },
+    ],
+  });
+  return (completion.choices[0]?.message?.content || '').trim() || '[voice note kosong/tidak terdengar]';
+}
+
 async function ekstrakTeks(info, buffer) {
   switch (info.tipe) {
     case 'gambar':
@@ -163,7 +198,7 @@ async function ekstrakTeks(info, buffer) {
     case 'teks':
       return buffer.toString('utf8');
     case 'voice':
-      return '[voice note, belum ditranskrip]';
+      return bacaAudio(buffer, info.mimetype);
     case 'video':
       return '[video, isinya tidak dibaca otomatis]';
     default:
@@ -188,7 +223,12 @@ async function ambilLampiran(waMsg, info, sock) {
   try {
     buffer = await downloader(waMsg, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage });
   } catch (err) {
-    return { ...dasar, gagal: `gagal download: ${err.message}`, teksHasil: '[file gagal diunduh dari WhatsApp]' };
+    console.error(`❌ Download ${info.tipe} gagal:`, err.message);
+    return {
+      ...dasar,
+      gagal: `gagal download: ${err.message}`,
+      teksHasil: `[file gagal diunduh dari WhatsApp: ${err.message}. Jika ini foto hasil reply, minta kirim ulang fotonya langsung tanpa reply]`,
+    };
   }
   if (buffer.length > MAX_BYTES) {
     return { ...dasar, gagal: `file terlalu besar (${(buffer.length / 1048576).toFixed(1)} MB)`, teksHasil: '[file terlalu besar, tidak disimpan]' };
@@ -213,6 +253,7 @@ async function ambilLampiran(waMsg, info, sock) {
 module.exports = {
   infoLampiran,
   ambilLampiran,
+  audioAktif,
   MAX_BYTES,
   _setDownloader(fn) {
     downloader = fn;

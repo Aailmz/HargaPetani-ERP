@@ -230,7 +230,10 @@ function itemDariKutipan(ci, chatJid) {
     replyKe: null,
     teks: ambilTeks(qContent),
     info: media.infoLampiran(qContent),
-    waMsg: { key: { remoteJid: chatJid, id: ci.stanzaId, participant: ci.participant, fromMe: false }, message: ci.quotedMessage },
+    waMsg: {
+      key: { remoteJid: chatJid, id: ci.stanzaId, participant: ci.participant, fromMe: false },
+      message: qContent || ci.quotedMessage,
+    },
   };
 }
 
@@ -392,8 +395,8 @@ async function prosesPesan({ m, content, chatJid, isGrup, senderJid, pengirimNam
 
   console.log(`📩 [${isGrup ? chat.grupNama || chatJid : 'pribadi'}] ${pengirimNama || senderJid}: "${potong(konten.teks, 80)}" + ${konten.lampiran.length} lampiran`);
 
-  // Voice note murni: simpan langsung, tidak perlu LLM
-  const cumaVoice = konten.hanyaVoice;
+  // Voice note murni: simpan langsung hanya kalau transkrip audio (AI_AUDIO_MODEL) tidak aktif
+  const cumaVoice = konten.hanyaVoice && !media.audioAktif();
   let entriBaru = [];
   let entriDiubah = [];
   let entriLanjut = [];
@@ -779,6 +782,7 @@ async function startBot() {
       console.log(`Salinan file dikirim ke owner: ${sync.ownerJid() || '(OWNER_JID belum diisi)'}`);
       console.log(`Google Sheets: ${sync.statusSheets()}`);
       console.log(`Simpan otomatis di grup (tanpa tag): ${AUTO_SIMPAN ? 'aktif' : 'mati'}`);
+      console.log(`Transkrip voice note: ${media.audioAktif() ? process.env.AI_AUDIO_MODEL : 'mati (set AI_AUDIO_MODEL)'}`);
       console.log(`Grup diabaikan: ${[...GRUP_DIABAIKAN].join(', ') || '(tidak ada)'}\n`);
       // siapkan tab Sheets sekarang (buat/rapikan/isi ulang bila perlu), tanpa menunggu dump pertama
       Promise.resolve(sync.siapkanSheetsAwal()).catch((err) => console.error('❌ Persiapan Sheets gagal:', err.message));

@@ -102,7 +102,7 @@ async function bacaGambar(buffer, mimetype) {
   const completion = await client.chat.completions.create({
     model: MODEL_VISION,
     temperature: 0.1,
-    max_tokens: 1800,
+    max_tokens: 8192,
     messages: [
       {
         role: 'user',
@@ -122,7 +122,14 @@ async function bacaGambar(buffer, mimetype) {
       },
     ],
   });
-  return (completion.choices[0]?.message?.content || '').trim();
+  const choice = completion.choices[0];
+  const teks = (choice?.message?.content || '').trim();
+  if (!teks) {
+    const alasan = choice?.finish_reason || 'kosong';
+    console.warn(`⚠️ bacaGambar (${MODEL_VISION}) mengembalikan konten kosong (finish_reason=${alasan})`);
+    throw new Error(`model vision mengembalikan teks kosong (finish_reason=${alasan})`);
+  }
+  return teks;
 }
 
 async function bacaPdf(buffer) {
@@ -163,7 +170,7 @@ async function bacaAudio(buffer, mimetype) {
   const completion = await client.chat.completions.create({
     model: MODEL_AUDIO,
     temperature: 0.1,
-    max_tokens: 1800,
+    max_tokens: 4096,
     messages: [
       {
         role: 'user',

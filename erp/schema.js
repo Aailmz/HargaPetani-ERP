@@ -213,6 +213,34 @@ CREATE TABLE IF NOT EXISTS permintaan_produksi (
 );
 CREATE INDEX IF NOT EXISTS idx_permintaan_produksi ON permintaan_produksi(status, produk_id);
 
+-- Tahap 3: invoice terbit saat barang diterima toko (satu DO -> paling banyak satu invoice aktif),
+-- plus status tukar faktur (diajukan sales/BMA, dikonfirmasi keuangan).
+CREATE TABLE IF NOT EXISTS invoice (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  no_inv TEXT NOT NULL UNIQUE,
+  pengiriman_id INTEGER NOT NULL REFERENCES pengiriman(id),
+  pesanan_id INTEGER REFERENCES pesanan(id),
+  toko_id INTEGER NOT NULL REFERENCES toko(id),
+  tanggal TEXT NOT NULL,
+  subtotal INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'TERBIT',
+  tukar_faktur TEXT NOT NULL DEFAULT 'BELUM',
+  tf_tanggal TEXT,
+  tf_diajukan_nomor TEXT,
+  tf_diajukan_nama TEXT,
+  tf_diajukan_at TEXT,
+  tf_dikonfirmasi_nama TEXT,
+  tf_dikonfirmasi_at TEXT,
+  tf_catatan TEXT,
+  tf_foto TEXT,
+  pdf TEXT,
+  dibuat_oleh_nama TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_invoice_tf ON invoice(status, tukar_faktur);
+CREATE INDEX IF NOT EXISTS idx_invoice_pengiriman ON invoice(pengiriman_id);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -250,6 +278,22 @@ function init(db) {
   // Tahap 2: buffer produksi dan isi per karton per produk
   tambahKolomBilaBelum(db, 'produk', 'buffer', 'INTEGER NOT NULL DEFAULT 0');
   tambahKolomBilaBelum(db, 'produk', 'isi_per_karton', 'INTEGER');
+  // Tahap 3: DO (surat jalan) terpisah dari invoice; driver lapor barang diterima
+  // status_kirim NULL = data lama (impor / invoice+SJ sekaligus), DIKIRIM = dalam perjalanan, DITERIMA = sudah diterima toko
+  tambahKolomBilaBelum(db, 'pengiriman', 'status_kirim', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'driver_nomor', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'driver_nama', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'tanggal_terima', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'diterima_at', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'dilaporkan_oleh', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'penerima', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'foto_terima', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman', 'catatan_terima', 'TEXT');
+  // qty_kirim = qty di surat jalan; qty = yang akhirnya diterima toko (stok & rekap memakai qty)
+  tambahKolomBilaBelum(db, 'pengiriman_item', 'qty_kirim', 'INTEGER');
+  tambahKolomBilaBelum(db, 'pesanan', 'sisa_ditutup', 'INTEGER NOT NULL DEFAULT 0');
+  tambahKolomBilaBelum(db, 'pesanan_pesan', 'pengiriman_id', 'INTEGER');
+  tambahKolomBilaBelum(db, 'pesanan_pesan', 'invoice_id', 'INTEGER');
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

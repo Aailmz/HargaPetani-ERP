@@ -241,21 +241,21 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
     assert.ok(keNomor(ANI)[0].teks.includes('dibuat & disetujui oleh Budi'));
   });
 
-  it('keuangan membuat invoice dari PO disetujui; produksi tidak bisa', async () => {
-    const rProd = await eks.buat_dokumen_pesanan({ no_po: 'FR001-261121' }, ctx(SUGENG, 'Sugeng'));
+  it('keuangan membuat surat jalan dari PO disetujui; produksi tidak bisa', async () => {
+    const rProd = await eks.buat_do({ no_po: 'FR001-261121' }, ctx(SUGENG, 'Sugeng'));
     assert.equal(rProd.ditolak, true);
-    const rMenunggu = await eks.buat_dokumen_pesanan({ no_po: 'FR002-261121' }, ctx(BUDI, 'Budi'));
-    assert.equal(rMenunggu.ok, false, 'PO ditolak tidak bisa dibuatkan invoice');
+    const rMenunggu = await eks.buat_do({ no_po: 'FR002-261121' }, ctx(BUDI, 'Budi'));
+    assert.equal(rMenunggu.ok, false, 'PO ditolak tidak bisa dibuatkan surat jalan');
 
     reset();
-    const rDok = await eks.buat_dokumen_pesanan({ no_po: 'FR001-261121' }, ctx(BUDI, 'Budi'));
+    const rDok = await eks.buat_do({ no_po: 'FR001-261121' }, ctx(BUDI, 'Budi'));
     assert.equal(rDok.ok, true, rDok.pesan);
     assert.equal(rDok.pesanan.status, 'DIKIRIM');
     assert.equal(rDok.pengiriman.tanggal, '2026-11-23');
-    assert.ok(keNomor(FIKRI)[0].teks.includes(rDok.pengiriman.no_inv));
+    assert.ok(keNomor(FIKRI)[0].teks.includes(rDok.pengiriman.no_sj));
 
     const rBatalPo = await eks.batalkan_pesanan({ no_po: 'FR001-261121' }, ctx(ANI, 'Ani'));
-    assert.equal(rBatalPo.ok, false, 'PO yang sudah punya invoice harus dibatalkan invoicenya dulu');
+    assert.equal(rBatalPo.ok, false, 'PO yang sudah punya surat jalan harus dibatalkan pengirimannya dulu');
   });
 
   it('tanpa operator terdaftar, sales diberi peringatan', async () => {

@@ -192,7 +192,11 @@ const TOOL_KARTU_ERP = [
   'ubah_pesanan',
   'batalkan_pesanan',
   'status_pesanan',
-  'buat_dokumen_pesanan',
+  'buat_do',
+  'lapor_terima',
+  'tutup_sisa_pesanan',
+  'ajukan_tukar_faktur',
+  'konfirmasi_tukar_faktur',
   'lapor_produksi',
   'daftar_kebutuhan_produksi',
 ];
@@ -225,15 +229,18 @@ ${
 - PO yang SUDAH tersimpan (punya nomor PO): koreksi pakai ubah_pesanan, batal pakai batalkan_pesanan (hanya setelah user jelas minta batal).
 - Operator yang membalas kartu PO dengan "ok", "approve", "acc", "setuju", atau "gas" artinya approve: panggil setujui_pesanan. "Tolak" + alasan: panggil tolak_pesanan. Approve sekaligus koreksi ("ok tapi qty jadi 10"): panggil ubah_pesanan dulu, lalu setujui_pesanan.
 - Pertanyaan status satu PO ("PO FR001 sampai mana?") pakai status_pesanan; daftar PO (menunggu approval, PO toko X, PO sales Y) pakai daftar_pesanan.
-- Invoice dan surat jalan dibuat dengan buat_dokumen_pesanan, hanya kalau diminta dan PO-nya sudah di-approve.
+- Alur kirim: PO di-approve -> surat jalan (DO) dengan buat_do, hanya kalau diminta ("buat surat jalan PO FR001", "kirim PO FR001 pakai Joko", "kirim sebagian: lemon madu 500 24") -> barang diterima toko (lapor_terima) -> invoice terbit otomatis. Invoice TIDAK dibuat manual.
+- Driver (atau sales/operator) yang melapor barang sudah sampai/diterima, biasanya membalas kartu DO dengan foto surat jalan bertanda tangan: panggil lapor_terima. Foto dari driver yang membalas kartu DO adalah bukti terima, bukan dump. Kalau ada barang ditolak toko, isi item dengan qty yang DITERIMA. Kalau tool minta foto, minta driver kirim fotonya.
+- Sisa PO yang tidak jadi dikirim: tutup_sisa_pesanan (operator, setelah diminta jelas). Batal DO/invoice: batalkan_pengiriman (setelah dikonfirmasi).
+- Tukar faktur: sales/BMA bilang invoice sudah tukar faktur -> ajukan_tukar_faktur (boleh beberapa nomor). Keuangan membalas kartu tukar faktur dengan "ok" -> konfirmasi_tukar_faktur; "tolak" + alasan -> konfirmasi_tukar_faktur setuju=false. Daftar invoice dan status tukar fakturnya pakai daftar_invoice; daftar surat jalan pakai daftar_pengiriman.
 - Stok dicek otomatis saat PO di-approve. Kalau kurang, bot sendiri yang mengabari produksi (kekurangan + buffer); PO tetap jalan. Jangan janji tanggal kirim berubah.
 - Orang produksi melapor hasil yang SUDAH masuk gudang ("sudah produksi lemon madu 250 2 karton"): panggil lapor_produksi. Rencana atau produksi yang belum selesai jangan dicatat. "Produksi apa aja yang masih kurang?" pakai daftar_kebutuhan_produksi.
 - Buffer produksi dan isi per karton diatur operator pakai atur_produk.
 - Daftarkan orang atau ubah perannya pakai atur_pengguna (wajib nomor WA, tanyakan dulu kalau belum ada). Peran: operator, sales, produksi, driver, keuangan; satu orang boleh lebih dari satu. Kode sales (2-4 huruf, contoh FR) dipakai di nomor PO.
 - Jangan mengarang nama toko, produk, harga, nomor PO, atau nomor invoice. Kalau tidak cocok atau ambigu, ajukan satu pertanyaan singkat dengan maksimal 3 kandidat.
-- Pertanyaan stok pakai cek_stok; rekap pengiriman pakai rekap_pengiriman; cari master pakai cari_master; lengkapi alamat/kode/jenis toko pakai lengkapi_master_toko (setelah dikonfirmasi); batal invoice pakai batalkan_pengiriman (setelah dikonfirmasi); kirim ulang PDF pakai kirim_ulang_dokumen.
+- Pertanyaan stok pakai cek_stok; rekap pengiriman pakai rekap_pengiriman; cari master pakai cari_master; lengkapi alamat/kode/jenis toko pakai lengkapi_master_toko (setelah dikonfirmasi); kirim ulang PDF surat jalan/invoice pakai kirim_ulang_dokumen.
 - Kalau tool menolak karena peran, sampaikan apa adanya.
-- Jangan menjanjikan fitur yang belum ada (laporan barang diterima, tukar faktur, pembayaran, kwitansi, pengingat tagihan, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
+- Jangan menjanjikan fitur yang belum ada (pembayaran, kwitansi, pengingat tagihan, tagihan konsinyasi bulanan, retur, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
 
 ATURAN SIMPAN KONTEN NON-PO (DUMP):
 - Untuk konten yang BUKAN PO pengiriman (nota belanja, obrolan penting, catatan lain), pakai alur dump lama (simpan_data, cari_data, ubah_data, hapus_data).
@@ -309,9 +316,14 @@ function buatPesanUser(ctx) {
         .join('\n')}\nAnggap pesan ini jawaban atau koreksi untuk data tersebut.`
     : '';
   const kartuPo = ctx.rujukanPesanan?.length
-    ? `\n\nKARTU PO YANG DIBALAS: ${ctx.rujukanPesanan
-        .map((p) => `PO ${p.no_po} · ${p.toko_nama} · status ${pesananLib.LABEL_STATUS[p.status] || p.status}${p.sales_nama ? ` · sales ${p.sales_nama}` : ''}`)
-        .join('; ')}. Anggap pesan ini tanggapan untuk PO tersebut (approve, tolak, ubah, batal, atau tanya status).`
+    ? `\n\nKARTU YANG DIBALAS: ${ctx.rujukanPesanan
+        .map((p) => {
+          const dibahas = (p.dokumen || []).find((d) => d.invoice_id && d.invoice_id === p.rujukan?.invoice_id) || (p.dokumen || []).find((d) => d.id === p.rujukan?.pengiriman_id);
+          const dok = (p.dokumen || []).map((d) => `${d.no_sj || d.no_inv} ${d.status_kirim === 'DIKIRIM' ? 'dalam perjalanan' : 'diterima'}${d.no_inv && d.no_sj ? ` (invoice ${d.no_inv}, ${pesananLib.LABEL_TUKAR_FAKTUR[d.tukar_faktur] || '-'})` : ''}`);
+          const fokus = dibahas ? ` · kartu ini membahas ${p.rujukan?.invoice_id ? `invoice ${dibahas.no_inv}` : `surat jalan ${dibahas.no_sj}`}` : '';
+          return `PO ${p.no_po} · ${p.toko_nama} · status ${pesananLib.LABEL_STATUS[p.status] || p.status}${p.sales_nama ? ` · sales ${p.sales_nama}` : ''}${dok.length ? ` · dokumen: ${dok.join(', ')}` : ''}${fokus}`;
+        })
+        .join('; ')}. Anggap pesan ini tanggapan untuk PO/surat jalan/invoice tersebut (approve, tolak, ubah, batal, lapor diterima, tukar faktur, atau tanya status).`
     : '';
   const sudah = ctx.sudahAda.length
     ? `\n\nSUDAH TERSIMPAN: sebagian pesan di atas sudah tercatat sebagai ${ctx.sudahAda.map((e) => `${dump.formatId(e.id)} (${e.jenis}: ${e.judul || 'tanpa judul'})`).join('; ')}.`

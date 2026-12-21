@@ -88,6 +88,7 @@ function perbaruiIdentitasBot() {
   botNomor = new Set([nomorDariJid(sock.user?.id), nomorDariJid(sock.user?.lid)].filter(Boolean));
   // Kabar ERP (PO baru, approve, dst.) dikirim lewat socket yang sedang aktif
   notif.setPengirim((jid, text) => sock.sendMessage(jid, { text }));
+  notif.setPengirimFile((jid, filePath) => kirimFile(jid, filePath));
 }
 
 function hapusMentionBot(teks) {

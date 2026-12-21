@@ -82,7 +82,7 @@ function renderInvoiceHtml(data) {
     .replace('{{ALAMAT_TOKO}}', escapeHtml(data.alamat || ''))
     .replace('{{NO_INV}}', escapeHtml(data.no_inv || ''))
     .replace('{{TGL_INV}}', escapeHtml(tgl))
-    .replace('{{TGL_KIRIM}}', escapeHtml(tgl))
+    .replace('{{TGL_KIRIM}}', escapeHtml(data.tanggal_kirim ? tglDMY(data.tanggal_kirim) : tgl))
     .replace('{{NO_PO}}', escapeHtml(data.no_po_toko || ''))
     .replace('{{BARIS_ITEM}}', rowsHtml.join('\n'))
     .replace('{{SUBTOTAL}}', escapeHtml(rupiah(subtotal)))
@@ -190,7 +190,27 @@ async function buatDokumenPengiriman(data, dirDokumen) {
   return { pdf_inv: invPath, pdf_sj: sjPath };
 }
 
+function dirKeluaran(dirDokumen) {
+  return dirDokumen || path.resolve(process.env.DIR_DOKUMEN || path.join(ROOT, 'data', 'dokumen'));
+}
+
+/** Tahap 3: surat jalan saja (saat DO dibuat). */
+async function buatPdfSuratJalan(data, dirDokumen) {
+  const sjPath = path.join(dirKeluaran(dirDokumen), namaFileAman('SJ', data.no_sj));
+  await renderHtmlKePdf(renderSuratJalanHtml(data), sjPath);
+  return sjPath;
+}
+
+/** Tahap 3: invoice saja (saat barang diterima toko). data.tanggal = tanggal invoice, data.tanggal_kirim = tanggal DO. */
+async function buatPdfInvoice(data, dirDokumen) {
+  const invPath = path.join(dirKeluaran(dirDokumen), namaFileAman('INV', data.no_inv));
+  await renderHtmlKePdf(renderInvoiceHtml(data), invPath);
+  return invPath;
+}
+
 module.exports = {
+  buatPdfSuratJalan,
+  buatPdfInvoice,
   escapeHtml,
   namaFileAman,
   renderInvoiceHtml,

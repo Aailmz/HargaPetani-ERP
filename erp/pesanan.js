@@ -13,6 +13,7 @@ const STATUS = {
   DITOLAK: 'DITOLAK',
   DIBATALKAN: 'DIBATALKAN',
   DIKIRIM: 'DIKIRIM',
+  SELESAI: 'SELESAI',
 };
 
 const LABEL_STATUS = {
@@ -20,7 +21,8 @@ const LABEL_STATUS = {
   DISETUJUI: 'Disetujui',
   DITOLAK: 'Ditolak',
   DIBATALKAN: 'Dibatalkan',
-  DIKIRIM: 'Dokumen dibuat, dikirim',
+  DIKIRIM: 'Dalam pengiriman',
+  SELESAI: 'Selesai, diterima toko',
 };
 
 const LABEL_AKSI = {
@@ -34,7 +36,18 @@ const LABEL_AKSI = {
   PERLU_PRODUKSI: 'stok kurang, dikabari ke produksi',
   STOK_SIAP: 'stok dari produksi siap',
   PRODUKSI_DIBATALKAN: 'permintaan produksi dibatalkan',
+  DO_DIBUAT: 'surat jalan (DO) dibuat',
+  DO_DIBATALKAN: 'surat jalan (DO) dibatalkan',
+  DITERIMA: 'barang diterima toko',
+  INVOICE_TERBIT: 'invoice terbit',
+  SELESAI: 'selesai',
+  SISA_DITUTUP: 'sisa PO ditutup',
+  TUKAR_FAKTUR_DIAJUKAN: 'tukar faktur diajukan',
+  TUKAR_FAKTUR_DIKONFIRMASI: 'tukar faktur dikonfirmasi keuangan',
+  TUKAR_FAKTUR_DITOLAK: 'tukar faktur dikembalikan keuangan',
 };
+
+const LABEL_TUKAR_FAKTUR = { BELUM: 'belum tukar faktur', DIAJUKAN: 'tukar faktur menunggu konfirmasi keuangan', DIKONFIRMASI: 'sudah tukar faktur' };
 
 // ========== NOMOR PO ==========
 
@@ -85,10 +98,46 @@ function getItems(db, pesananId) {
     .all(pesananId);
 }
 
+/** DO aktif milik PO beserta invoicenya (tahap 3). */
+function getDokumen(db, pesananId) {
+  return db
+    .prepare(`
+      SELECT pg.id, pg.no_sj, pg.tanggal, pg.status_kirim, pg.driver_nama, pg.driver_nomor, pg.tanggal_terima,
+             iv.id AS invoice_id, iv.no_inv, iv.tukar_faktur, iv.subtotal AS invoice_total
+      FROM pengiriman pg
+      LEFT JOIN invoice iv ON iv.pengiriman_id = pg.id AND iv.status = 'TERBIT'
+      WHERE pg.pesanan_id = ? AND pg.status = 'AKTIF'
+      ORDER BY pg.id
+    `)
+    .all(pesananId);
+}
+
 function lengkapi(db, row) {
   if (!row) return null;
   const toko = getTokoById(db, row.toko_id);
-  return { ...row, toko_nama: toko?.nama || '?', toko_kode: toko?.kode || null, items: getItems(db, row.id) };
+  // terkirim = qty di DO aktif (setelah diterima: qty yang diterima toko); sisa = belum terkirim
+  const stmtKirim = db.prepare(`
+    SELECT COALESCE(SUM(gi.qty), 0) AS s FROM pengiriman_item gi JOIN pengiriman g ON g.id = gi.pengiriman_id
+    WHERE g.pesanan_id = ? AND g.status = 'AKTIF' AND gi.produk_id = ?
+  `);
+  const terpakai = new Map();
+  const items = getItems(db, row.id).map((it) => {
+    const total = stmtKirim.get(row.id, it.produk_id).s;
+    const sudah = terpakai.get(it.produk_id) || 0;
+    const terkirim = Math.min(it.qty, Math.max(0, total - sudah));
+    terpakai.set(it.produk_id, sudah + terkirim);
+    return { ...it, terkirim, sisa: it.qty - terkirim };
+  });
+  const dokumen = getDokumen(db, row.id);
+  return {
+    ...row,
+    toko_nama: toko?.nama || '?',
+    toko_kode: toko?.kode || null,
+    toko_jenis: toko?.jenis || null,
+    items,
+    dokumen,
+    ada_sisa: dokumen.length > 0 && items.some((it) => it.sisa > 0),
+  };
 }
 
 /** Cari pesanan dari id, nomor PO lengkap, atau awalan seperti "FR001" (yang terbaru). */
@@ -155,6 +204,10 @@ function formatKartuPesanan(p, opts = {}) {
   });
   lines.push(`*Total: ${rupiah(p.subtotal)}*`);
   if (p.catatan) lines.push(`Catatan: ${p.catatan}`);
+  for (const d of p.dokumen || []) lines.push(barisDokumen(d));
+  if (p.ada_sisa && !p.sisa_ditutup) {
+    lines.push(`Sisa belum terkirim: ${p.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}`);
+  }
   if (opts.perubahan?.length) lines.push(`Perubahan: ${opts.perubahan.join('; ')}`);
   if (opts.riwayat?.length) {
     lines.push('Riwayat:');
@@ -162,6 +215,15 @@ function formatKartuPesanan(p, opts = {}) {
   }
   if (opts.petunjuk) lines.push(opts.petunjuk);
   return lines.join('\n');
+}
+
+function barisDokumen(d) {
+  if (d.status_kirim === 'DITERIMA') {
+    const inv = d.no_inv ? ` · invoice ${d.no_inv} (${LABEL_TUKAR_FAKTUR[d.tukar_faktur] || d.tukar_faktur})` : ' · tanpa invoice';
+    return `✅ ${d.no_sj} diterima ${tglDMY(d.tanggal_terima)}${inv}`;
+  }
+  if (d.status_kirim === 'DIKIRIM') return `🚚 ${d.no_sj} dalam perjalanan${d.driver_nama ? ` (driver ${d.driver_nama})` : ''}`;
+  return `🧾 ${d.no_sj || d.no_inv}`;
 }
 
 const PETUNJUK_APPROVAL = 'Balas pesan ini: *ok* untuk approve, *tolak* + alasannya, atau tulis perubahannya.';
@@ -332,9 +394,10 @@ function batalkanPesanan(db, input, alasan, ctx = {}) {
   const p = getPesanan(db, input);
   if (!p) return tidakKetemu(input);
   const { operator, pemilik } = infoAkses(p, ctx);
-  if (p.status === STATUS.DIKIRIM) {
-    const pg = db.prepare("SELECT no_inv FROM pengiriman WHERE pesanan_id = ? AND status = 'AKTIF' ORDER BY id DESC LIMIT 1").get(p.id);
-    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} sudah punya invoice ${pg?.no_inv || ''}. Batalkan pengirimannya dulu, baru PO-nya.` };
+  if (p.status === STATUS.DIKIRIM || p.status === STATUS.SELESAI) {
+    const no = p.dokumen.map((d) => d.no_sj || d.no_inv).join(', ');
+    const saran = p.status === STATUS.DIKIRIM ? ' Kalau sisanya tidak jadi dikirim, pakai tutup sisa PO.' : '';
+    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} sudah punya surat jalan ${no}. Batalkan pengirimannya dulu kalau memang batal.${saran}` };
   }
   const bolehDari = operator ? [STATUS.MENUNGGU_APPROVAL, STATUS.DISETUJUI] : pemilik ? [STATUS.MENUNGGU_APPROVAL] : [];
   if (!bolehDari.length) return { ok: false, ditolak: true, pesan: 'PO ini hanya bisa dibatalkan oleh operator atau sales yang membuatnya.' };
@@ -537,9 +600,10 @@ function barisPesanan(p) {
 
 // ========== KARTU WA YANG MEMBAHAS PESANAN ==========
 
-function catatPesanPesanan(db, pesananId, chatJid, pesanIds = []) {
-  const stmt = db.prepare('INSERT OR IGNORE INTO pesanan_pesan (pesanan_id, chat_jid, pesan_id) VALUES (?, ?, ?)');
-  for (const id of pesanIds) if (id && chatJid) stmt.run(pesananId, chatJid, id);
+/** Ingat pesan WA yang membahas PO (dan opsional DO/invoice tertentu) supaya balasannya jelas targetnya. */
+function catatPesanPesanan(db, pesananId, chatJid, pesanIds = [], ref = {}) {
+  const stmt = db.prepare('INSERT OR IGNORE INTO pesanan_pesan (pesanan_id, chat_jid, pesan_id, pengiriman_id, invoice_id) VALUES (?, ?, ?, ?, ?)');
+  for (const id of pesanIds) if (id && chatJid) stmt.run(pesananId, chatJid, id, ref.pengirimanId ?? null, ref.invoiceId ?? null);
 }
 
 /** Pesanan yang dibahas pesan-pesan bot ini (dipakai saat orang membalas kartu PO). */
@@ -547,14 +611,22 @@ function cariPesananByPesan(db, pesanIds = []) {
   const ids = pesanIds.filter(Boolean);
   if (!ids.length) return [];
   const rows = db
-    .prepare(`SELECT DISTINCT pesanan_id FROM pesanan_pesan WHERE pesan_id IN (${ids.map(() => '?').join(',')})`)
+    .prepare(`SELECT pesanan_id, MAX(pengiriman_id) AS pengiriman_id, MAX(invoice_id) AS invoice_id FROM pesanan_pesan WHERE pesan_id IN (${ids.map(() => '?').join(',')}) GROUP BY pesanan_id`)
     .all(...ids);
-  return rows.map((r) => getPesanan(db, r.pesanan_id)).filter(Boolean);
+  return rows
+    .map((r) => {
+      const p = getPesanan(db, r.pesanan_id);
+      return p ? { ...p, rujukan: { pengiriman_id: r.pengiriman_id, invoice_id: r.invoice_id } } : null;
+    })
+    .filter(Boolean);
 }
 
 module.exports = {
   STATUS,
   LABEL_STATUS,
+  LABEL_TUKAR_FAKTUR,
+  getDokumen,
+  barisDokumen,
   PETUNJUK_APPROVAL,
   normalNoPo,
   buatNomorPo,

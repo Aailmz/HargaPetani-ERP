@@ -129,7 +129,12 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 |---|---|
 | Kirim PO, ubah/batalkan PO sendiri yang masih menunggu approval, lengkapi master toko | sales, operator |
 | Approve, tolak, ubah, batalkan PO apa pun (sebelum ada invoice) | operator |
-| Buat / batalkan invoice & surat jalan | operator, keuangan |
+| Buat / batalkan surat jalan (DO); invoice ikut batal | operator, keuangan |
+| Lapor barang diterima toko (foto surat jalan) | driver, sales pemilik PO, operator |
+| Tutup sisa PO yang tidak jadi dikirim | operator |
+| Ajukan tukar faktur | sales (invoice dari PO miliknya), operator |
+| Konfirmasi / kembalikan tukar faktur | keuangan, operator |
+| Daftar surat jalan & invoice | semua peran (sales dan driver hanya miliknya) |
 | Status dan daftar PO, kirim ulang PDF | semua peran (sales hanya melihat PO miliknya) |
 | Cek stok, rekap pengiriman, cari master | siapa saja |
 | Atur pengguna, atur buffer produksi & isi per karton | operator |
@@ -143,7 +148,7 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 3. PO tersimpan dengan nomor dari bot, format standar sales `{KODE}{NNN}-{YYMMDD}` (contoh `FR001-261221`, urut per sales per hari, tidak pernah dipakai ulang). Status **Menunggu approval**.
 4. **Semua operator dapat kartu PO lewat chat pribadi.** Cukup *balas kartu itu*: `ok` untuk approve, `tolak stok habis`, atau tulis perubahannya (`qty jadi 24`, `ok tapi kirim tanggal 23`). Satu operator cukup; operator lain dikabari bahwa PO sudah di-approve, dan approve kedua ditolak dengan menyebut siapa yang sudah approve.
 5. **Sales dikabari** setiap kali PO-nya di-approve, ditolak (beserta alasannya), diubah, atau dibatalkan. PO yang dibuat operator langsung disetujui, dan operator lain dikabari.
-6. **Invoice & surat jalan** dibuat dari PO yang sudah di-approve: `buat invoice PO FR001-261221` (operator/keuangan). PO jadi berstatus *dikirim*. Kalau invoicenya dibatalkan (`batalkan 2111/GELAELMT/INV2026`), PO kembali ke *disetujui*.
+6. **Surat jalan, barang diterima, invoice**: lihat bagian 4c.
 7. Tanya kapan saja: `PO FR001 sampai mana?` (status + riwayat siapa melakukan apa), `PO yang menunggu approval`, `PO Fikri minggu ini`, `stok lemon madu 250 berapa?`, `rekap september per toko`.
 
 Membalas kartu bot (kartu PO baru, kartu approve, kartu status) selalu dianggap membahas PO di kartu itu, jadi nomor PO tidak perlu diketik ulang. Di grup, draft PO dipisah per pengirim, jadi dua sales bisa membuat draft bersamaan. Bot tetap membaca dan membalas di grup seperti biasa (lewat tag atau balasan ke pesan bot).
@@ -152,13 +157,24 @@ Membalas kartu bot (kartu PO baru, kartu approve, kartu status) selalu dianggap 
 
 Produksi tidak 1:1 dengan PO. Bot hanya mengabari produksi kalau stok gudang tidak cukup.
 
-1. Saat PO di-approve (termasuk PO operator yang langsung disetujui), bot menghitung stok tersedia di gudang PO: stok teoritis dikurangi qty PO lain yang sudah di-approve tapi belum dibuat invoicenya, ditambah produksi yang masih berjalan.
+1. Saat PO di-approve (termasuk PO operator yang langsung disetujui), bot menghitung stok tersedia di gudang PO: stok teoritis dikurangi qty PO lain yang sudah di-approve tapi belum keluar gudang (belum ada surat jalannya), ditambah produksi yang masih berjalan.
 2. Kalau kurang, bot membuat **permintaan produksi** = kekurangan + buffer produk, lalu mengirimnya ke semua orang berperan **produksi**, contoh: `RTD Lemon Madu 500 · kurang 28 + buffer 24 = 52 botol (4 karton + 4)`. PO tetap jalan; kartu approve diberi catatan `⚠️ Stok DEPOK kurang ...`.
 3. PO yang sudah di-approve lalu diubah hanya menambah permintaan sebesar kekurangan tambahan (buffer tidak dihitung dua kali). Produk yang dihapus, gudang yang diganti, atau PO yang dibatalkan membuat permintaan lamanya dibatalkan, dan produksi dikabari.
 4. Produksi melapor hasil yang sudah masuk gudang: `sudah produksi lemon madu 500 4 karton`. Stok bertambah (`stok_masuk`, sumber `PRODUKSI`) dan permintaan ditutup urut dari yang paling lama. Operator dikabari stok terbarunya; sales dikabari kalau stok untuk PO-nya sudah siap.
 5. Atur per produk: `buffer lemon madu 500 jadi 24`, `isi karton lemon madu 500 12 botol` (operator). Buffer bawaan 0. Tanya: `produksi apa aja yang masih kurang?`, `stok lemon madu 500 berapa?` (menampilkan teoritis, sudah dipesan, sedang diproduksi, dan sisa bebas).
 
 Stok KODAU belum bisa dihitung (tidak ada data barang masuk), jadi PO dari KODAU belum dicek otomatis dan kartunya memberi tahu hal itu.
+
+### 4c. Surat jalan (DO), barang diterima, invoice, tukar faktur
+
+1. **Surat jalan** dibuat dari PO yang sudah di-approve (operator/keuangan): `buat surat jalan PO FR001 pakai Joko`. Nomor `DO/{DDMM}/{KODE_TOKO}/{YYYY}` (contoh `DO/2211/GELAELMT/2026`), tanggal = tanggal kirim PO (atau hari ini kalau sudah lewat). Barang dianggap keluar gudang dan stok terpotong. PO jadi *dalam pengiriman*. Invoice **belum** dibuat.
+2. **Kirim sebagian**: `kirim sebagian PO FR001: lemon madu 500 12`. Sisanya tetap tercatat di PO (dan tetap dihitung "dipesan" di stok) sampai dikirim dengan surat jalan berikutnya atau ditutup operator (`tutup sisa PO FR001, toko cukup segini`).
+3. **Driver** dapat kartu antar barang + PDF surat jalan lewat chat pribadi. Kalau driver tidak disebut, semua driver dikabari. Setelah barang diterima, driver *membalas kartu itu* dengan foto surat jalan bertanda tangan (wajib foto untuk driver/sales, operator boleh tanpa foto). Barang yang ditolak toko ditulis qty diterimanya: `pure lemon 250 diterima 10, 2 penyok`.
+4. **Invoice terbit otomatis** saat barang diterima, dari qty yang diterima. Nomor `{DDMM}/{KODE_TOKO}/INV{YYYY}` dari tanggal terima. Barang yang ditolak dianggap kembali ke gudang (stok bertambah lagi) dan jadi sisa PO. Keuangan dan sales dapat kartu invoice + PDF. PO *selesai* kalau semua surat jalan diterima dan tidak ada sisa.
+5. **Tukar faktur**: sales/BMA melapor `invoice 2211/GELAELMT/INV2026 dan INV2026-1 sudah tukar faktur` (boleh dengan foto tanda terima). Keuangan dapat kartu per invoice dan cukup *membalas*: `ok` untuk konfirmasi, atau `tolak belum distempel` untuk mengembalikan ke sales. Tanya: `invoice yang belum tukar faktur`, `tukar faktur yang menunggu konfirmasi`, `DO yang masih di jalan`.
+6. **Batal**: `batalkan DO/2211/GELAELMT/2026` membatalkan surat jalan beserta invoicenya kalau sudah terbit. Stok kembali, nomor tidak dipakai ulang, driver dan keuangan dikabari, dan PO bisa dikirim ulang.
+
+Foto bukti terima dan tukar faktur disimpan di `DIR_DOKUMEN/bukti`. Data lama (impor Excel dan invoice tahap 1) tetap dianggap invoice + surat jalan satu nomor.
 
 Riwayat status tersimpan di tabel `pesanan_event`, isi PO di `pesanan` dan `pesanan_item`, dan kartu WA yang membahas PO di `pesanan_pesan`. Tab **PESANAN** di Google Sheets ditulis ulang otomatis (500 PO terbaru) setiap ada perubahan.
 
@@ -169,10 +185,11 @@ node scripts/simulate.js buat_draft_po '{"toko":"gelael mt haryono","tanggal":"2
 node scripts/simulate.js ubah_draft '{"gudang":"KODAU"}'
 node scripts/simulate.js ubah_draft '{"gudang":"DEPOK"}'
 node scripts/simulate.js konfirmasi_draft '{}'
-node scripts/simulate.js buat_dokumen_pesanan '{"no_po":"<nomor PO dari langkah sebelumnya>"}'
+node scripts/simulate.js buat_do '{"no_po":"<nomor PO dari langkah sebelumnya>"}'
+node scripts/simulate.js lapor_terima '{"no_do":"<nomor DO dari langkah sebelumnya>"}'
 node scripts/simulate.js cek_stok '{"produk":"lemon madu 250"}'
 node scripts/simulate.js rekap_pengiriman '{"toko":"gelael mt haryono"}'
-node scripts/simulate.js batalkan_pengiriman '{"no_inv":"2111/GELAELMT/INV2026","alasan":"uji demo"}'
+node scripts/simulate.js batalkan_pengiriman '{"no_inv":"<nomor DO atau invoice>","alasan":"uji demo"}'
 ```
 
 ### 6. Menjalankan Unit Test

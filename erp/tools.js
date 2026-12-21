@@ -1,8 +1,10 @@
 // Definisi tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js.
-// Akses per peran (tahap 0), alur PO dengan approval operator (tahap 1), stok vs PO dan produksi (tahap 2).
+// Akses per peran (tahap 0), alur PO dengan approval operator (tahap 1), stok vs PO dan produksi (tahap 2),
+// surat jalan / barang diterima / invoice / tukar faktur (tahap 3).
 
 const { susunDraft, ubahDraft, hapusDraft } = require('./po');
-const { buatDokumenPesanan, batalkanPengiriman, ambilDokumenPengiriman } = require('./pengiriman');
+const kirimLib = require('./pengiriman');
+const invoiceLib = require('./invoice');
 const { hitungStok } = require('./stok');
 const { rekapPengiriman } = require('./laporan');
 const { cocokkanToko, cocokkanProduk, cariKandidatMaster } = require('./match');
@@ -10,7 +12,7 @@ const { lengkapiToko, buatTokoBaru, getTokoById } = require('./master');
 const pesananLib = require('./pesanan');
 const produksiLib = require('./produksi');
 const { PERAN, LABEL_PERAN, peranPengguna, punyaPeran, normalNomor, aturPengguna, daftarPengguna, formatPengguna } = require('./pengguna');
-const { nomorDariJid, parseTanggalIndo } = require('../utils');
+const { nomorDariJid, parseTanggalIndo, rupiah: rupiahSingkat } = require('../utils');
 
 const { STATUS, LABEL_STATUS, PETUNJUK_APPROVAL, formatKartuPesanan, catatPesanPesanan } = pesananLib;
 
@@ -30,9 +32,15 @@ const AKSES_TOOL = {
   batalkan_pesanan: ['SALES', 'OPERATOR'],
   status_pesanan: SEMUA_PERAN,
   daftar_pesanan: SEMUA_PERAN,
-  buat_dokumen_pesanan: ['OPERATOR', 'KEUANGAN'],
+  buat_do: ['OPERATOR', 'KEUANGAN'],
+  lapor_terima: ['DRIVER', 'OPERATOR', 'SALES'],
+  tutup_sisa_pesanan: ['OPERATOR'],
+  daftar_pengiriman: SEMUA_PERAN,
   batalkan_pengiriman: ['OPERATOR', 'KEUANGAN'],
   kirim_ulang_dokumen: SEMUA_PERAN,
+  ajukan_tukar_faktur: ['SALES', 'OPERATOR'],
+  konfirmasi_tukar_faktur: ['KEUANGAN', 'OPERATOR'],
+  daftar_invoice: SEMUA_PERAN,
   atur_pengguna: ['OPERATOR'],
   daftar_pengguna: ['OPERATOR'],
   lapor_produksi: ['PRODUKSI', 'OPERATOR'],
@@ -79,7 +87,7 @@ function tolakAkses(namaTool) {
 
 const ARG_NO_PO = {
   type: 'string',
-  description: 'Nomor PO, contoh FR001-261221 (boleh ditulis "PO FR001 - 261221"). Kalau user membalas kartu PO, ambil dari blok KARTU PO YANG DIBALAS.',
+  description: 'Nomor PO, contoh FR001-261221 (boleh ditulis "PO FR001 - 261221"). Kalau user membalas kartu PO, ambil dari blok KARTU YANG DIBALAS.',
 };
 
 const ITEM_UBAH = {
@@ -274,11 +282,12 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'batalkan_pengiriman',
-      description: 'Batalkan invoice/surat jalan yang sudah dibuat (soft delete). PO-nya kembali ke status disetujui. Panggil hanya setelah user mengonfirmasi.',
+      description:
+        'Batalkan surat jalan (DO) beserta invoicenya kalau sudah terbit (soft delete). Stok kembali, PO bisa dikirim ulang. Panggil hanya setelah user mengonfirmasi.',
       parameters: {
         type: 'object',
         properties: {
-          no_inv: { type: 'string', description: 'Nomor Invoice / SJ yang akan dibatalkan' },
+          no_inv: { type: 'string', description: 'Nomor DO (DO/2111/GELAELMT/2026) atau nomor invoice' },
           alasan: { type: 'string', description: 'Alasan pembatalan' },
         },
         required: ['no_inv'],
@@ -289,11 +298,11 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'kirim_ulang_dokumen',
-      description: 'Kirim ulang PDF Invoice dan Surat Jalan untuk nomor invoice yang sudah tercatat.',
+      description: 'Kirim ulang PDF surat jalan dan invoice (kalau sudah terbit) dari nomor DO, nomor invoice, atau nomor PO.',
       parameters: {
         type: 'object',
         properties: {
-          no_inv: { type: 'string', description: 'Nomor Invoice / SJ' },
+          no_inv: { type: 'string', description: 'Nomor DO, nomor invoice, atau nomor PO' },
         },
         required: ['no_inv'],
       },
@@ -372,8 +381,8 @@ const TOOLS_ERP = [
         properties: {
           status: {
             type: 'string',
-            enum: ['MENUNGGU_APPROVAL', 'DISETUJUI', 'DIKIRIM', 'DITOLAK', 'DIBATALKAN', 'BERJALAN', 'SEMUA'],
-            description: 'BERJALAN = menunggu approval + disetujui (default)',
+            enum: ['MENUNGGU_APPROVAL', 'DISETUJUI', 'DIKIRIM', 'SELESAI', 'DITOLAK', 'DIBATALKAN', 'BERJALAN', 'SEMUA'],
+            description: 'BERJALAN = menunggu approval + disetujui + dalam pengiriman (default)',
           },
           toko: { type: 'string' },
           sales: { type: 'string', description: 'Nomor WA atau nama sales' },
@@ -387,9 +396,120 @@ const TOOLS_ERP = [
   {
     type: 'function',
     function: {
-      name: 'buat_dokumen_pesanan',
-      description: 'Buat PDF invoice & surat jalan untuk PO yang sudah di-approve, lalu kirim ke user. PO jadi berstatus dikirim.',
-      parameters: { type: 'object', properties: { no_po: ARG_NO_PO }, required: ['no_po'] },
+      name: 'buat_do',
+      description:
+        'Buat surat jalan / DO (PDF) untuk PO yang sudah di-approve; barang keluar gudang dan stok terpotong. Invoice BELUM dibuat (terbit otomatis saat barang diterima toko). Default semua sisa PO; isi item untuk kirim sebagian.',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_po: ARG_NO_PO,
+          driver: { type: 'string', description: 'Nama atau nomor driver terdaftar (opsional; kosong = dikabarkan ke semua driver)' },
+          item: { ...ITEM_UBAH, description: 'Hanya untuk kirim sebagian: produk dan qty yang dikirim' },
+          tanggal: { type: 'string', description: 'Tanggal kirim (opsional; default tanggal kirim PO atau hari ini)' },
+          catatan: { type: 'string' },
+        },
+        required: ['no_po'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'lapor_terima',
+      description:
+        'Catat barang SUDAH diterima toko (biasanya driver membalas kartu DO dengan foto surat jalan bertanda tangan). Item yang tidak disebut dianggap diterima penuh. Invoice terbit otomatis dari qty yang diterima.',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_do: { type: 'string', description: 'Nomor DO atau nomor PO. Ambil dari blok KARTU YANG DIBALAS kalau ada; boleh kosong kalau driver hanya punya satu DO di jalan.' },
+          item: {
+            type: 'array',
+            description: 'Hanya produk yang qty diterimanya BERBEDA dari surat jalan',
+            items: {
+              type: 'object',
+              properties: { produk: { type: 'string' }, qty: { type: 'integer', description: 'Qty yang diterima toko' } },
+              required: ['produk', 'qty'],
+            },
+          },
+          penerima: { type: 'string', description: 'Nama penerima di toko kalau disebut' },
+          catatan: { type: 'string', description: 'Mis. alasan barang ditolak' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'tutup_sisa_pesanan',
+      description: 'Tutup sisa PO yang tidak jadi dikirim (khusus operator) supaya PO selesai. Panggil hanya setelah operator jelas meminta.',
+      parameters: {
+        type: 'object',
+        properties: { no_po: ARG_NO_PO, alasan: { type: 'string' } },
+        required: ['no_po'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_pengiriman',
+      description: 'Daftar surat jalan (DO): yang masih dalam perjalanan atau sudah diterima. Driver otomatis melihat DO miliknya.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['DIKIRIM', 'DITERIMA', 'SEMUA'], description: 'Default DIKIRIM (dalam perjalanan)' },
+          toko: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'ajukan_tukar_faktur',
+      description:
+        'Sales/BMA melapor invoice sudah ditukar faktur di toko (bisa beberapa invoice sekaligus). Dikirim ke keuangan untuk dikonfirmasi.',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_inv: { type: 'array', items: { type: 'string' }, description: 'Nomor invoice (atau nomor PO/DO kalau hanya satu invoice)' },
+          tanggal: { type: 'string', description: 'Tanggal tukar faktur (default hari ini)' },
+          catatan: { type: 'string' },
+        },
+        required: ['no_inv'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'konfirmasi_tukar_faktur',
+      description: 'Keuangan mengonfirmasi tukar faktur yang diajukan sales ("ok"), atau mengembalikannya (setuju=false + alasan).',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_inv: { type: 'array', items: { type: 'string' } },
+          setuju: { type: 'boolean', description: 'Default true' },
+          alasan: { type: 'string' },
+        },
+        required: ['no_inv'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_invoice',
+      description: 'Daftar invoice terbit, bisa disaring status tukar faktur ("invoice yang belum tukar faktur", "tukar faktur yang menunggu konfirmasi"), toko, atau sales.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tukar_faktur: { type: 'string', enum: ['BELUM', 'DIAJUKAN', 'DIKONFIRMASI', 'SEMUA'], description: 'Default SEMUA' },
+          toko: { type: 'string' },
+          sales: { type: 'string', description: 'Nomor WA atau nama sales' },
+          milik_saya: { type: 'boolean' },
+        },
+      },
     },
   },
   {
@@ -548,6 +668,7 @@ function buatEksekutorErp(deps = {}) {
   const namaPengirim = (ctx) => ctx.pengirimNama || normalNomor(ctx.pengirimJid) || 'seseorang';
 
   /** Kirim kabar ke nomor/peran tertentu dan ingat pesan itu membahas PO yang mana (supaya bisa dibalas). */
+  // tujuan: { peran | nomor, kecuali, file, pengirimanId, invoiceId }
   const kabari = async (db, pesanan, tujuan, teks, ctx) => {
     const notif = getNotif();
     const kecuali = [ctx.pengirimJid];
@@ -557,7 +678,14 @@ function buatEksekutorErp(deps = {}) {
       const r = await notif.kirimKeNomor(tujuan.nomor, teks);
       if (r) hasil = [r];
     }
-    for (const r of hasil) if (r.pesanId) catatPesanPesanan(db, pesanan.id, r.jid, [r.pesanId]);
+    const ref = { pengirimanId: tujuan.pengirimanId, invoiceId: tujuan.invoiceId };
+    for (const r of hasil) {
+      if (r.pesanId && pesanan?.id) catatPesanPesanan(db, pesanan.id, r.jid, [r.pesanId], ref);
+      if (tujuan.file) {
+        const f = await notif.kirimFileKeNomor(r.nomor, tujuan.file);
+        if (f?.pesanId && pesanan?.id) catatPesanPesanan(db, pesanan.id, r.jid, [f.pesanId], ref);
+      }
+    }
     return hasil;
   };
 
@@ -748,7 +876,7 @@ function buatEksekutorErp(deps = {}) {
       const peran = peranDari(ctx);
       const filter = { limit: 30 };
       const st = args.status || 'BERJALAN';
-      if (st === 'BERJALAN') filter.status = [STATUS.MENUNGGU_APPROVAL, STATUS.DISETUJUI];
+      if (st === 'BERJALAN') filter.status = [STATUS.MENUNGGU_APPROVAL, STATUS.DISETUJUI, STATUS.DIKIRIM];
       else if (st !== 'SEMUA') filter.status = st;
       if (args.toko) {
         const mt = cocokkanToko(db, args.toko);
@@ -782,21 +910,168 @@ function buatEksekutorErp(deps = {}) {
       };
     }),
 
-    buat_dokumen_pesanan: jaga('buat_dokumen_pesanan', async (args, ctx) => {
+    buat_do: jaga('buat_do', async (args, ctx) => {
       const db = getDb();
-      const res = await buatDokumenPesanan(db, args.no_po, ctx, {
+      const { no_po: noPo, ...sisaArgs } = args;
+      const res = await kirimLib.buatDo(db, noPo, sisaArgs, ctxPesanan(ctx), {
         dirDokumen: getDirDokumen(),
         skipPdf: ctx.skipPdf,
         afterInsertHook: ctx.afterInsertHook,
       });
       if (!res.ok) return res;
-      if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
       if (ctx.kirimFile && res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
       const p = res.pesanan;
-      await kabari(db, p, { nomor: p.sales_nomor }, `🧾 Invoice & surat jalan PO ${p.no_po} (${p.toko_nama}) sudah dibuat: ${res.pengiriman.no_inv}.`, ctx);
-      sinkronKirim(res.pengiriman, res.items);
+      const pg = res.pengiriman;
+      const ref = { pengirimanId: pg.id };
+      const kartuDriver = kirimLib.formatKartuDo(pg, { judul: '🚚 *ANTAR BARANG*', alamat: res.alamat, petunjuk: kirimLib.PETUNJUK_DRIVER });
+      const keDriver = res.driver
+        ? await kabari(db, p, { nomor: res.driver.nomor, file: res.pdf_sj, ...ref }, kartuDriver, ctx)
+        : await kabari(db, p, { peran: 'DRIVER', file: res.pdf_sj, ...ref }, kartuDriver, ctx);
+      if (!keDriver.length && !(res.driver && normalNomor(res.driver.nomor) === normalNomor(ctx.pengirimJid))) {
+        res.peringatan = res.driver
+          ? `Kabar ke driver ${res.driver.nama || res.driver.nomor} gagal terkirim.`
+          : 'Belum ada driver terdaftar yang bisa dikabari. Surat jalan tetap dibuat; laporan barang diterima bisa dari operator atau sales.';
+      }
+      const teksSales = `🚚 PO ${p.no_po} (${p.toko_nama}) dikirim: ${pg.no_sj}${res.driver ? `, driver ${res.driver.nama || res.driver.nomor}` : ''}${res.sebagian ? ' (sebagian)' : ''}.`;
+      await kabari(db, p, { nomor: p.sales_nomor, ...ref }, teksSales, ctx);
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor, res.driver?.nomor].filter(Boolean), ...ref }, teksSales, ctx);
       sinkronPesanan(p);
       return res;
+    }),
+
+    lapor_terima: jaga('lapor_terima', async (args, ctx) => {
+      const db = getDb();
+      const c = ctxPesanan(ctx);
+      let noDo = args.no_do;
+      if (!noDo) {
+        const filter = { status_kirim: 'DIKIRIM' };
+        if (!punyaPeran(c.peran, 'OPERATOR')) {
+          if (punyaPeran(c.peran, 'DRIVER')) filter.driver_nomor = normalNomor(ctx.pengirimJid);
+          else filter.sales_nomor = normalNomor(ctx.pengirimJid);
+        }
+        const jalan = kirimLib.daftarPengiriman(db, filter);
+        if (jalan.length !== 1) {
+          return {
+            ok: false,
+            pesan: jalan.length ? `Ada ${jalan.length} surat jalan yang masih di jalan. Yang mana? ${jalan.map(kirimLib.barisPengiriman).join('; ')}` : 'Tidak ada surat jalan yang sedang di jalan.',
+          };
+        }
+        noDo = jalan[0].id;
+      }
+      const target = kirimLib.getPengiriman(db, noDo, { statusKirim: 'DIKIRIM' });
+      const foto = kirimLib.siapkanFotoBukti(ctx.lampiran, getDirDokumen(), `TERIMA-${target?.no_sj || 'DO'}`);
+      const res = await kirimLib.laporTerima(db, noDo, args, c, { dirDokumen: getDirDokumen(), skipPdf: ctx.skipPdf, foto: foto.paths });
+      if (!res.ok) return res;
+      foto.salin();
+      const pg = res.pengiriman;
+      const p = res.pesanan || { id: null };
+      const iv = res.invoice;
+      const ref = { pengirimanId: pg.id, invoiceId: iv?.id };
+      const oleh = namaPengirim(ctx);
+      const selisih = res.selisih.length ? ` Tidak diterima: ${res.selisih.map((x) => `${x.produk} ${x.kirim - x.diterima}`).join(', ')} (kembali ke gudang).` : '';
+      const sisa = res.pesanan?.ada_sisa && !res.pesanan.sisa_ditutup ? ` Sisa PO belum terkirim: ${res.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}.` : '';
+      if (iv) {
+        const kartuInv = invoiceLib.formatKartuInvoice(invoiceLib.getInvoice(db, iv.id), { judul: `🧾 *INVOICE TERBIT* (barang diterima, dilaporkan ${oleh})` });
+        await kabari(db, p, { peran: 'KEUANGAN', file: res.pdf_inv, ...ref }, kartuInv + (selisih ? `\n⚠️${selisih}` : ''), ctx);
+        if (p.sales_nomor) {
+          await kabari(db, p, { nomor: p.sales_nomor, file: res.pdf_inv, ...ref }, `${kartuInv}${selisih ? `\n⚠️${selisih}` : ''}\nSetelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).`, ctx);
+        }
+      }
+      const teksOp = `✅ ${pg.no_sj} (${pg.toko_nama}) diterima toko, dilaporkan ${oleh}.${iv ? ` Invoice ${iv.no_inv} ${rupiahSingkat(iv.subtotal)}.` : ' Tidak ada barang yang diterima.'}${selisih}${sisa}`;
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor].filter(Boolean), ...ref }, teksOp, ctx);
+      if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
+      if (iv) sinkronKirim(pg, pg.items);
+      if (res.pesanan) sinkronPesanan(res.pesanan);
+      return res;
+    }),
+
+    tutup_sisa_pesanan: jaga('tutup_sisa_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const res = kirimLib.tutupSisaPesanan(db, args.no_po, args.alasan, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const p = res.pesanan;
+      await kabari(db, p, { nomor: p.sales_nomor }, `📪 Sisa PO ${p.no_po} (${p.toko_nama}) tidak dikirim: ${res.sisa.join(', ')}${res.alasan ? ` (${res.alasan})` : ''}. Ditutup oleh ${namaPengirim(ctx)}.`, ctx);
+      const dibatalkan = produksiLib.batalkanPermintaanPesanan(db, p.id, 'sisa PO ditutup');
+      if (dibatalkan.length) await kabari(db, p, { peran: 'PRODUKSI' }, produksiLib.formatPesanBatalProduksi(p, dibatalkan, 'sisa PO ditutup'), ctx);
+      sinkronPesanan(p);
+      return { ...res, kartu: formatKartuPesanan(p, { judul: '📪 *SISA PO DITUTUP*' }) };
+    }),
+
+    daftar_pengiriman: jaga('daftar_pengiriman', async (args, ctx) => {
+      const db = getDb();
+      const peran = peranDari(ctx);
+      const filter = { limit: 30 };
+      const st = args.status || 'DIKIRIM';
+      if (st !== 'SEMUA') filter.status_kirim = st;
+      if (!punyaPeran(peran, 'OPERATOR', 'KEUANGAN')) {
+        if (punyaPeran(peran, 'DRIVER')) filter.driver_nomor = normalNomor(ctx.pengirimJid);
+        else if (peran.every((x) => x === 'SALES')) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      }
+      if (args.toko) {
+        const mt = cocokkanToko(db, args.toko);
+        if (mt.status !== 'COCOK') return { ok: false, pesan: `Toko "${args.toko}" tidak spesifik/tidak ketemu.`, kandidat: (mt.kandidat || []).map((k) => k.nama) };
+        filter.toko_id = mt.hasil.id;
+      }
+      const rows = kirimLib.daftarPengiriman(db, filter);
+      return { ok: true, jumlah: rows.length, hasil: rows.map(kirimLib.barisPengiriman) };
+    }),
+
+    ajukan_tukar_faktur: jaga('ajukan_tukar_faktur', async (args, ctx) => {
+      const db = getDb();
+      const foto = kirimLib.siapkanFotoBukti(ctx.lampiran, getDirDokumen(), 'TUKAR-FAKTUR');
+      const res = invoiceLib.ajukanTukarFaktur(db, args.no_inv, { ...args, foto: foto.paths }, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      foto.salin();
+      const oleh = namaPengirim(ctx);
+      let terkirim = 0;
+      for (const iv of res.invoice) {
+        const p = iv.pesanan_id ? { id: iv.pesanan_id } : null;
+        const kartu = invoiceLib.formatKartuInvoice(iv, { judul: `📨 *TUKAR FAKTUR dari ${oleh}*, menunggu konfirmasi`, petunjuk: invoiceLib.PETUNJUK_KEUANGAN });
+        const r = await kabari(db, p, { peran: 'KEUANGAN', pengirimanId: iv.pengiriman_id, invoiceId: iv.id }, kartu, ctx);
+        terkirim += r.length;
+      }
+      if (!terkirim && !punyaPeran(peranDari(ctx), 'KEUANGAN')) res.peringatan = 'Belum ada orang keuangan terdaftar yang bisa dikabari. Daftarkan dulu pakai peran keuangan.';
+      return res;
+    }),
+
+    konfirmasi_tukar_faktur: jaga('konfirmasi_tukar_faktur', async (args, ctx) => {
+      const db = getDb();
+      const res = invoiceLib.konfirmasiTukarFaktur(db, args.no_inv, args, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const oleh = namaPengirim(ctx);
+      for (const iv of res.invoice) {
+        const p = iv.pesanan_id ? { id: iv.pesanan_id } : null;
+        const teks = res.setuju
+          ? `✅ Tukar faktur ${iv.no_inv} (${iv.toko_nama}) sudah dikonfirmasi ${oleh}.`
+          : `↩️ Tukar faktur ${iv.no_inv} (${iv.toko_nama}) dikembalikan ${oleh}${res.alasan ? `: ${res.alasan}` : ''}. Cek lagi lalu ajukan ulang.`;
+        await kabari(db, p, { nomor: iv.tf_diajukan_nomor || iv.sales_nomor, pengirimanId: iv.pengiriman_id, invoiceId: iv.id }, teks, ctx);
+      }
+      return res;
+    }),
+
+    daftar_invoice: jaga('daftar_invoice', async (args, ctx) => {
+      const db = getDb();
+      const peran = peranDari(ctx);
+      const filter = { limit: 50 };
+      if (args.tukar_faktur && args.tukar_faktur !== 'SEMUA') filter.tukar_faktur = args.tukar_faktur;
+      if (args.toko) {
+        const mt = cocokkanToko(db, args.toko);
+        if (mt.status !== 'COCOK') return { ok: false, pesan: `Toko "${args.toko}" tidak spesifik/tidak ketemu.`, kandidat: (mt.kandidat || []).map((k) => k.nama) };
+        filter.toko_id = mt.hasil.id;
+      }
+      if (peran.every((x) => x === 'SALES') || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      else if (args.sales) {
+        const nomor = normalNomor(args.sales);
+        if (nomor) filter.sales_nomor = nomor;
+        else {
+          const cocok = daftarPengguna(db).filter((u) => (u.nama || '').toLowerCase().includes(String(args.sales).toLowerCase()));
+          if (cocok.length !== 1) return { ok: false, pesan: `Sales "${args.sales}" ${cocok.length ? 'cocok ke beberapa orang' : 'tidak ketemu'}. Sebutkan nomornya.` };
+          filter.sales_nomor = cocok[0].nomor;
+        }
+      }
+      const rows = invoiceLib.daftarInvoice(db, filter);
+      const total = rows.reduce((a, r) => a + r.subtotal, 0);
+      return { ok: true, jumlah: rows.length, total, hasil: rows.map(invoiceLib.barisInvoice), catatan: rows.length >= 50 ? 'Ditampilkan 50 invoice, persempit filternya kalau perlu.' : undefined };
     }),
 
     cek_stok: jaga('cek_stok', async (args) => {
@@ -934,16 +1209,21 @@ function buatEksekutorErp(deps = {}) {
 
     batalkan_pengiriman: jaga('batalkan_pengiriman', async (args, ctx) => {
       const db = getDb();
-      const res = batalkanPengiriman(db, args.no_inv, args.alasan || '', ctx);
-      if (res.ok) {
-        sinkronBatal(res.pengiriman);
-        if (res.pengiriman.pesanan_id) {
-          const p = pesananLib.getPesanan(db, res.pengiriman.pesanan_id);
-          if (p) {
-            res.pesan += ` PO ${p.no_po} kembali ke status ${LABEL_STATUS[p.status].toLowerCase()}.`;
-            await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `🗑️ Invoice ${res.pengiriman.no_inv} (PO ${p.no_po}) dibatalkan oleh ${namaPengirim(ctx)}.`, ctx);
-            sinkronPesanan(p);
-          }
+      const res = kirimLib.batalkanPengiriman(db, args.no_inv, args.alasan || '', ctx);
+      if (!res.ok) return res;
+      // baris Sheets hanya ada untuk pengiriman yang sudah punya nomor invoice
+      if (res.pengiriman.no_inv) sinkronBatal(res.pengiriman);
+      if (res.pengiriman.pesanan_id) {
+        const p = pesananLib.getPesanan(db, res.pengiriman.pesanan_id);
+        if (p) {
+          res.pesanan = p;
+          res.pesan += ` PO ${p.no_po} sekarang ${LABEL_STATUS[p.status].toLowerCase()}.`;
+          const teks = `🗑️ ${res.pengiriman.no_sj || res.pengiriman.no_inv} (PO ${p.no_po}, ${p.toko_nama}) dibatalkan oleh ${namaPengirim(ctx)}${args.alasan ? `: ${args.alasan}` : ''}.`;
+          await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, teks, ctx);
+          await kabari(db, p, { nomor: p.sales_nomor }, teks, ctx);
+          if (res.pengiriman.driver_nomor && res.pengiriman.status_kirim === 'DIKIRIM') await kabari(db, p, { nomor: res.pengiriman.driver_nomor }, `${teks} Tidak perlu diantar.`, ctx);
+          if (res.invoice_dibatalkan) await kabari(db, p, { peran: 'KEUANGAN', kecuali: [p.sales_nomor] }, `🗑️ Invoice ${res.invoice_dibatalkan.no_inv} ikut dibatalkan (${teks.slice(3)})`, ctx);
+          sinkronPesanan(p);
         }
       }
       return res;
@@ -951,10 +1231,10 @@ function buatEksekutorErp(deps = {}) {
 
     kirim_ulang_dokumen: jaga('kirim_ulang_dokumen', async (args, ctx) => {
       const db = getDb();
-      const res = await ambilDokumenPengiriman(db, args.no_inv, getDirDokumen());
+      const res = await kirimLib.ambilDokumenPengiriman(db, args.no_inv, getDirDokumen());
       if (res.ok && ctx.kirimFile) {
-        if (res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
         if (res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
+        if (res.pdf_inv && res.pdf_inv !== res.pdf_sj) await ctx.kirimFile(res.pdf_inv);
       }
       return res;
     }),

@@ -4,9 +4,27 @@
 const { nomorDenganPeran, normalNomor } = require('./pengguna');
 
 let pengirim = null; // async (jid, teks) => pesan terkirim ({ key: { id } })
+let pengirimFile = null; // async (jid, filePath) => pesan terkirim
 
 function setPengirim(fn) {
   pengirim = typeof fn === 'function' ? fn : null;
+}
+
+function setPengirimFile(fn) {
+  pengirimFile = typeof fn === 'function' ? fn : null;
+}
+
+/** Kirim file (PDF) ke satu nomor. Gagal kirim tidak menggagalkan proses yang memanggil. */
+async function kirimFileKeNomor(nomor, filePath) {
+  if (!pengirimFile || !filePath || !normalNomor(nomor)) return null;
+  const jid = jidDariNomor(nomor);
+  try {
+    const terkirim = await pengirimFile(jid, filePath);
+    return { nomor: normalNomor(nomor), jid, pesanId: terkirim?.key?.id || null };
+  } catch (err) {
+    console.error(`❌ Kirim file ke ${nomor} gagal:`, err.message);
+    return null;
+  }
 }
 
 function jidDariNomor(nomor) {
@@ -43,4 +61,4 @@ async function kirimKePeran(db, daftarPeran, teks, opts = {}) {
   return hasil;
 }
 
-module.exports = { setPengirim, kirimKeNomor, kirimKePeran, jidDariNomor };
+module.exports = { setPengirim, setPengirimFile, kirimKeNomor, kirimFileKeNomor, kirimKePeran, jidDariNomor };

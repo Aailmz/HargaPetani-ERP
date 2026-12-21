@@ -25,13 +25,19 @@ function getProduk(db, id) {
   return db.prepare('SELECT * FROM produk WHERE id = ?').get(id);
 }
 
-/** Qty yang sudah dijanjikan ke PO lain yang di-approve tapi belum dibuat dokumennya (stok belum terpotong). */
+/**
+ * Qty yang sudah dijanjikan ke PO lain yang di-approve tapi belum keluar gudang (stok belum terpotong):
+ * qty PO dikurangi yang sudah ada di surat jalan aktif. PO yang sisanya ditutup tidak dihitung.
+ */
 function qtyDipesan(db, gudang, produkId, kecualiPesananId) {
   return db
     .prepare(`
-      SELECT COALESCE(SUM(pi.qty), 0) AS s
+      SELECT COALESCE(SUM(MAX(0, pi.qty - COALESCE((
+        SELECT SUM(gi.qty) FROM pengiriman_item gi JOIN pengiriman g ON g.id = gi.pengiriman_id
+        WHERE g.pesanan_id = p.id AND g.status = 'AKTIF' AND gi.produk_id = pi.produk_id
+      ), 0))), 0) AS s
       FROM pesanan_item pi JOIN pesanan p ON p.id = pi.pesanan_id
-      WHERE p.status = 'DISETUJUI' AND p.gudang = ? AND pi.produk_id = ? AND p.id <> ?
+      WHERE p.status IN ('DISETUJUI', 'DIKIRIM') AND p.sisa_ditutup = 0 AND p.gudang = ? AND pi.produk_id = ? AND p.id <> ?
     `)
     .get(gudang, produkId, kecualiPesananId ?? -1).s;
 }

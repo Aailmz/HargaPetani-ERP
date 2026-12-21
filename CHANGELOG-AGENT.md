@@ -60,3 +60,15 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - **`cek_stok`:** menambah `dipesan_po`, `sedang_diproduksi`, `bebas` per produk.
 - **Asumsi:** hasil produksi masuk ke gudang permintaan tertua untuk produk itu, atau `GUDANG_PRODUKSI`/`GUDANG_DEFAULT`. Permintaan tidak dikurangi saat qty PO turun (produksi mungkin sudah jalan). Stok KODAU tidak dicek otomatis.
 - **Belum:** nilai buffer per produk (menunggu info), koreksi/batal laporan produksi yang salah input, tab Sheets untuk produksi.
+
+## Tahap 3: Surat Jalan, Barang Diterima, Invoice, Tukar Faktur (2026-12-21)
+- **Surat jalan (DO) terpisah dari invoice (`erp/pengiriman.js`):** `buat_do` (menggantikan `buat_dokumen_pesanan`) membuat PDF surat jalan bernomor `DO/{DDMM}/{KODE}/{YYYY}` (`erp/nomor.js`), memotong stok, dan mengabari driver (atau semua driver), sales, dan operator. Bisa kirim sebagian; PO bisa punya beberapa DO.
+- **Barang diterima:** `lapor_terima` (driver, sales pemilik PO, operator). Foto surat jalan bertanda tangan wajib selain untuk operator, disalin ke `DIR_DOKUMEN/bukti`. Qty yang ditolak toko kembali ke stok dan jadi sisa PO. Kolom baru `pengiriman_item.qty_kirim` (qty di surat jalan); `qty` = qty diterima.
+- **Invoice (`erp/invoice.js`):** tabel baru `invoice`, terbit otomatis saat barang diterima dari qty diterima, nomor `{DDMM}/{KODE}/INV{YYYY}` dari tanggal terima, PDF ke keuangan dan sales. Baris Sheets PENGIRIMAN ditulis saat invoice terbit.
+- **Status PO baru:** `DIKIRIM` = dalam pengiriman, `SELESAI` = semua DO diterima tanpa sisa (atau sisa ditutup lewat `tutup_sisa_pesanan`). Kartu status PO menampilkan DO, invoice, dan status tukar fakturnya.
+- **Tukar faktur:** `ajukan_tukar_faktur` (sales untuk PO miliknya, operator; beberapa invoice sekaligus) -> kartu ke keuangan -> `konfirmasi_tukar_faktur` (setuju atau dikembalikan dengan alasan). `daftar_invoice` dan `daftar_pengiriman` untuk pertanyaan.
+- **Batal:** `batalkan_pengiriman` menerima nomor DO atau invoice; invoice ikut batal, stok kembali, driver/keuangan dikabari, sisa yang pernah ditutup dibuka lagi.
+- **Notifikasi file:** `notif.setPengirimFile` / `kirimFileKeNomor`; kartu DO/invoice yang dibalas diingat sampai ke DO/invoice-nya (`pesanan_pesan.pengiriman_id/invoice_id`).
+- **Asumsi:** tanggal invoice = tanggal barang diterima; barang yang ditolak toko kembali ke gudang; konsinyasi sementara tetap invoice per surat jalan (tagihan bulanan di tahap 5).
+- **Belum:** pembayaran, kwitansi, pengingat Senin (tahap 4); konsinyasi bulanan dan retur (tahap 5); tab Sheets khusus DO/invoice.
+

@@ -118,22 +118,32 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
     const rKonf2 = await eks.konfirmasi_draft({}, ownerCtx('chat-1'));
     assert.equal(rKonf2.ok, false);
 
-    // Invoice & SJ dibuat dari PO yang sudah disetujui
+    // Tahap 3: surat jalan (DO) dulu, invoice baru terbit saat barang diterima
     const sentFiles = [];
-    const rDok = await eks.buat_dokumen_pesanan(
+    const rDo = await eks.buat_do(
       { no_po: `PO ${rKonf.pesanan.no_po}` },
       ownerCtx('chat-1', { kirimFile: async (p) => sentFiles.push(p) })
     );
-    assert.equal(rDok.ok, true);
-    assert.equal(rDok.pengiriman.no_inv, '2111/GELAELMT/INV2026');
-    assert.equal(rDok.pengiriman.pesanan_id, rKonf.pesanan.id);
-    assert.equal(rDok.pesanan.status, 'DIKIRIM');
-    assert.equal(sentFiles.length, 2);
-    assert.ok(fs.existsSync(rDok.pdf_inv));
-    assert.ok(fs.existsSync(rDok.pdf_sj));
+    assert.equal(rDo.ok, true, rDo.pesan);
+    assert.equal(rDo.pengiriman.no_sj, 'DO/2111/GELAELMT/2026');
+    assert.equal(rDo.pengiriman.no_inv, null, 'Invoice belum terbit saat DO dibuat');
+    assert.equal(rDo.pengiriman.pesanan_id, rKonf.pesanan.id);
+    assert.equal(rDo.pesanan.status, 'DIKIRIM');
+    assert.equal(sentFiles.length, 1);
+    assert.ok(fs.existsSync(rDo.pdf_sj));
 
-    const rDok2 = await eks.buat_dokumen_pesanan({ no_po: rKonf.pesanan.no_po }, ownerCtx('chat-1', { skipPdf: true }));
-    assert.equal(rDok2.ok, false, 'Dokumen tidak dibuat dua kali');
+    const rDo2 = await eks.buat_do({ no_po: rKonf.pesanan.no_po }, ownerCtx('chat-1', { skipPdf: true }));
+    assert.equal(rDo2.ok, false, 'Surat jalan tidak dibuat dua kali untuk barang yang sama');
+
+    const rTerima = await eks.lapor_terima(
+      { no_do: 'DO/2111/GELAELMT/2026' },
+      ownerCtx('chat-1', { kirimFile: async (p) => sentFiles.push(p) })
+    );
+    assert.equal(rTerima.ok, true, rTerima.pesan);
+    assert.equal(rTerima.invoice.no_inv, '2111/GELAELMT/INV2026');
+    assert.equal(rTerima.pesanan.status, 'SELESAI');
+    assert.ok(fs.existsSync(rTerima.pdf_inv));
+    assert.equal(sentFiles.length, 2);
 
     // BR-12: PO duplikat untuk toko yang sama memunculkan peringatan
     const rDup = await eks.buat_draft_po(
@@ -196,6 +206,8 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
     assert.equal(rBatal.pengiriman.status, 'DIBATALKAN');
     const po = db.prepare('SELECT status FROM pesanan WHERE id = ?').get(rBatal.pengiriman.pesanan_id);
     assert.equal(po.status, 'DISETUJUI', 'PO kembali ke disetujui setelah invoice dibatalkan');
+    const iv = db.prepare("SELECT status FROM invoice WHERE no_inv = '2111/GELAELMT/INV2026'").get();
+    assert.equal(iv.status, 'DIBATALKAN', 'Invoice ikut dibatalkan');
 
     const log = db
       .prepare("SELECT * FROM log_perubahan WHERE aksi = 'BATALKAN_PENGIRIMAN' ORDER BY id DESC LIMIT 1")

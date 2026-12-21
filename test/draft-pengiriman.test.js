@@ -36,7 +36,7 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
     db.exec('CREATE TABLE entri (id INTEGER PRIMARY KEY AUTOINCREMENT)');
     schema.init(db);
     await importExcel(EXCEL_PATH, { db, dataDir: tmpDir });
-    eks = buatEksekutorErp({ db, dirDokumen: dokDir, onErpWrite: () => {} });
+    eks = buatEksekutorErp({ db, dirDokumen: dokDir, onErpWrite: () => {}, onPesananBerubah: () => {} });
   });
 
   after(async () => {
@@ -63,8 +63,8 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
 
     assert.equal(rDraft.ok, true);
     assert.equal(rDraft.draft.gudang, 'DEPOK');
-    assert.equal(rDraft.draft.no_inv, '2111/GELAELMT/INV2026');
-    assert.ok(rDraft.kartu.includes('DRAFT PENGIRIMAN'));
+    assert.equal(rDraft.draft.no_inv, undefined, 'Draft tidak lagi memesan nomor invoice');
+    assert.ok(rDraft.kartu.includes('DRAFT PO'));
     assert.ok(!rDraft.kartu.includes('—') && !rDraft.kartu.includes('--'));
 
     // BR-01: belum ada baris baru di tabel pengiriman
@@ -84,7 +84,7 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
   });
 
   it('T7 atomicity: gagal di tengah transaksi konfirmasi_draft = tidak ada yang tersimpan', async () => {
-    const countBefore = db.prepare('SELECT COUNT(*) AS c FROM pengiriman').get().c;
+    const countBefore = db.prepare('SELECT COUNT(*) AS c FROM pesanan').get().c;
     await assert.rejects(
       () =>
         eks.konfirmasi_draft(
@@ -98,30 +98,42 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
         ),
       /SIMULASI_ERROR_TENGAH/
     );
-    const countAfter = db.prepare('SELECT COUNT(*) AS c FROM pengiriman').get().c;
-    assert.equal(countAfter, countBefore, 'Rollback transaksi harus membatalkan insert pengiriman');
+    const countAfter = db.prepare('SELECT COUNT(*) AS c FROM pesanan').get().c;
+    assert.equal(countAfter, countBefore, 'Rollback transaksi harus membatalkan insert pesanan');
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM pesanan_item').get().c, 0);
     // Draft harus masih utuh
     const draftMasih = db.prepare('SELECT chat_key FROM draft_pengiriman WHERE chat_key = ?').get('chat-1');
     assert.ok(draftMasih, 'Draft harus tetap ada jika transaksi gagal');
   });
 
-  it('T7 konfirmasi_draft berhasil, idempoten (panggilan ke-2 tidak buat dobel), dan BR-12 PO duplikat', async () => {
-    const sentFiles = [];
-    const rKonf = await eks.konfirmasi_draft(
-      {},
-      ownerCtx('chat-1', {
-        kirimFile: async (p) => sentFiles.push(p),
-      })
-    );
+  it('T7 konfirmasi_draft jadi PO (owner = langsung disetujui), idempoten, dokumen dari PO, dan BR-12 PO duplikat', async () => {
+    const rKonf = await eks.konfirmasi_draft({}, ownerCtx('chat-1'));
     assert.equal(rKonf.ok, true);
-    assert.equal(rKonf.pengiriman.no_inv, '2111/GELAELMT/INV2026');
-    assert.equal(sentFiles.length, 2);
-    assert.ok(fs.existsSync(rKonf.pdf_inv));
-    assert.ok(fs.existsSync(rKonf.pdf_sj));
+    assert.equal(rKonf.otomatis, true);
+    assert.equal(rKonf.pesanan.status, 'DISETUJUI');
+    assert.match(rKonf.pesanan.no_po, /^OW001-261121$/);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM pengiriman WHERE pesanan_id IS NOT NULL').get().c, 0, 'Belum ada invoice');
 
     // Panggilan kedua berturut-turut -> ditolak (idempoten)
     const rKonf2 = await eks.konfirmasi_draft({}, ownerCtx('chat-1'));
     assert.equal(rKonf2.ok, false);
+
+    // Invoice & SJ dibuat dari PO yang sudah disetujui
+    const sentFiles = [];
+    const rDok = await eks.buat_dokumen_pesanan(
+      { no_po: `PO ${rKonf.pesanan.no_po}` },
+      ownerCtx('chat-1', { kirimFile: async (p) => sentFiles.push(p) })
+    );
+    assert.equal(rDok.ok, true);
+    assert.equal(rDok.pengiriman.no_inv, '2111/GELAELMT/INV2026');
+    assert.equal(rDok.pengiriman.pesanan_id, rKonf.pesanan.id);
+    assert.equal(rDok.pesanan.status, 'DIKIRIM');
+    assert.equal(sentFiles.length, 2);
+    assert.ok(fs.existsSync(rDok.pdf_inv));
+    assert.ok(fs.existsSync(rDok.pdf_sj));
+
+    const rDok2 = await eks.buat_dokumen_pesanan({ no_po: rKonf.pesanan.no_po }, ownerCtx('chat-1', { skipPdf: true }));
+    assert.equal(rDok2.ok, false, 'Dokumen tidak dibuat dua kali');
 
     // BR-12: PO duplikat untuk toko yang sama memunculkan peringatan
     const rDup = await eks.buat_draft_po(
@@ -182,6 +194,8 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
     );
     assert.equal(rBatal.ok, true);
     assert.equal(rBatal.pengiriman.status, 'DIBATALKAN');
+    const po = db.prepare('SELECT status FROM pesanan WHERE id = ?').get(rBatal.pengiriman.pesanan_id);
+    assert.equal(po.status, 'DISETUJUI', 'PO kembali ke disetujui setelah invoice dibatalkan');
 
     const log = db
       .prepare("SELECT * FROM log_perubahan WHERE aksi = 'BATALKAN_PENGIRIMAN' ORDER BY id DESC LIMIT 1")

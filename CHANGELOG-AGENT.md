@@ -40,3 +40,14 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 ## Catatan Pengujian & Sisa Fase Berikutnya
 - **Belum dibangun (sesuai PRD 1.4 & Lampiran B):** PO ke vendor (Aljabar), Kwitansi, update ADD STOCK konsinyasi, sell out & profit, tukar faktur/tagihan, pelacak pembayaran, pengingat.
 - **Uji manual WhatsApp live:** belum dijalankan karena memerlukan scan QR WhatsApp aktif; seluruh alur tool end-to-end sudah diverifikasi via `npm test` dan `scripts/simulate.js`.
+
+## Tahap 0 & 1: Peran Pengguna dan Alur PO dengan Approval (2026-12-21)
+- **Pengguna & peran (`erp/pengguna.js`):** tabel `pengguna` + `pengguna_peran`; peran `OPERATOR`, `SALES`, `PRODUKSI`, `DRIVER`, `KEUANGAN`, satu nomor bisa beberapa peran. Owner = semua peran, `ERP_USERS` lama = operator. Diatur lewat chat (`atur_pengguna`, `daftar_pengguna`).
+- **Akses per peran (`erp/tools.js`):** tabel `AKSES_TOOL`; tool yang ditawarkan ke model disaring per peran (`toolsUntukPeran`) dan dicek ulang di eksekutor.
+- **Pesanan (`erp/pesanan.js`):** tabel `pesanan`, `pesanan_item`, `pesanan_event` (riwayat status), `pesanan_pesan` (kartu WA yang membahas PO). Status `MENUNGGU_APPROVAL → DISETUJUI → DIKIRIM`, plus `DITOLAK` dan `DIBATALKAN`. Nomor PO `{KODE}{NNN}-{YYMMDD}` dari bot.
+- **Alur baru:** `konfirmasi_draft` sekarang menyimpan PO (bukan invoice). PO sales menunggu approval; PO operator langsung disetujui. Tool baru: `setujui_pesanan`, `tolak_pesanan`, `ubah_pesanan`, `batalkan_pesanan`, `status_pesanan`, `daftar_pesanan`, `buat_dokumen_pesanan` (invoice & SJ dari PO yang disetujui, jembatan sampai tahap 3).
+- **Notifikasi (`erp/notif.js`):** kartu PO baru ke semua operator lewat chat pribadi; kabar approve/tolak/ubah/batal/invoice ke sales dan operator lain. Membalas kartu bot = membahas PO di kartu itu.
+- **Sheets:** tab `PESANAN` ditulis ulang otomatis (`erp/sheets-pesanan.js`).
+- **Grup:** draft PO dipisah per pengirim.
+- **Asumsi:** cukup satu operator yang approve; operator lain dikabari. Invoice & SJ masih bernomor sama (`{DDMM}/{KODE}/INV{YYYY}`) sampai tahap 3 memisahkan DO dan invoice.
+- **Belum:** cek stok saat approval + kabar ke produksi (tahap 2), laporan barang diterima driver + invoice otomatis + tukar faktur (tahap 3), pembayaran, kwitansi, pengingat (tahap 4), ringkasan pagi untuk operator.

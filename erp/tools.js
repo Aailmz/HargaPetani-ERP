@@ -1,17 +1,57 @@
-// Definisi 10 tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js (PRD 6.4, BR-13)
+// Definisi tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js.
+// Akses per peran (tahap 0) dan alur PO dengan approval operator (tahap 1).
 
 const { susunDraft, ubahDraft, hapusDraft } = require('./po');
-const { konfirmasiDraft, batalkanPengiriman, ambilDokumenPengiriman } = require('./pengiriman');
+const { buatDokumenPesanan, batalkanPengiriman, ambilDokumenPengiriman } = require('./pengiriman');
 const { hitungStok } = require('./stok');
 const { rekapPengiriman } = require('./laporan');
 const { cocokkanToko, cocokkanProduk, cariKandidatMaster } = require('./match');
 const { lengkapiToko, buatTokoBaru, getTokoById } = require('./master');
-const { nomorDariJid } = require('../utils');
+const pesananLib = require('./pesanan');
+const { PERAN, LABEL_PERAN, peranPengguna, punyaPeran, normalNomor, aturPengguna, daftarPengguna, formatPengguna } = require('./pengguna');
+const { nomorDariJid, parseTanggalIndo } = require('../utils');
+
+const { STATUS, LABEL_STATUS, PETUNJUK_APPROVAL, formatKartuPesanan, catatPesanPesanan } = pesananLib;
 
 /**
- * BR-13: OWNER_JID dan nomor di ERP_USERS boleh membuat/membatalkan pengiriman & melengkapi master.
+ * Peran yang boleh memakai tiap tool ERP. null = semua orang (baca saja), SEMUA_PERAN = siapa pun yang terdaftar.
  */
-function cekAksesErp(pengirimJid, isOwner = false) {
+const SEMUA_PERAN = PERAN;
+const AKSES_TOOL = {
+  buat_draft_po: ['SALES', 'OPERATOR'],
+  ubah_draft: ['SALES', 'OPERATOR'],
+  konfirmasi_draft: ['SALES', 'OPERATOR'],
+  batalkan_draft: ['SALES', 'OPERATOR'],
+  lengkapi_master_toko: ['SALES', 'OPERATOR'],
+  setujui_pesanan: ['OPERATOR'],
+  tolak_pesanan: ['OPERATOR'],
+  ubah_pesanan: ['SALES', 'OPERATOR'],
+  batalkan_pesanan: ['SALES', 'OPERATOR'],
+  status_pesanan: SEMUA_PERAN,
+  daftar_pesanan: SEMUA_PERAN,
+  buat_dokumen_pesanan: ['OPERATOR', 'KEUANGAN'],
+  batalkan_pengiriman: ['OPERATOR', 'KEUANGAN'],
+  kirim_ulang_dokumen: SEMUA_PERAN,
+  atur_pengguna: ['OPERATOR'],
+  daftar_pengguna: ['OPERATOR'],
+  cek_stok: null,
+  rekap_pengiriman: null,
+  cari_master: null,
+};
+
+function bolehPakai(namaTool, peran) {
+  const izin = AKSES_TOOL[namaTool];
+  if (izin === undefined || izin === null) return true;
+  return punyaPeran(peran, ...izin);
+}
+
+/** Tool ERP yang ditawarkan ke model untuk pengirim dengan peran ini. */
+function toolsUntukPeran(peran) {
+  return TOOLS_ERP.filter((t) => bolehPakai(t.function.name, peran));
+}
+
+/** Kompatibilitas lama: punya akses tulis ERP = operator (owner, ERP_USERS, atau terdaftar sebagai operator). */
+function cekAksesErp(pengirimJid, isOwner = false, db = null) {
   if (isOwner) return true;
   const no = nomorDariJid(pengirimJid);
   if (!no) return false;
@@ -19,16 +59,37 @@ function cekAksesErp(pengirimJid, isOwner = false) {
     .split(',')
     .map((s) => nomorDariJid(s.trim()))
     .filter(Boolean);
-  return list.includes(no);
+  if (list.includes(no)) return true;
+  return db ? punyaPeran(peranPengguna(db, pengirimJid), 'OPERATOR') : false;
 }
 
-function tolakAkses() {
+function tolakAkses(namaTool) {
+  const izin = AKSES_TOOL[namaTool] || [];
+  const label = izin.map((p) => LABEL_PERAN[p]).join(' atau ');
   return {
     ok: false,
     ditolak: true,
-    pesan: 'Maaf, nomor ini hanya punya akses baca (cek stok & rekap). Untuk catat/ubah pengiriman perlu izin admin.',
+    pesan: `Maaf, ini hanya untuk ${label || 'pengguna terdaftar'}. Minta operator mendaftarkan perannya dulu.`,
   };
 }
+
+const ARG_NO_PO = {
+  type: 'string',
+  description: 'Nomor PO, contoh FR001-261221 (boleh ditulis "PO FR001 - 261221"). Kalau user membalas kartu PO, ambil dari blok KARTU PO YANG DIBALAS.',
+};
+
+const ITEM_UBAH = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      produk: { type: 'string' },
+      qty: { type: 'integer' },
+      harga: { type: 'number' },
+    },
+    required: ['produk'],
+  },
+};
 
 const TOOLS_ERP = [
   {
@@ -36,7 +97,7 @@ const TOOLS_ERP = [
     function: {
       name: 'buat_draft_po',
       description:
-        'Buat DRAFT pengiriman dari PO (teks/foto/PDF/Excel). TIDAK menulis ke database pengiriman atau membuat PDF. Kembalikan kartu draft untuk dikonfirmasi user.',
+        'Buat DRAFT PO dari pesanan toko (teks/foto/PDF/Excel). Belum menyimpan PO. Kembalikan kartu draft untuk dikonfirmasi user.',
       parameters: {
         type: 'object',
         properties: {
@@ -55,7 +116,7 @@ const TOOLS_ERP = [
               required: ['produk', 'qty'],
             },
           },
-          tanggal: { type: 'string', description: 'Tanggal pengiriman (opsional, default hari ini WIB)' },
+          tanggal: { type: 'string', description: 'Tanggal kirim yang diminta (opsional, default hari ini WIB)' },
           no_po_toko: { type: 'string', description: 'Nomor PO dari toko jika ada' },
           gudang: { type: 'string', enum: ['DEPOK', 'KODAU'], description: 'Gudang asal (default DEPOK)' },
           catatan: { type: 'string', description: 'Catatan tambahan jika ada' },
@@ -69,7 +130,7 @@ const TOOLS_ERP = [
     function: {
       name: 'ubah_draft',
       description:
-        'Perbarui draft pengiriman yang sedang aktif (ganti gudang, tanggal, toko, no PO, qty, harga, alamat, atau kode toko). Kembalikan kartu draft baru.',
+        'Perbarui DRAFT PO yang sedang aktif (belum disimpan): ganti gudang, tanggal, toko, no PO toko, qty, harga, alamat, atau kode toko. Untuk PO yang SUDAH tersimpan pakai ubah_pesanan.',
       parameters: {
         type: 'object',
         properties: {
@@ -128,7 +189,7 @@ const TOOLS_ERP = [
     function: {
       name: 'konfirmasi_draft',
       description:
-        'Panggil HANYA setelah user jelas menyetujui draft ("ya", "ok", "gas", "lanjut", "benar"). Menyimpan pengiriman ke database, membuat PDF Invoice & Surat Jalan, dan menyinkronkan Sheets.',
+        'Panggil HANYA setelah user jelas menyetujui draft ("ya", "ok", "gas", "lanjut", "benar"). Menyimpan draft jadi PO bernomor. PO dari sales dikirim ke operator untuk approval; PO dari operator langsung disetujui. TIDAK membuat invoice.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -136,7 +197,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'batalkan_draft',
-      description: 'Hapus draft pengiriman yang sedang aktif jika user membatalkan.',
+      description: 'Hapus DRAFT PO yang sedang aktif (belum disimpan) jika user membatalkan.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -209,7 +270,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'batalkan_pengiriman',
-      description: 'Batalkan pengiriman yang sudah tercatat secara lunak (status DIBATALKAN). Panggil hanya setelah user mengonfirmasi.',
+      description: 'Batalkan invoice/surat jalan yang sudah dibuat (soft delete). PO-nya kembali ke status disetujui. Panggil hanya setelah user mengonfirmasi.',
       parameters: {
         type: 'object',
         properties: {
@@ -234,11 +295,137 @@ const TOOLS_ERP = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'setujui_pesanan',
+      description: 'Approve PO yang menunggu approval (khusus operator). Pakai saat operator membalas kartu PO dengan "ok", "approve", "setuju", "acc", "gas".',
+      parameters: { type: 'object', properties: { no_po: ARG_NO_PO }, required: ['no_po'] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'tolak_pesanan',
+      description: 'Tolak PO yang menunggu approval (khusus operator), sertakan alasannya kalau disebut.',
+      parameters: {
+        type: 'object',
+        properties: { no_po: ARG_NO_PO, alasan: { type: 'string' } },
+        required: ['no_po'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'ubah_pesanan',
+      description:
+        'Ubah PO yang SUDAH tersimpan: qty, harga, tambah/hapus produk, tanggal kirim, gudang, catatan, no PO toko. Operator boleh selama dokumen belum dibuat; sales hanya PO miliknya yang masih menunggu approval.',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_po: ARG_NO_PO,
+          tanggal_kirim: { type: 'string' },
+          gudang: { type: 'string', enum: ['DEPOK', 'KODAU'] },
+          catatan: { type: 'string' },
+          no_po_toko: { type: 'string' },
+          item: { ...ITEM_UBAH, description: 'Ganti seluruh daftar item (produk, qty, harga opsional)' },
+          ubah_item: { ...ITEM_UBAH, description: 'Ubah qty/harga produk tertentu' },
+          tambah_item: { ...ITEM_UBAH, description: 'Tambah produk baru (wajib qty)' },
+          hapus_item: { type: 'array', items: { type: 'string' }, description: 'Nama produk yang dihapus' },
+        },
+        required: ['no_po'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'batalkan_pesanan',
+      description: 'Batalkan PO yang sudah tersimpan (belum ada invoice). Panggil hanya setelah user jelas minta batal.',
+      parameters: {
+        type: 'object',
+        properties: { no_po: ARG_NO_PO, alasan: { type: 'string' } },
+        required: ['no_po'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'status_pesanan',
+      description: 'Lihat status dan riwayat satu PO ("PO FR001 sampai mana?").',
+      parameters: { type: 'object', properties: { no_po: ARG_NO_PO }, required: ['no_po'] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_pesanan',
+      description: 'Daftar PO dengan filter status, toko, sales, atau rentang tanggal kirim. Contoh: PO yang menunggu approval, PO Fikri minggu ini.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: {
+            type: 'string',
+            enum: ['MENUNGGU_APPROVAL', 'DISETUJUI', 'DIKIRIM', 'DITOLAK', 'DIBATALKAN', 'BERJALAN', 'SEMUA'],
+            description: 'BERJALAN = menunggu approval + disetujui (default)',
+          },
+          toko: { type: 'string' },
+          sales: { type: 'string', description: 'Nomor WA atau nama sales' },
+          milik_saya: { type: 'boolean', description: 'Hanya PO yang dibuat pengirim' },
+          dari: { type: 'string', description: 'Tanggal kirim mulai' },
+          sampai: { type: 'string', description: 'Tanggal kirim sampai' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'buat_dokumen_pesanan',
+      description: 'Buat PDF invoice & surat jalan untuk PO yang sudah di-approve, lalu kirim ke user. PO jadi berstatus dikirim.',
+      parameters: { type: 'object', properties: { no_po: ARG_NO_PO }, required: ['no_po'] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'atur_pengguna',
+      description:
+        'Daftarkan orang atau ubah perannya (khusus operator). Peran: operator, sales, produksi, driver, keuangan; satu nomor boleh beberapa peran. Wajib nomor WA; kalau belum disebut, tanyakan dulu.',
+      parameters: {
+        type: 'object',
+        properties: {
+          nomor: { type: 'string', description: 'Nomor WA, contoh 0812xxxx atau 62812xxxx' },
+          nama: { type: 'string' },
+          tambah_peran: { type: 'array', items: { type: 'string', enum: PERAN } },
+          hapus_peran: { type: 'array', items: { type: 'string', enum: PERAN } },
+          kode_sales: { type: 'string', description: 'Kode 2-4 huruf untuk nomor PO, contoh FR untuk Fikri' },
+          aktif: { type: 'boolean', description: 'false untuk menonaktifkan orang ini' },
+        },
+        required: ['nomor'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_pengguna',
+      description: 'Daftar orang yang terdaftar beserta perannya (khusus operator).',
+      parameters: {
+        type: 'object',
+        properties: { peran: { type: 'string', enum: PERAN } },
+      },
+    },
+  },
 ];
 
 function buatEksekutorErp(deps = {}) {
   const getDb = () => deps.db || require('../db').db;
   const getDirDokumen = () => deps.dirDokumen || require('../db').DIR_DOKUMEN;
+  const getNotif = () => deps.notif || require('./notif');
+
   const sinkronKirim = (pengiriman, items) => {
     if (typeof deps.onErpWrite === 'function') {
       deps.onErpWrite('KIRIM', pengiriman, items);
@@ -281,12 +468,49 @@ function buatEksekutorErp(deps = {}) {
     }
   };
 
-  const punyaAksesTulis = (ctx) =>
-    ctx && ctx.isErp !== undefined ? Boolean(ctx.isErp) : cekAksesErp(ctx?.pengirimJid, ctx?.isOwner);
+  const sinkronPesanan = (pesanan) => {
+    if (typeof deps.onPesananBerubah === 'function') {
+      deps.onPesananBerubah(pesanan);
+      return;
+    }
+    try {
+      require('./sheets-pesanan').jadwalkanSinkronPesanan(getDb());
+    } catch {
+      /* opsional */
+    }
+  };
+
+  /** Peran pengirim: dari ctx.peran (index.js), atau dihitung dari nomor. ctx.isErp lama = operator. */
+  const peranDari = (ctx = {}) => {
+    const dasar = Array.isArray(ctx.peran) ? ctx.peran : peranPengguna(getDb(), ctx.pengirimJid, { isOwner: ctx.isOwner });
+    return ctx.isErp === true && !dasar.includes('OPERATOR') ? [...dasar, 'OPERATOR'] : dasar;
+  };
+
+  const namaPengirim = (ctx) => ctx.pengirimNama || normalNomor(ctx.pengirimJid) || 'seseorang';
+
+  /** Kirim kabar ke nomor/peran tertentu dan ingat pesan itu membahas PO yang mana (supaya bisa dibalas). */
+  const kabari = async (db, pesanan, tujuan, teks, ctx) => {
+    const notif = getNotif();
+    const kecuali = [ctx.pengirimJid];
+    let hasil = [];
+    if (tujuan.peran) hasil = await notif.kirimKePeran(db, tujuan.peran, teks, { kecuali: [...kecuali, ...(tujuan.kecuali || [])] });
+    else if (tujuan.nomor && normalNomor(tujuan.nomor) !== normalNomor(ctx.pengirimJid)) {
+      const r = await notif.kirimKeNomor(tujuan.nomor, teks);
+      if (r) hasil = [r];
+    }
+    for (const r of hasil) if (r.pesanId) catatPesanPesanan(db, pesanan.id, r.jid, [r.pesanId]);
+    return hasil;
+  };
+
+  const ctxPesanan = (ctx) => ({ ...ctx, peran: peranDari(ctx) });
+
+  const jaga = (namaTool, fn) => async (args = {}, ctx = {}) => {
+    if (!bolehPakai(namaTool, peranDari(ctx))) return tolakAkses(namaTool);
+    return fn(args || {}, ctx);
+  };
 
   return {
-    async buat_draft_po(args, ctx = {}) {
-      if (!punyaAksesTulis(ctx)) return tolakAkses();
+    buat_draft_po: jaga('buat_draft_po', async (args, ctx) => {
       const db = getDb();
       const chatKey = ctx.chatKey || ctx.chatJid || 'default';
       // Tandai lampiran terpakai agar tidak dianggap pending_dump oleh agent.js
@@ -307,44 +531,173 @@ function buatEksekutorErp(deps = {}) {
         },
         { refDate: ctx.refDate }
       );
-    },
+    }),
 
-    async ubah_draft(args, ctx = {}) {
-      if (!punyaAksesTulis(ctx)) return tolakAkses();
+    ubah_draft: jaga('ubah_draft', async (args, ctx) => {
       const db = getDb();
       const chatKey = ctx.chatKey || ctx.chatJid || 'default';
       return ubahDraft(db, chatKey, args, { refDate: ctx.refDate });
-    },
+    }),
 
-    async konfirmasi_draft(_args, ctx = {}) {
-      if (!punyaAksesTulis(ctx)) return tolakAkses();
+    konfirmasi_draft: jaga('konfirmasi_draft', async (_args, ctx) => {
       const db = getDb();
       const chatKey = ctx.chatKey || ctx.chatJid || 'default';
-      const res = await konfirmasiDraft(db, chatKey, ctx, {
-        dirDokumen: getDirDokumen(),
-        skipPdf: ctx.skipPdf,
-        afterInsertHook: ctx.afterInsertHook,
-      });
-      if (res.ok) {
-        if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
-        if (ctx.kirimFile && res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
-        sinkronKirim(res.pengiriman, res.items);
-      }
-      return res;
-    },
+      const c = ctxPesanan(ctx);
+      const res = pesananLib.buatPesananDariDraft(db, chatKey, c, { afterInsertHook: ctx.afterInsertHook });
+      if (!res.ok) return res;
 
-    async batalkan_draft(_args, ctx = {}) {
-      if (!punyaAksesTulis(ctx)) return tolakAkses();
+      const p = res.pesanan;
+      if (res.otomatis) {
+        await kabari(db, p, { peran: 'OPERATOR' }, formatKartuPesanan(p, { judul: `🆕 *PO BARU* dibuat & disetujui oleh ${namaPengirim(ctx)}` }), ctx);
+      } else {
+        const terkirim = await kabari(
+          db,
+          p,
+          { peran: 'OPERATOR' },
+          formatKartuPesanan(p, { judul: `🆕 *PO BARU dari ${namaPengirim(ctx)}*, menunggu approval`, petunjuk: PETUNJUK_APPROVAL }),
+          ctx
+        );
+        if (!terkirim.length) {
+          res.peringatan = 'Belum ada operator terdaftar yang bisa dikabari. Minta owner mendaftarkan operator.';
+        }
+      }
+      sinkronPesanan(p);
+      return res;
+    }),
+
+    batalkan_draft: jaga('batalkan_draft', async (_args, ctx) => {
       const db = getDb();
       const chatKey = ctx.chatKey || ctx.chatJid || 'default';
       const ada = hapusDraft(db, chatKey);
       return {
         ok: true,
-        pesan: ada ? 'Draft pengiriman dibatalkan.' : 'Memang tidak ada draft yang aktif.',
+        pesan: ada ? 'Draft PO dibatalkan.' : 'Memang tidak ada draft yang aktif.',
       };
-    },
+    }),
 
-    async cek_stok(args = {}) {
+    setujui_pesanan: jaga('setujui_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const res = pesananLib.setujuiPesanan(db, args.no_po, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const p = res.pesanan;
+      await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `✅ *PO kamu di-approve* oleh ${namaPengirim(ctx)}` }), ctx);
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `✅ PO ${p.no_po} (${p.toko_nama}) sudah di-approve oleh ${namaPengirim(ctx)}.`, ctx);
+      sinkronPesanan(p);
+      return res;
+    }),
+
+    tolak_pesanan: jaga('tolak_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const res = pesananLib.tolakPesanan(db, args.no_po, args.alasan, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const p = res.pesanan;
+      const alasan = res.alasan ? `: ${res.alasan}` : '';
+      await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `❌ *PO kamu ditolak* oleh ${namaPengirim(ctx)}${alasan}` }), ctx);
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `❌ PO ${p.no_po} (${p.toko_nama}) ditolak oleh ${namaPengirim(ctx)}${alasan}.`, ctx);
+      sinkronPesanan(p);
+      return res;
+    }),
+
+    ubah_pesanan: jaga('ubah_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const c = ctxPesanan(ctx);
+      const { no_po: noPo, ...perubahan } = args;
+      const res = pesananLib.ubahPesanan(db, noPo, perubahan, c);
+      if (!res.ok) return res;
+      const p = res.pesanan;
+      const oleh = namaPengirim(ctx);
+      const operator = punyaPeran(c.peran, 'OPERATOR');
+      if (p.sales_nomor) {
+        await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `✏️ *PO kamu diubah* oleh ${oleh}`, perubahan: res.perubahan }), ctx);
+      }
+      const menunggu = p.status === STATUS.MENUNGGU_APPROVAL;
+      const teksOperator =
+        !operator && menunggu
+          ? formatKartuPesanan(p, { judul: `✏️ *PO diubah oleh ${oleh}*, menunggu approval`, perubahan: res.perubahan, petunjuk: PETUNJUK_APPROVAL })
+          : `✏️ PO ${p.no_po} (${p.toko_nama}) diubah oleh ${oleh}: ${res.perubahan.join('; ')}.`;
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, teksOperator, ctx);
+      sinkronPesanan(p);
+      return res;
+    }),
+
+    batalkan_pesanan: jaga('batalkan_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const res = pesananLib.batalkanPesanan(db, args.no_po, args.alasan, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const p = res.pesanan;
+      const teks = `🚫 PO ${p.no_po} (${p.toko_nama}) dibatalkan oleh ${namaPengirim(ctx)}${res.alasan ? `: ${res.alasan}` : ''}.`;
+      await kabari(db, p, { nomor: p.sales_nomor }, teks, ctx);
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, teks, ctx);
+      sinkronPesanan(p);
+      return res;
+    }),
+
+    status_pesanan: jaga('status_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const p = pesananLib.getPesanan(db, args.no_po);
+      if (!p) return { ok: false, pesan: `PO "${args.no_po}" tidak ditemukan.` };
+      if (!pesananLib.bolehLihat(p, ctxPesanan(ctx))) return { ok: false, ditolak: true, pesan: 'PO ini bukan milikmu, jadi tidak bisa dilihat dari sini.' };
+      const petunjuk = p.status === STATUS.MENUNGGU_APPROVAL && punyaPeran(peranDari(ctx), 'OPERATOR') ? PETUNJUK_APPROVAL : null;
+      return { ok: true, pesanan: p, kartu: formatKartuPesanan(p, { riwayat: pesananLib.riwayatPesanan(db, p.id), petunjuk }) };
+    }),
+
+    daftar_pesanan: jaga('daftar_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const peran = peranDari(ctx);
+      const filter = { limit: 30 };
+      const st = args.status || 'BERJALAN';
+      if (st === 'BERJALAN') filter.status = [STATUS.MENUNGGU_APPROVAL, STATUS.DISETUJUI];
+      else if (st !== 'SEMUA') filter.status = st;
+      if (args.toko) {
+        const mt = cocokkanToko(db, args.toko);
+        if (mt.status !== 'COCOK') return { ok: false, pesan: `Toko "${args.toko}" tidak spesifik/tidak ketemu.`, kandidat: (mt.kandidat || []).map((k) => k.nama) };
+        filter.toko_id = mt.hasil.id;
+      }
+      const hanyaSales = peran.every((x) => x === 'SALES');
+      if (hanyaSales || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      else if (args.sales) {
+        const nomor = normalNomor(args.sales);
+        if (nomor) filter.sales_nomor = nomor;
+        else {
+          const cocok = daftarPengguna(db).filter((u) => (u.nama || '').toLowerCase().includes(String(args.sales).toLowerCase()));
+          if (cocok.length !== 1) return { ok: false, pesan: `Sales "${args.sales}" ${cocok.length ? 'cocok ke beberapa orang' : 'tidak ketemu'}. Sebutkan nomornya.` };
+          filter.sales_nomor = cocok[0].nomor;
+        }
+      }
+      for (const k of ['dari', 'sampai']) {
+        if (args[k]) {
+          const t = parseTanggalIndo(args[k], ctx.refDate || new Date());
+          if (!t) return { ok: false, pesan: `Tanggal "${args[k]}" tidak terbaca.` };
+          filter[k] = t;
+        }
+      }
+      const rows = pesananLib.daftarPesanan(db, filter);
+      return {
+        ok: true,
+        jumlah: rows.length,
+        hasil: rows.map(pesananLib.barisPesanan),
+        catatan: rows.length >= 30 ? 'Ditampilkan 30 PO terbaru, persempit filternya kalau perlu.' : undefined,
+      };
+    }),
+
+    buat_dokumen_pesanan: jaga('buat_dokumen_pesanan', async (args, ctx) => {
+      const db = getDb();
+      const res = await buatDokumenPesanan(db, args.no_po, ctx, {
+        dirDokumen: getDirDokumen(),
+        skipPdf: ctx.skipPdf,
+        afterInsertHook: ctx.afterInsertHook,
+      });
+      if (!res.ok) return res;
+      if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
+      if (ctx.kirimFile && res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
+      const p = res.pesanan;
+      await kabari(db, p, { nomor: p.sales_nomor }, `🧾 Invoice & surat jalan PO ${p.no_po} (${p.toko_nama}) sudah dibuat: ${res.pengiriman.no_inv}.`, ctx);
+      sinkronKirim(res.pengiriman, res.items);
+      sinkronPesanan(p);
+      return res;
+    }),
+
+    cek_stok: jaga('cek_stok', async (args) => {
       const db = getDb();
       let produkId = null;
       if (args.produk) {
@@ -363,9 +716,9 @@ function buatEksekutorErp(deps = {}) {
         ok: true,
         ...hitungStok(db, { gudang: args.gudang, produkId }),
       };
-    },
+    }),
 
-    async rekap_pengiriman(args = {}) {
+    rekap_pengiriman: jaga('rekap_pengiriman', async (args) => {
       const db = getDb();
       let tokoId = null;
       let produkId = null;
@@ -403,9 +756,9 @@ function buatEksekutorErp(deps = {}) {
           kelompok: args.kelompok,
         }),
       };
-    },
+    }),
 
-    async cari_master(args = {}) {
+    cari_master: jaga('cari_master', async (args) => {
       const db = getDb();
       const hasil = cariKandidatMaster(db, args.jenis, args.kata_kunci, 10);
       return {
@@ -418,10 +771,9 @@ function buatEksekutorErp(deps = {}) {
             : { id: r.id, nama: r.nama, kode: r.kode, jenis: r.jenis, alamat: r.alamat }
         ),
       };
-    },
+    }),
 
-    async lengkapi_master_toko(args = {}, ctx = {}) {
-      if (!punyaAksesTulis(ctx)) return tolakAkses();
+    lengkapi_master_toko: jaga('lengkapi_master_toko', async (args, ctx) => {
       const db = getDb();
       const oleh = ctx.pengirimNama || ctx.pengirimJid || 'user';
       if (args.buat_baru) {
@@ -441,24 +793,32 @@ function buatEksekutorErp(deps = {}) {
           kandidat: (mt.kandidat || []).map((k) => k.nama),
         };
       }
-      const res = lengkapiToko(
+      return lengkapiToko(
         db,
         mt.hasil.id,
         { alamat: args.alamat, kode: args.kode, jenis: args.jenis },
         { oleh, timpa: Boolean(args.timpa) }
       );
-      return res;
-    },
+    }),
 
-    async batalkan_pengiriman(args = {}, ctx = {}) {
-      if (!punyaAksesTulis(ctx)) return tolakAkses();
+    batalkan_pengiriman: jaga('batalkan_pengiriman', async (args, ctx) => {
       const db = getDb();
       const res = batalkanPengiriman(db, args.no_inv, args.alasan || '', ctx);
-      if (res.ok) sinkronBatal(res.pengiriman);
+      if (res.ok) {
+        sinkronBatal(res.pengiriman);
+        if (res.pengiriman.pesanan_id) {
+          const p = pesananLib.getPesanan(db, res.pengiriman.pesanan_id);
+          if (p) {
+            res.pesan += ` PO ${p.no_po} kembali ke status ${LABEL_STATUS[p.status].toLowerCase()}.`;
+            await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `🗑️ Invoice ${res.pengiriman.no_inv} (PO ${p.no_po}) dibatalkan oleh ${namaPengirim(ctx)}.`, ctx);
+            sinkronPesanan(p);
+          }
+        }
+      }
       return res;
-    },
+    }),
 
-    async kirim_ulang_dokumen(args = {}, ctx = {}) {
+    kirim_ulang_dokumen: jaga('kirim_ulang_dokumen', async (args, ctx) => {
       const db = getDb();
       const res = await ambilDokumenPengiriman(db, args.no_inv, getDirDokumen());
       if (res.ok && ctx.kirimFile) {
@@ -466,12 +826,36 @@ function buatEksekutorErp(deps = {}) {
         if (res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
       }
       return res;
-    },
+    }),
+
+    atur_pengguna: jaga('atur_pengguna', async (args, ctx) => {
+      const db = getDb();
+      const res = aturPengguna(db, args, { oleh: namaPengirim(ctx) });
+      if (!res.ok) return res;
+      const ditambah = (args.tambah_peran || []).length > 0;
+      if (ditambah && normalNomor(args.nomor) !== normalNomor(ctx.pengirimJid)) {
+        const peran = res.pengguna.peran.map((x) => LABEL_PERAN[x]).join(', ');
+        await getNotif().kirimKeNomor(
+          res.pengguna.nomor,
+          `Halo${res.pengguna.nama ? ` ${res.pengguna.nama}` : ''} 👋 Kamu sudah terdaftar sebagai *${peran}* oleh ${namaPengirim(ctx)}. Laporan dan pertanyaan cukup chat ke nomor ini.`
+        );
+      }
+      return res;
+    }),
+
+    daftar_pengguna: jaga('daftar_pengguna', async (args) => {
+      const db = getDb();
+      const rows = daftarPengguna(db, { peran: args.peran });
+      return { ok: true, jumlah: rows.length, hasil: rows.map(formatPengguna) };
+    }),
   };
 }
 
 module.exports = {
   TOOLS_ERP,
+  AKSES_TOOL,
   buatEksekutorErp,
+  bolehPakai,
+  toolsUntukPeran,
   cekAksesErp,
 };

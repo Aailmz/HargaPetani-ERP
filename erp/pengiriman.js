@@ -1,107 +1,66 @@
-// Simpan pengiriman (transaksi tunggal), batalkan (soft delete), dan kirim ulang dokumen
+// Buat invoice & surat jalan dari PO yang disetujui (transaksi tunggal), batalkan (soft delete), kirim ulang dokumen
 // (BR-01, BR-02, BR-03, BR-10, BR-11, BR-12)
 
 const fs = require('fs');
-const { getDraft } = require('./po');
-const { getTokoById, lengkapiToko, logPerubahan } = require('./master');
+const { getTokoById, logPerubahan } = require('./master');
+const { getPesanan, catatEvent, STATUS, LABEL_STATUS } = require('./pesanan');
 const { buatNomorInvoice } = require('./nomor');
 const { buatDokumenPengiriman } = require('./dokumen');
 const { rupiah, tglDMY } = require('../utils');
 
 /**
- * Konfirmasi draft aktif di chatKey.
- * Menulis pengiriman + pengiriman_item + harga + log_perubahan + hapus draft dalam SATU transaksi SQLite.
- * Idempoten: pemanggilan kedua berturut-turut tidak membuat pengiriman ganda.
+ * Buat invoice + surat jalan dari pesanan yang sudah DISETUJUI (jembatan sampai tahap 3).
+ * Menulis pengiriman + item + histori harga + status pesanan DIKIRIM dalam SATU transaksi.
+ * Idempoten: pesanan yang sudah punya dokumen tidak dibuatkan lagi.
  */
-async function konfirmasiDraft(db, chatKey, ctx = {}, opts = {}) {
-  const draft = getDraft(db, chatKey, opts);
-  if (!draft) {
-    return {
-      ok: false,
-      pesan: 'Tidak ada draft aktif atau draft sudah kedaluwarsa (30 menit). Kirim ulang PO-nya ya.',
-    };
+async function buatDokumenPesanan(db, input, ctx = {}, opts = {}) {
+  const p = getPesanan(db, input);
+  if (!p) return { ok: false, pesan: `PO "${input}" tidak ditemukan.` };
+  if (p.status === STATUS.DIKIRIM) {
+    const pg = db.prepare("SELECT no_inv FROM pengiriman WHERE pesanan_id = ? AND status = 'AKTIF' ORDER BY id DESC LIMIT 1").get(p.id);
+    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} sudah punya dokumen (${pg?.no_inv || '-'}). Pakai kirim ulang dokumen kalau perlu PDF-nya lagi.` };
   }
-
-  // Pastikan semua item sudah punya harga (BR-12)
-  const tanpaHarga = draft.items.filter((it) => it.harga == null || it.harga <= 0);
-  if (tanpaHarga.length > 0) {
-    const daftar = tanpaHarga.map((x) => x.produk_nama).join(', ');
-    return {
-      ok: false,
-      pesan: `Harga belum lengkap untuk: ${daftar}. Sebutkan harganya dulu ya sebelum disimpan.`,
-    };
+  if (p.status !== STATUS.DISETUJUI) {
+    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} statusnya ${LABEL_STATUS[p.status]}. Dokumen baru bisa dibuat setelah PO di-approve.` };
   }
-
-  const toko = getTokoById(db, draft.toko_id);
-  if (!toko) {
-    return { ok: false, pesan: 'Toko di draft tidak ditemukan di master.' };
-  }
-
-  const kodeFinal = toko.kode || draft.usul_kode;
-  if (!kodeFinal) {
-    return {
-      ok: false,
-      pesan: `Toko ${toko.nama} belum punya kode. Tentukan kodenya dulu ya.`,
-    };
-  }
+  const toko = getTokoById(db, p.toko_id);
+  if (!toko?.kode) return { ok: false, pesan: `Toko ${p.toko_nama} belum punya kode, lengkapi dulu kodenya.` };
 
   const oleh = ctx.pengirimNama || ctx.pengirimJid || 'user';
   let hasilTx = null;
 
   const jalankanTx = db.transaction(() => {
-    // Guard idempotensi di dalam transaksi: pastikan draft masih ada
-    const cekDraft = db.prepare('SELECT chat_key FROM draft_pengiriman WHERE chat_key = ?').get(chatKey);
-    if (!cekDraft) {
-      throw new Error('DRAFT_SUDAH_DIPROSES');
-    }
-
-    // Lengkapi kode/alamat toko jika baru diisi lewat draft (BR-11)
-    const updateMaster = {};
-    if (!toko.kode && draft.usul_kode) updateMaster.kode = draft.usul_kode;
-    if (draft.alamat_baru && !toko.alamat) updateMaster.alamat = draft.alamat_baru;
-    if (Object.keys(updateMaster).length > 0) {
-      lengkapiToko(db, toko.id, updateMaster, { oleh });
-    }
+    const cek = db.prepare('SELECT status FROM pesanan WHERE id = ?').get(p.id);
+    if (cek.status !== STATUS.DISETUJUI) throw new Error('PESANAN_SUDAH_DIPROSES');
 
     // Nomor invoice & SJ final (BR-02, BR-03)
-    const noInv = buatNomorInvoice(db, kodeFinal, draft.tanggal);
-    const noSj = noInv;
-
-    const subtotal = draft.items.reduce((acc, it) => acc + it.qty * it.harga, 0);
-
-    // Opsional: arsipkan PO mentah ke tabel entri (dump) jika callback tersedia
-    let entriId = null;
-    if (typeof opts.simpanEntriPo === 'function') {
-      entriId = opts.simpanEntriPo(draft, noInv);
-    }
+    const noInv = buatNomorInvoice(db, toko.kode, p.tanggal_kirim);
+    const subtotal = p.items.reduce((acc, it) => acc + it.qty * it.harga, 0);
 
     const rPg = db
       .prepare(`
         INSERT INTO pengiriman (
           tanggal, toko_id, gudang, no_po_toko, no_sj, no_inv,
-          subtotal, status, catatan, entri_id, sumber,
-          dibuat_oleh_jid, dibuat_oleh_nama
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'AKTIF', ?, ?, 'BOT', ?, ?)
+          subtotal, status, catatan, sumber, dibuat_oleh_jid, dibuat_oleh_nama, pesanan_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'AKTIF', ?, 'BOT', ?, ?, ?)
       `)
       .run(
-        draft.tanggal,
+        p.tanggal_kirim,
         toko.id,
-        draft.gudang,
-        draft.no_po_toko || null,
-        noSj,
+        p.gudang,
+        p.no_po_toko || null,
+        noInv,
         noInv,
         subtotal,
-        draft.catatan || null,
-        entriId,
+        p.catatan || null,
         ctx.pengirimJid || null,
-        ctx.pengirimNama || null
+        ctx.pengirimNama || null,
+        p.id
       );
     const pengirimanId = Number(rPg.lastInsertRowid);
 
     // Hook khusus pengujian rollback atomik (T7)
-    if (typeof opts.afterInsertHook === 'function') {
-      opts.afterInsertHook(pengirimanId);
-    }
+    if (typeof opts.afterInsertHook === 'function') opts.afterInsertHook(pengirimanId);
 
     const stmtItem = db.prepare(`
       INSERT INTO pengiriman_item (pengiriman_id, produk_id, qty, satuan, harga, total)
@@ -111,12 +70,13 @@ async function konfirmasiDraft(db, chatKey, ctx = {}, opts = {}) {
       INSERT INTO harga (toko_id, produk_id, harga, tanggal, sumber)
       VALUES (?, ?, ?, ?, 'PENGIRIMAN')
     `);
-
-    for (const it of draft.items) {
-      const total = it.qty * it.harga;
-      stmtItem.run(pengirimanId, it.produk_id, it.qty, it.harga, total);
-      stmtHarga.run(toko.id, it.produk_id, it.harga, draft.tanggal);
+    for (const it of p.items) {
+      stmtItem.run(pengirimanId, it.produk_id, it.qty, it.harga, it.qty * it.harga);
+      stmtHarga.run(toko.id, it.produk_id, it.harga, p.tanggal_kirim);
     }
+
+    db.prepare('UPDATE pesanan SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(STATUS.DIKIRIM, p.id);
+    catatEvent(db, p.id, { aksi: 'DOKUMEN_DIBUAT', dari: STATUS.DISETUJUI, ke: STATUS.DIKIRIM, ctx, catatan: noInv });
 
     const pengirimanRow = db.prepare('SELECT * FROM pengiriman WHERE id = ?').get(pengirimanId);
     const itemRows = db
@@ -134,11 +94,8 @@ async function konfirmasiDraft(db, chatKey, ctx = {}, opts = {}) {
       tabel: 'pengiriman',
       rec_id: pengirimanId,
       sebelum: null,
-      sesudah: { pengiriman: pengirimanRow, items: itemRows },
+      sesudah: { pengiriman: pengirimanRow, items: itemRows, no_po: p.no_po },
     });
-
-    // Hapus draft setelah semua tulis berhasil
-    db.prepare('DELETE FROM draft_pengiriman WHERE chat_key = ?').run(chatKey);
 
     hasilTx = { pengiriman: pengirimanRow, items: itemRows };
   });
@@ -146,18 +103,15 @@ async function konfirmasiDraft(db, chatKey, ctx = {}, opts = {}) {
   try {
     jalankanTx();
   } catch (err) {
-    if (err.message === 'DRAFT_SUDAH_DIPROSES') {
-      return { ok: false, pesan: 'Draft ini barusan sudah diproses.' };
-    }
+    if (err.message === 'PESANAN_SUDAH_DIPROSES') return { ok: false, pesan: `PO ${p.no_po} barusan sudah diproses.` };
     throw err;
   }
 
-  const tokoTerbaru = getTokoById(db, draft.toko_id);
   const dataDok = {
-    nama_dokumen: tokoTerbaru.nama_dokumen || tokoTerbaru.nama,
-    toko_nama: tokoTerbaru.nama,
-    alamat: draft.kosongkan_alamat ? '' : tokoTerbaru.alamat || '',
-    jenis_toko: tokoTerbaru.jenis,
+    nama_dokumen: toko.nama_dokumen || toko.nama,
+    toko_nama: toko.nama,
+    alamat: toko.alamat || '',
+    jenis_toko: toko.jenis,
     tanggal: hasilTx.pengiriman.tanggal,
     no_inv: hasilTx.pengiriman.no_inv,
     no_sj: hasilTx.pengiriman.no_sj,
@@ -172,24 +126,21 @@ async function konfirmasiDraft(db, chatKey, ctx = {}, opts = {}) {
     const dok = await buatDokumenPengiriman(dataDok, opts.dirDokumen);
     pdf_inv = dok.pdf_inv;
     pdf_sj = dok.pdf_sj;
-    db.prepare('UPDATE pengiriman SET pdf_inv = ?, pdf_sj = ? WHERE id = ?').run(
-      pdf_inv,
-      pdf_sj,
-      hasilTx.pengiriman.id
-    );
+    db.prepare('UPDATE pengiriman SET pdf_inv = ?, pdf_sj = ? WHERE id = ?').run(pdf_inv, pdf_sj, hasilTx.pengiriman.id);
     hasilTx.pengiriman.pdf_inv = pdf_inv;
     hasilTx.pengiriman.pdf_sj = pdf_sj;
   }
 
   const kartu = [
-    '✅ *PENGIRIMAN TERCATAT*',
-    `No Invoice/SJ: *${hasilTx.pengiriman.no_inv}*`,
-    `Toko: ${tokoTerbaru.nama} · Tanggal: ${tglDMY(hasilTx.pengiriman.tanggal)} · Gudang: ${hasilTx.pengiriman.gudang}`,
+    '🧾 *INVOICE & SURAT JALAN DIBUAT*',
+    `No Invoice/SJ: *${hasilTx.pengiriman.no_inv}* · PO ${p.no_po}`,
+    `Toko: ${toko.nama} · Tanggal: ${tglDMY(hasilTx.pengiriman.tanggal)} · Gudang: ${hasilTx.pengiriman.gudang}`,
     `Total: *${rupiah(hasilTx.pengiriman.subtotal)}* (${hasilTx.items.length} item)`,
   ].join('\n');
 
   return {
     ok: true,
+    pesanan: getPesanan(db, p.id),
     pengiriman: hasilTx.pengiriman,
     items: hasilTx.items,
     pdf_inv,
@@ -219,10 +170,24 @@ function batalkanPengiriman(db, noInv, alasan = '', ctx = {}) {
     .filter(Boolean)
     .join(' | ');
 
-  db.prepare("UPDATE pengiriman SET status = 'DIBATALKAN', catatan = ? WHERE id = ?").run(
-    catatanBaru,
-    sebelum.id
-  );
+  db.transaction(() => {
+    db.prepare("UPDATE pengiriman SET status = 'DIBATALKAN', catatan = ? WHERE id = ?").run(catatanBaru, sebelum.id);
+    // PO-nya kembali ke "disetujui" supaya dokumen bisa dibuat ulang (atau PO-nya dibatalkan operator)
+    if (sebelum.pesanan_id) {
+      const r = db
+        .prepare("UPDATE pesanan SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = ?")
+        .run(STATUS.DISETUJUI, sebelum.pesanan_id, STATUS.DIKIRIM);
+      if (r.changes) {
+        catatEvent(db, sebelum.pesanan_id, {
+          aksi: 'DOKUMEN_DIBATALKAN',
+          dari: STATUS.DIKIRIM,
+          ke: STATUS.DISETUJUI,
+          ctx,
+          catatan: [sebelum.no_inv, alasan].filter(Boolean).join(': '),
+        });
+      }
+    }
+  })();
   const sesudah = db.prepare('SELECT * FROM pengiriman WHERE id = ?').get(sebelum.id);
 
   logPerubahan(db, {
@@ -293,7 +258,7 @@ async function ambilDokumenPengiriman(db, noInv, dirDokumen) {
 }
 
 module.exports = {
-  konfirmasiDraft,
+  buatDokumenPesanan,
   batalkanPengiriman,
   ambilDokumenPengiriman,
 };

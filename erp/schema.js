@@ -124,6 +124,78 @@ CREATE TABLE IF NOT EXISTS draft_pengiriman (
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Tahap 0: pengguna dan peran. Satu nomor WA bisa punya beberapa peran.
+CREATE TABLE IF NOT EXISTS pengguna (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nomor TEXT NOT NULL UNIQUE,
+  nama TEXT,
+  kode_sales TEXT,
+  aktif INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS pengguna_peran (
+  pengguna_id INTEGER NOT NULL REFERENCES pengguna(id),
+  peran TEXT NOT NULL,
+  PRIMARY KEY (pengguna_id, peran)
+);
+
+-- Tahap 1: pesanan (PO) dengan status, riwayat status, dan kartu WA yang membahasnya.
+CREATE TABLE IF NOT EXISTS pesanan (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  no_po TEXT NOT NULL UNIQUE,
+  no_po_toko TEXT,
+  tanggal_po TEXT NOT NULL,
+  tanggal_kirim TEXT NOT NULL,
+  toko_id INTEGER NOT NULL REFERENCES toko(id),
+  gudang TEXT NOT NULL REFERENCES gudang(kode),
+  subtotal INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  sales_nomor TEXT,
+  sales_nama TEXT,
+  chat_asal TEXT,
+  catatan TEXT,
+  disetujui_oleh TEXT,
+  disetujui_at TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pesanan_status ON pesanan(status);
+CREATE INDEX IF NOT EXISTS idx_pesanan_toko ON pesanan(toko_id);
+
+CREATE TABLE IF NOT EXISTS pesanan_item (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pesanan_id INTEGER NOT NULL REFERENCES pesanan(id),
+  produk_id INTEGER NOT NULL REFERENCES produk(id),
+  qty INTEGER NOT NULL,
+  satuan TEXT NOT NULL DEFAULT 'Botol',
+  harga INTEGER NOT NULL,
+  total INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pesanan_event (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pesanan_id INTEGER NOT NULL REFERENCES pesanan(id),
+  waktu TEXT DEFAULT CURRENT_TIMESTAMP,
+  aksi TEXT NOT NULL,
+  status_dari TEXT,
+  status_ke TEXT,
+  oleh_nomor TEXT,
+  oleh_nama TEXT,
+  catatan TEXT,
+  data_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pesanan_event ON pesanan_event(pesanan_id);
+
+CREATE TABLE IF NOT EXISTS pesanan_pesan (
+  pesanan_id INTEGER NOT NULL REFERENCES pesanan(id),
+  chat_jid TEXT NOT NULL,
+  pesan_id TEXT NOT NULL,
+  PRIMARY KEY (chat_jid, pesan_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pesanan_pesan ON pesanan_pesan(pesan_id);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -149,8 +221,15 @@ const SEED_GUDANG = [
   },
 ];
 
+function tambahKolomBilaBelum(db, tabel, kolom, definisi) {
+  const ada = db.prepare(`PRAGMA table_info(${tabel})`).all().some((c) => c.name === kolom);
+  if (!ada) db.exec(`ALTER TABLE ${tabel} ADD COLUMN ${kolom} ${definisi}`);
+}
+
 function init(db) {
   db.exec(DDL);
+  // Migrasi: dokumen pengiriman sekarang lahir dari pesanan yang sudah di-approve
+  tambahKolomBilaBelum(db, 'pengiriman', 'pesanan_id', 'INTEGER REFERENCES pesanan(id)');
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

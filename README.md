@@ -93,7 +93,7 @@ Lapisan ERP ditambahkan di folder `erp/`, `templates/`, dan `scripts/` di atas b
 
 ### 1. Persiapan & Impor Master Excel
 
-Salin `.env.example` menjadi `.env`, lalu isi variabel yang dibutuhkan (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `OWNER_JID`, `ERP_USERS`, dll.).
+Salin `.env.example` menjadi `.env`, lalu isi variabel yang dibutuhkan (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `OWNER_JID`, dll.).
 
 Impor master toko, produk, histori pengiriman, harga, dan stok masuk dari Excel (idempoten, aman dijalankan berulang):
 
@@ -107,7 +107,7 @@ Hasil impor dan laporan validasi tersimpan di `data/import-report.md`.
 ### 2. Variabel `.env` Tambahan ERP
 
 ```env
-ERP_USERS=62812xxxxxxx,62813xxxxxxx      # nomor yang boleh membuat/membatalkan pengiriman & lengkapi master (selain OWNER_JID)
+ERP_USERS=                               # lama, opsional: nomor yang otomatis dianggap operator
 GUDANG_DEFAULT=DEPOK
 STOK_CUTOFF=2026-08-08
 EXCEL_SUMBER=./data-source/RINCIAN_STOCK_PENGIRIMAN___PROFIT.xlsx
@@ -116,34 +116,58 @@ DRAFT_MENIT=30
 AUTO_SIMPAN=off                          # bawaan off agar setiap PO melalui draft + konfirmasi
 ```
 
-### 3. Alur Pemakaian di WhatsApp
+### 3. Peran pengguna
 
-1. Kirim PO (teks, foto, PDF, atau Excel), contoh:
+Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produksi**, **driver**, **keuangan**. Owner (`OWNER_JID`) otomatis punya semua peran, dan nomor di `ERP_USERS` (lama) dianggap operator.
+
+- Operator mendaftarkan orang lewat chat: `daftarkan 0812xxxx Fikri sebagai sales, kode FR`, `tambahkan peran keuangan untuk 0813xxxx`, `nonaktifkan 0814xxxx`, `siapa saja yang terdaftar?`. Orang yang didaftarkan langsung dapat sapaan dari bot.
+- Kode sales (2-4 huruf) dipakai di nomor PO. Kalau tidak diatur, diambil dari 2 huruf pertama nama.
+- Tool yang ditawarkan ke model disaring per peran, dan setiap tool mengecek ulang peran pengirim.
+
+| Aksi | Peran |
+|---|---|
+| Kirim PO, ubah/batalkan PO sendiri yang masih menunggu approval, lengkapi master toko | sales, operator |
+| Approve, tolak, ubah, batalkan PO apa pun (sebelum ada invoice) | operator |
+| Buat / batalkan invoice & surat jalan | operator, keuangan |
+| Status dan daftar PO, kirim ulang PDF | semua peran (sales hanya melihat PO miliknya) |
+| Cek stok, rekap pengiriman, cari master | siapa saja |
+| Atur pengguna | operator |
+
+### 4. Alur PO di WhatsApp
+
+1. **Sales kirim PO** (teks, foto, PDF, atau Excel), contoh:
    `kirim ke gelael mt haryono tgl 21 nov: lemon madu 500 x12, pure lemon 250 x24, po PO-0000-202611-02630`
-2. Bot mencocokkan toko & produk ke master, mengambil harga terakhir, mengecek stok teoritis (`teoritis, belum opname`), lalu membalas **Kartu Draft** (belum menulis ke database/Sheets/PDF).
-3. Koreksi bila perlu (`gudang kodau`, `ganti qty pure lemon jadi 12`, `batal`), atau balas **`ya`** untuk menyimpan dan menerima 2 PDF (**Invoice** + **Surat Jalan**) langsung di chat.
-4. Tanya stok & rekap: `stok lemon madu 250 berapa?`, `kirim apa saja ke gelael?`, `rekap september per toko`.
-5. Batalkan pengiriman (soft delete, nomor tidak dipakai ulang): `batalkan 2111/GELAELMT/INV2026`.
+2. Bot mencocokkan toko & produk ke master, mengambil harga terakhir, mengecek stok teoritis, lalu membalas **Kartu Draft PO** (belum tersimpan). Koreksi bila perlu (`gudang kodau`, `qty pure lemon jadi 12`, `batal`), lalu balas **`ya`**.
+3. PO tersimpan dengan nomor dari bot, format standar sales `{KODE}{NNN}-{YYMMDD}` (contoh `FR001-261221`, urut per sales per hari, tidak pernah dipakai ulang). Status **Menunggu approval**.
+4. **Semua operator dapat kartu PO lewat chat pribadi.** Cukup *balas kartu itu*: `ok` untuk approve, `tolak stok habis`, atau tulis perubahannya (`qty jadi 24`, `ok tapi kirim tanggal 23`). Satu operator cukup; operator lain dikabari bahwa PO sudah di-approve, dan approve kedua ditolak dengan menyebut siapa yang sudah approve.
+5. **Sales dikabari** setiap kali PO-nya di-approve, ditolak (beserta alasannya), diubah, atau dibatalkan. PO yang dibuat operator langsung disetujui, dan operator lain dikabari.
+6. **Invoice & surat jalan** dibuat dari PO yang sudah di-approve: `buat invoice PO FR001-261221` (operator/keuangan). PO jadi berstatus *dikirim*. Kalau invoicenya dibatalkan (`batalkan 2111/GELAELMT/INV2026`), PO kembali ke *disetujui*.
+7. Tanya kapan saja: `PO FR001 sampai mana?` (status + riwayat siapa melakukan apa), `PO yang menunggu approval`, `PO Fikri minggu ini`, `stok lemon madu 250 berapa?`, `rekap september per toko`.
 
-### 4. Uji Tanpa WhatsApp & Tanpa Kunci AI (`scripts/simulate.js`)
+Membalas kartu bot (kartu PO baru, kartu approve, kartu status) selalu dianggap membahas PO di kartu itu, jadi nomor PO tidak perlu diketik ulang. Di grup, draft PO dipisah per pengirim, jadi dua sales bisa membuat draft bersamaan. Bot tetap membaca dan membalas di grup seperti biasa (lewat tag atau balasan ke pesan bot).
+
+Riwayat status tersimpan di tabel `pesanan_event`, isi PO di `pesanan` dan `pesanan_item`, dan kartu WA yang membahas PO di `pesanan_pesan`. Tab **PESANAN** di Google Sheets ditulis ulang otomatis (500 PO terbaru) setiap ada perubahan.
+
+### 5. Uji Tanpa WhatsApp & Tanpa Kunci AI (`scripts/simulate.js`)
 
 ```bash
 node scripts/simulate.js buat_draft_po '{"toko":"gelael mt haryono","tanggal":"21 nov","no_po_toko":"PO-0000-202611-02630","item":[{"produk":"lemon madu 500","qty":12},{"produk":"pure lemon 250","qty":24}]}'
 node scripts/simulate.js ubah_draft '{"gudang":"KODAU"}'
 node scripts/simulate.js ubah_draft '{"gudang":"DEPOK"}'
 node scripts/simulate.js konfirmasi_draft '{}'
+node scripts/simulate.js buat_dokumen_pesanan '{"no_po":"<nomor PO dari langkah sebelumnya>"}'
 node scripts/simulate.js cek_stok '{"produk":"lemon madu 250"}'
 node scripts/simulate.js rekap_pengiriman '{"toko":"gelael mt haryono"}'
 node scripts/simulate.js batalkan_pengiriman '{"no_inv":"2111/GELAELMT/INV2026","alasan":"uji demo"}'
 ```
 
-### 5. Menjalankan Unit Test
+### 6. Menjalankan Unit Test
 
 ```bash
 npm test
 ```
 
-### 6. Cermin Google Sheets ERP (Opsional)
+### 7. Cermin Google Sheets ERP (Opsional)
 
 Jika `GOOGLE_SERVICE_ACCOUNT_PATH` dan `GOOGLE_SPREADSHEET_ID` diisi, bot otomatis menyinkronkan 4 tab cermin (`Pengiriman`, `Master Toko`, `Master Produk`, `Stok`) dengan jeda debounce 5 detik. Jika kredensial kosong, sinkronisasi dilewati tanpa error.
 

@@ -3,8 +3,10 @@ const fs = require('fs');
 const OpenAI = require('openai');
 const { simpanPending, hapusPending, getPending } = require('./db');
 const dump = require('./dump');
-const { formatWaktu, potong } = require('./utils');
-const { TOOLS_ERP, buatEksekutorErp, cekAksesErp } = require('./erp/tools');
+const { formatWaktu, potong, nomorDariJid } = require('./utils');
+const { TOOLS_ERP, buatEksekutorErp, toolsUntukPeran } = require('./erp/tools');
+const { peranPengguna, LABEL_PERAN } = require('./erp/pengguna');
+const pesananLib = require('./erp/pesanan');
 
 const client = new OpenAI({
   apiKey: process.env.AI_API_KEY,
@@ -20,7 +22,7 @@ const TEKS_KUAT_MIN = 200; // teks sepanjang ini dianggap konten sungguhan, buka
 
 // ========== TOOLS ==========
 
-const TOOLS = [
+const TOOLS_DUMP = [
   {
     type: 'function',
     function: {
@@ -176,7 +178,21 @@ const TOOLS = [
       },
     },
   },
-  ...TOOLS_ERP,
+];
+
+const TOOLS = [...TOOLS_DUMP, ...TOOLS_ERP];
+
+// Tool yang hasilnya berupa kartu ERP dan wajib terlihat utuh oleh pengirim
+const TOOL_KARTU_ERP = [
+  'buat_draft_po',
+  'ubah_draft',
+  'konfirmasi_draft',
+  'setujui_pesanan',
+  'tolak_pesanan',
+  'ubah_pesanan',
+  'batalkan_pesanan',
+  'status_pesanan',
+  'buat_dokumen_pesanan',
 ];
 
 // ========== SYSTEM PROMPT ==========
@@ -186,20 +202,33 @@ function buatSystemPrompt(ctx) {
   const daftarJenis = jenisAda.length ? jenisAda.map((j) => `${j.jenis} (${j.jumlah})`).join(', ') : '(belum ada, kamu yang menentukan label pertama)';
   const lokasi = ctx.chat.isGrup ? `grup "${ctx.chat.grupNama || '?'}"` : 'chat pribadi';
 
-  return `Kamu pencatat pengiriman untuk distributor produk Elowrie (PT Aljabar Sejahtera Asia), sekaligus pencatat data (dump) untuk konten non-PO. Kamu ada di grup WhatsApp dan chat pribadi.
+  const peran = ctx.peran?.length ? ctx.peran.map((p) => LABEL_PERAN[p]).join(', ') : 'belum terdaftar';
+  const bisaPo = ctx.peran?.some((p) => p === 'SALES' || p === 'OPERATOR');
 
-Konteks sekarang: ${formatWaktu()} (WIB), ${lokasi}, pengirim: ${ctx.pengirim.nama || 'tanpa nama'}${ctx.isOwner ? ' (owner)' : ''}${ctx.isErp ? ' (akses ERP)' : ' (hanya baca ERP)'}.
+  return `Kamu asisten operasional PT Aljabar Sejahtera Asia (produk Elowrie, frozen fruit, dan barang dagangan lain): mencatat PO beserta statusnya, menyampaikan kabar ke orang yang tepat, dan mencatat data lain (dump). Kamu ada di grup WhatsApp dan chat pribadi.
+
+Konteks sekarang: ${formatWaktu()} (WIB), ${lokasi}, pengirim: ${ctx.pengirim.nama || 'tanpa nama'}${ctx.isOwner ? ' (owner)' : ''}, peran: ${peran}.
 
 Jenis data dump yang sudah ada: ${daftarJenis}
 
-ATURAN PO DAN PENGIRIMAN (UTAMA):
-- Kalau user mengirim PO / permintaan pengiriman (teks, foto, PDF, atau Excel), SELALU panggil buat_draft_po, JANGAN panggil simpan_data.
-- Tampilkan field "kartu" dari buat_draft_po / ubah_draft / konfirmasi_draft APA ADANYA. Jangan menulis ulang atau meringkas kartu.
-- JANGAN panggil konfirmasi_draft sebelum user jelas menyetujui ("ya", "ok", "gas", "lanjut", "benar").
-- Kalau user mengoreksi draft ("gudang kodau", "ganti qty pure lemon jadi 12", "alamatnya ...", "kosongkan"), panggil ubah_draft. Kalau user bilang "batal", panggil batalkan_draft.
-- Jangan mengarang nama toko, produk, harga, atau nomor invoice. Kalau tidak cocok atau ambigu, ajukan satu pertanyaan singkat dengan maksimal 3 kandidat.
-- Untuk pertanyaan stok pakai cek_stok; untuk rekap pengiriman pakai rekap_pengiriman; untuk mencari master pakai cari_master; untuk melengkapi alamat/kode/jenis toko pakai lengkapi_master_toko (setelah dikonfirmasi); untuk batal pengiriman pakai batalkan_pengiriman (setelah dikonfirmasi); untuk kirim ulang PDF pakai kirim_ulang_dokumen.
-- Jangan menjanjikan fitur yang belum ada (kwitansi, tukar faktur/tagihan, pelacak pembayaran, PO ke vendor Aljabar, sell out): jawab "belum tersedia, nanti ya".
+ALUR PO (UTAMA):
+${
+  bisaPo
+    ? '- Kalau user mengirim PO atau pesanan toko (teks, foto, PDF, atau Excel), SELALU panggil buat_draft_po, JANGAN panggil simpan_data.'
+    : '- Pengirim ini belum terdaftar sebagai sales atau operator. Kalau dia mengirim PO, catat sebagai dump biasa (simpan_data, jenis "purchase order") dan bilang singkat bahwa nomornya perlu didaftarkan operator supaya PO-nya masuk alur approval.'
+}
+- Tampilkan field "kartu" dari tool ERP APA ADANYA. Jangan menulis ulang atau meringkas kartu. Kalau hasil tool punya "peringatan", sampaikan di bawah kartu.
+- JANGAN panggil konfirmasi_draft sebelum user jelas menyetujui draft ("ya", "ok", "gas", "lanjut", "benar"). Setelah dikonfirmasi PO dapat nomor (contoh FR001-261221). PO dari sales otomatis dikirim ke operator untuk approval; PO dari operator langsung disetujui. Invoice belum dibuat di tahap ini.
+- Draft yang belum disimpan: koreksi pakai ubah_draft ("gudang kodau", "qty pure lemon jadi 12", "alamatnya ...", "kosongkan"), batal pakai batalkan_draft.
+- PO yang SUDAH tersimpan (punya nomor PO): koreksi pakai ubah_pesanan, batal pakai batalkan_pesanan (hanya setelah user jelas minta batal).
+- Operator yang membalas kartu PO dengan "ok", "approve", "acc", "setuju", atau "gas" artinya approve: panggil setujui_pesanan. "Tolak" + alasan: panggil tolak_pesanan. Approve sekaligus koreksi ("ok tapi qty jadi 10"): panggil ubah_pesanan dulu, lalu setujui_pesanan.
+- Pertanyaan status satu PO ("PO FR001 sampai mana?") pakai status_pesanan; daftar PO (menunggu approval, PO toko X, PO sales Y) pakai daftar_pesanan.
+- Invoice dan surat jalan dibuat dengan buat_dokumen_pesanan, hanya kalau diminta dan PO-nya sudah di-approve.
+- Daftarkan orang atau ubah perannya pakai atur_pengguna (wajib nomor WA, tanyakan dulu kalau belum ada). Peran: operator, sales, produksi, driver, keuangan; satu orang boleh lebih dari satu. Kode sales (2-4 huruf, contoh FR) dipakai di nomor PO.
+- Jangan mengarang nama toko, produk, harga, nomor PO, atau nomor invoice. Kalau tidak cocok atau ambigu, ajukan satu pertanyaan singkat dengan maksimal 3 kandidat.
+- Pertanyaan stok pakai cek_stok; rekap pengiriman pakai rekap_pengiriman; cari master pakai cari_master; lengkapi alamat/kode/jenis toko pakai lengkapi_master_toko (setelah dikonfirmasi); batal invoice pakai batalkan_pengiriman (setelah dikonfirmasi); kirim ulang PDF pakai kirim_ulang_dokumen.
+- Kalau tool menolak karena peran, sampaikan apa adanya.
+- Jangan menjanjikan fitur yang belum ada (cek stok otomatis dan kabar ke produksi, laporan barang diterima, tukar faktur, pembayaran, kwitansi, pengingat tagihan, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
 
 ATURAN SIMPAN KONTEN NON-PO (DUMP):
 - Untuk konten yang BUKAN PO pengiriman (nota belanja, obrolan penting, catatan lain), pakai alur dump lama (simpan_data, cari_data, ubah_data, hapus_data).
@@ -274,11 +303,16 @@ function buatPesanUser(ctx) {
         .map((e) => `${dump.formatId(e.id)} (${e.jenis}: ${e.judul || 'tanpa judul'})\nData saat ini: ${potong(JSON.stringify(e.data || {}), 3000)}`)
         .join('\n')}\nAnggap pesan ini jawaban atau koreksi untuk data tersebut.`
     : '';
+  const kartuPo = ctx.rujukanPesanan?.length
+    ? `\n\nKARTU PO YANG DIBALAS: ${ctx.rujukanPesanan
+        .map((p) => `PO ${p.no_po} · ${p.toko_nama} · status ${pesananLib.LABEL_STATUS[p.status] || p.status}${p.sales_nama ? ` · sales ${p.sales_nama}` : ''}`)
+        .join('; ')}. Anggap pesan ini tanggapan untuk PO tersebut (approve, tolak, ubah, batal, atau tanya status).`
+    : '';
   const sudah = ctx.sudahAda.length
     ? `\n\nSUDAH TERSIMPAN: sebagian pesan di atas sudah tercatat sebagai ${ctx.sudahAda.map((e) => `${dump.formatId(e.id)} (${e.jenis}: ${e.judul || 'tanpa judul'})`).join('; ')}.`
     : '';
   // "ringkas" masuk riwayat chat (tanpa blok tertunda supaya riwayat tidak berisi duplikat)
-  return { lengkap: `${header}\n${utama}${sudah}${rujukan}${tertunda}`, ringkas: `${header}\n${utama}` };
+  return { lengkap: `${header}\n${utama}${sudah}${rujukan}${kartuPo}${tertunda}`, ringkas: `${header}\n${utama}` };
 }
 
 // ========== EKSEKUTOR TOOL ==========
@@ -446,20 +480,25 @@ const EKSEKUTOR_ERP_RAW = buatEksekutorErp();
 const EKSEKUTOR_ERP = Object.fromEntries(
   Object.entries(EKSEKUTOR_ERP_RAW).map(([nama, fn]) => [
     nama,
-    (args, ctx) =>
-      fn(args, {
-        chatKey: ctx.chatKey,
+    async (args, ctx) => {
+      const hasil = await fn(args, {
+        // Di grup, draft PO dipisah per pengirim supaya dua sales tidak saling menimpa
+        chatKey: ctx.chat?.isGrup ? `${ctx.chatKey}|${nomorDariJid(ctx.pengirim?.jid)}` : ctx.chatKey,
         chatJid: ctx.chat?.jid,
         pengirimJid: ctx.pengirim?.jid,
         pengirimNama: ctx.pengirim?.nama,
         isOwner: ctx.isOwner,
-        isErp: ctx.isErp,
+        peran: ctx.peran,
         lampiran: ctx.konten?.lampiran,
         teksAsli: ctx.konten?.teks,
         kirimFile: (filePath) => {
           if (filePath) ctx.filesUntukDikirim.push(filePath);
         },
-      }),
+      });
+      // Balasan bot yang membahas PO diingat, supaya kalau dibalas orang targetnya jelas
+      if (hasil?.pesanan?.id && Array.isArray(ctx.pesananTerkait)) ctx.pesananTerkait.push(hasil.pesanan.id);
+      return hasil;
+    },
   ])
 );
 
@@ -578,10 +617,7 @@ async function loopTool(messages, ctx, tools, maksIterasi) {
         console.error(`❌ Error tool ${nama}:`, err.message);
         hasil = { error: `Gagal eksekusi: ${err.message}` };
       }
-      if (
-        hasil?.kartu &&
-        ['simpan_data', 'ubah_data', 'lanjutkan_data', 'buat_draft_po', 'ubah_draft', 'konfirmasi_draft'].includes(nama)
-      ) {
+      if (hasil?.kartu && ['simpan_data', 'ubah_data', 'lanjutkan_data', ...TOOL_KARTU_ERP].includes(nama)) {
         kartu.push({ ...hasil, _tool: nama });
       }
 
@@ -604,14 +640,17 @@ async function loopTool(messages, ctx, tools, maksIterasi) {
  * @param {{teks:string, lampiran:object[], kuat?:boolean}} p.konten
  * @param {{role:string,content:string}[]} p.riwayat
  */
-async function jalankanAgent({ chatKey, chat, pengirim, isOwner, isErp, konten, riwayat }) {
-  const aksesErp = isErp !== undefined ? Boolean(isErp) : cekAksesErp(pengirim?.jid, isOwner);
+async function jalankanAgent({ chatKey, chat, pengirim, isOwner, peran, konten, riwayat }) {
+  const db = require('./db').db;
+  const peranEfektif = Array.isArray(peran) ? peran : peranPengguna(db, pengirim?.jid, { isOwner });
   const ctx = {
     chatKey,
     chat,
     pengirim,
     isOwner,
-    isErp: aksesErp,
+    peran: peranEfektif,
+    rujukanPesanan: pesananLib.cariPesananByPesan(db, konten.rujukanPesanIds || []),
+    pesananTerkait: [],
     konten: { ...konten, lampiran: konten.lampiran.map((l, i) => ({ ...l, idx: i + 1 })) },
     pending: getPending(chatKey),
     sudahAda: dump.cariEntriByPesan(chat.jid, konten.pesanIds),
@@ -634,7 +673,8 @@ async function jalankanAgent({ chatKey, chat, pengirim, isOwner, isErp, konten, 
     { role: 'user', content: pesanUser.lengkap },
   ];
 
-  const hasilLoop = await loopTool(messages, ctx, TOOLS, MAX_TOOL_ITERATIONS);
+  const toolsDitawarkan = [...TOOLS_DUMP, ...toolsUntukPeran(peranEfektif)];
+  const hasilLoop = await loopTool(messages, ctx, toolsDitawarkan, MAX_TOOL_ITERATIONS);
   const { jawabanFinal, kartu } = hasilLoop;
   const error = hasilLoop.error;
 
@@ -642,11 +682,7 @@ async function jalankanAgent({ chatKey, chat, pengirim, isOwner, isErp, konten, 
   const semuaKartu = kartu.map((k) => k.kartu);
   let balasan = (jawabanFinal || '').trim();
   const idHilang = ctx.entriBaru.concat(ctx.entriDiubah).some((id) => !balasan.includes(dump.formatId(id)));
-  const kartuErpHilang = kartu.some(
-    (k) =>
-      ['buat_draft_po', 'ubah_draft', 'konfirmasi_draft'].includes(k._tool) &&
-      !balasan.includes(k.kartu.split('\n')[0])
-  );
+  const kartuErpHilang = kartu.some((k) => TOOL_KARTU_ERP.includes(k._tool) && !balasan.includes(k.kartu.split('\n')[0]));
   if (semuaKartu.length && (idHilang || kartuErpHilang || !balasan)) {
     balasan = semuaKartu.join('\n\n') + (balasan ? `\n\n${balasan}` : '');
   }
@@ -660,6 +696,8 @@ async function jalankanAgent({ chatKey, chat, pengirim, isOwner, isErp, konten, 
     entriDiubah: ctx.entriDiubah,
     entriLanjut: ctx.entriLanjut,
     files: ctx.filesUntukDikirim,
+    // PO yang dibahas balasan ini ataupun yang sedang dibalas pengirim
+    pesananTerkait: [...new Set([...ctx.pesananTerkait, ...ctx.rujukanPesanan.map((p) => p.id)])],
     // teks yang disimpan ke riwayat chat supaya percakapan lanjutan punya konteks
     teksUser: pesanUser.ringkas,
   };

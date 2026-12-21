@@ -1,8 +1,7 @@
-// Penyusunan dan pembaruan draft pengiriman (BR-01, BR-04, BR-05, BR-06, BR-07, BR-11, BR-12)
+// Penyusunan dan pembaruan draft PO (jadi pesanan setelah dikonfirmasi) (BR-01, BR-04, BR-05, BR-06, BR-07, BR-11, BR-12)
 
 const { cocokkanToko, cocokkanProduk } = require('./match');
 const { cariHarga, usulKodeToko, validasiKodeToko } = require('./master');
-const { buatNomorInvoice } = require('./nomor');
 const { cekStokUntukItem, getGudangDefault } = require('./stok');
 const { rupiah, tglDMY, hariIniWIB, parseTanggalIndo } = require('../utils');
 
@@ -66,7 +65,7 @@ function selisihHari(tglIso, refIso) {
  */
 function formatKartuDraft(draft) {
   const lines = [];
-  lines.push('📦 *DRAFT PENGIRIMAN*');
+  lines.push('📦 *DRAFT PO*');
 
   const kodeInfo = draft.toko_kode
     ? `kode ${draft.toko_kode}`
@@ -104,17 +103,13 @@ function formatKartuDraft(draft) {
     }
   }
 
-  if (draft.no_inv) {
-    lines.push(`No Invoice/SJ: ${draft.no_inv}`);
-  }
-
   if (draft.perlu_konfirmasi && draft.perlu_konfirmasi.length) {
     for (const p of draft.perlu_konfirmasi) {
       lines.push(`❓ Perlu konfirmasi: ${p}`);
     }
   }
 
-  lines.push('Balas *ya* untuk simpan dan buat dokumen, atau tulis koreksinya.');
+  lines.push('Balas *ya* untuk simpan PO ini, atau tulis koreksinya.');
   return lines.join('\n');
 }
 
@@ -258,6 +253,11 @@ function susunDraft(db, chatKey, input, opts = {}) {
       .get(toko.id, noPoToko);
     if (dup) {
       perluKonfirmasi.push(`PO ini sudah tercatat (No INV ${dup.no_inv || '-'}). Tetap buat baru?`);
+    } else {
+      const dupPo = db
+        .prepare("SELECT no_po FROM pesanan WHERE toko_id = ? AND no_po_toko = ? AND status NOT IN ('DIBATALKAN', 'DITOLAK') LIMIT 1")
+        .get(toko.id, noPoToko);
+      if (dupPo) perluKonfirmasi.push(`PO ini sudah tercatat sebagai PO ${dupPo.no_po}. Tetap buat baru?`);
     }
   }
 
@@ -279,9 +279,6 @@ function susunDraft(db, chatKey, input, opts = {}) {
     perluKonfirmasi.push(`alamat toko ${toko.nama} masih kosong. Kirim alamatnya, atau ketik *kosongkan*.`);
   }
 
-  // 7. Nomor preview (BR-02, BR-03)
-  const noInv = kodeAktif ? buatNomorInvoice(db, kodeAktif, tanggal) : null;
-
   // 8. Stok teoritis (BR-09)
   const stok = cekStokUntukItem(db, gudang, items);
 
@@ -301,7 +298,6 @@ function susunDraft(db, chatKey, input, opts = {}) {
     tanggal,
     gudang,
     no_po_toko: noPoToko,
-    no_inv: noInv,
     items,
     subtotal,
     stok,

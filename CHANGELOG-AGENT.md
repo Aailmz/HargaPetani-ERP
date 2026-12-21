@@ -72,3 +72,15 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - **Asumsi:** tanggal invoice = tanggal barang diterima; barang yang ditolak toko kembali ke gudang; konsinyasi sementara tetap invoice per surat jalan (tagihan bulanan di tahap 5).
 - **Belum:** pembayaran, kwitansi, pengingat Senin (tahap 4); konsinyasi bulanan dan retur (tahap 5); tab Sheets khusus DO/invoice.
 
+## Tahap 4: Pembayaran, Kwitansi, Pengingat, Mutasi Bank (2026-12-21)
+- **Pembayaran (`erp/pembayaran.js`):** tabel `pembayaran` + `pembayaran_alokasi` (banyak-ke-banyak dengan invoice, potongan per alokasi, lebih bayar). Status `DITERIMA` / `MENUNGGU_KONFIRMASI` (dicatat sales) / `MENUNGGU_CAIR` (cek/giro) / `DIBATALKAN`. Kolom baru `invoice.terbayar`, `status_bayar` (`BELUM/SEBAGIAN/LUNAS`), `lunas_at`, dihitung ulang dari pembayaran yang diterima.
+- **Tool baru:** `catat_pembayaran`, `konfirmasi_pembayaran` (terima/cair/tolak), `daftar_tagihan`, `daftar_pembayaran`, `buat_kwitansi`, `impor_mutasi_bank`, `daftar_mutasi_bank`, `abaikan_mutasi_bank`, `kirim_pengingat_tagihan`.
+- **Notifikasi:** kartu pembayaran dari sales ke keuangan (dibalas `ok`/`tolak`); kabar ke sales saat pembayaran diterima/dikonfirmasi/dibatalkan, termasuk invoice yang lunas. Kartu pembayaran yang dibalas diingat (`pesanan_pesan.pembayaran_id`).
+- **Kwitansi (`erp/kwitansi.js`, `templates/kwitansi.html`):** satu kwitansi aktif per invoice, PDF A5 mengikuti contoh, terbilang (`utils.terbilang`). Nomor `{NNN}/{DDMM}/{SUFIKS}`.
+- **Pengingat (`erp/pengingat.js`):** tiap Senin 08:00 WIB (`PENGINGAT_TAGIHAN`), sales untuk tokonya, keuangan untuk semua + giro jatuh tempo + pembayaran menunggu + mutasi belum cocok. `pengingat_log` mencegah kirim dobel.
+- **Mutasi bank (`erp/bank.js`):** impor CSV/Excel uang masuk (dedupe), saran invoice, dicocokkan lewat `catat_pembayaran(mutasi_id)`. Registri adapter untuk API bank nanti.
+- **Sheets:** tab `TAGIHAN` (`erp/sheets-tagihan.js`).
+- **Pengaman:** invoice yang sudah punya pembayaran tidak bisa dibatalkan sebelum pembayarannya dibatalkan.
+- **Asumsi:** kwitansi dibuat sesuai permintaan untuk tukar faktur (bukan setelah lunas), karena contoh kwitansi memuat instruksi transfer. Potongan tanpa rincian dibebankan ke invoice pertama yang teralokasi.
+- **Belum:** format akhiran nomor kwitansi (contoh `BMA-1` belum diketahui aturannya), adapter API bank nyata, konsinyasi bulanan dan retur (tahap 5).
+

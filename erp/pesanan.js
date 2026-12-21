@@ -45,6 +45,11 @@ const LABEL_AKSI = {
   TUKAR_FAKTUR_DIAJUKAN: 'tukar faktur diajukan',
   TUKAR_FAKTUR_DIKONFIRMASI: 'tukar faktur dikonfirmasi keuangan',
   TUKAR_FAKTUR_DITOLAK: 'tukar faktur dikembalikan keuangan',
+  PEMBAYARAN_DICATAT: 'pembayaran dicatat',
+  PEMBAYARAN_DITERIMA: 'pembayaran dikonfirmasi',
+  PEMBAYARAN_DIBATALKAN: 'pembayaran dibatalkan',
+  LUNAS: 'invoice lunas',
+  KWITANSI_DIBUAT: 'kwitansi dibuat',
 };
 
 const LABEL_TUKAR_FAKTUR = { BELUM: 'belum tukar faktur', DIAJUKAN: 'tukar faktur menunggu konfirmasi keuangan', DIKONFIRMASI: 'sudah tukar faktur' };
@@ -602,8 +607,8 @@ function barisPesanan(p) {
 
 /** Ingat pesan WA yang membahas PO (dan opsional DO/invoice tertentu) supaya balasannya jelas targetnya. */
 function catatPesanPesanan(db, pesananId, chatJid, pesanIds = [], ref = {}) {
-  const stmt = db.prepare('INSERT OR IGNORE INTO pesanan_pesan (pesanan_id, chat_jid, pesan_id, pengiriman_id, invoice_id) VALUES (?, ?, ?, ?, ?)');
-  for (const id of pesanIds) if (id && chatJid) stmt.run(pesananId, chatJid, id, ref.pengirimanId ?? null, ref.invoiceId ?? null);
+  const stmt = db.prepare('INSERT OR IGNORE INTO pesanan_pesan (pesanan_id, chat_jid, pesan_id, pengiriman_id, invoice_id, pembayaran_id) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const id of pesanIds) if (id && chatJid) stmt.run(pesananId, chatJid, id, ref.pengirimanId ?? null, ref.invoiceId ?? null, ref.pembayaranId ?? null);
 }
 
 /** Pesanan yang dibahas pesan-pesan bot ini (dipakai saat orang membalas kartu PO). */
@@ -611,12 +616,12 @@ function cariPesananByPesan(db, pesanIds = []) {
   const ids = pesanIds.filter(Boolean);
   if (!ids.length) return [];
   const rows = db
-    .prepare(`SELECT pesanan_id, MAX(pengiriman_id) AS pengiriman_id, MAX(invoice_id) AS invoice_id FROM pesanan_pesan WHERE pesan_id IN (${ids.map(() => '?').join(',')}) GROUP BY pesanan_id`)
+    .prepare(`SELECT pesanan_id, MAX(pengiriman_id) AS pengiriman_id, MAX(invoice_id) AS invoice_id, MAX(pembayaran_id) AS pembayaran_id FROM pesanan_pesan WHERE pesan_id IN (${ids.map(() => '?').join(',')}) GROUP BY pesanan_id`)
     .all(...ids);
   return rows
     .map((r) => {
       const p = getPesanan(db, r.pesanan_id);
-      return p ? { ...p, rujukan: { pengiriman_id: r.pengiriman_id, invoice_id: r.invoice_id } } : null;
+      return p ? { ...p, rujukan: { pengiriman_id: r.pengiriman_id, invoice_id: r.invoice_id, pembayaran_id: r.pembayaran_id } } : null;
     })
     .filter(Boolean);
 }

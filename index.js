@@ -21,6 +21,7 @@ const agent = require('./agent');
 const media = require('./media');
 const sync = require('./sync');
 const notif = require('./erp/notif');
+const pengingat = require('./erp/pengingat');
 const { peranPengguna } = require('./erp/pengguna');
 const { catatPesanPesanan } = require('./erp/pesanan');
 const { nomorDariJid, potong } = require('./utils');
@@ -806,6 +807,9 @@ async function startBot() {
       console.log(`Grup diabaikan: ${[...GRUP_DIABAIKAN].join(', ') || '(tidak ada)'}\n`);
       // siapkan tab Sheets sekarang (buat/rapikan/isi ulang bila perlu), tanpa menunggu dump pertama
       Promise.resolve(sync.siapkanSheetsAwal()).catch((err) => console.error('❌ Persiapan Sheets gagal:', err.message));
+      // pengingat tagihan rutin (bawaan Senin 08:00 WIB); dijadwalkan ulang aman saat reconnect
+      const jadwal = pengingat.jadwalkanPengingat(db);
+      console.log(`Pengingat tagihan: ${jadwal ? `hari ke-${jadwal.hari} jam ${String(jadwal.jam).padStart(2, '0')}:${String(jadwal.menit).padStart(2, '0')} WIB` : 'mati'}`);
     }
   });
 

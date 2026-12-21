@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<style>
+  @page {
+    size: A5 landscape;
+    margin: 8mm 10mm;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10.5px;
+    color: #111;
+    margin: 0;
+  }
+  .kop {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .kop img.logo-kiri {
+    height: 44px;
+    object-fit: contain;
+  }
+  .kop img.logo-kanan {
+    height: 44px;
+    object-fit: contain;
+  }
+  .kop-bawah {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-top: 4px;
+  }
+  .alamat {
+    font-size: 9.5px;
+    line-height: 1.35;
+  }
+  .judul {
+    text-align: center;
+  }
+  .judul .besar {
+    font-size: 24px;
+    font-weight: 700;
+    border-bottom: 2px solid #111;
+    padding: 0 6px;
+  }
+  .judul .kecil {
+    font-size: 9.5px;
+    font-style: italic;
+    margin-top: 3px;
+  }
+  .kontak {
+    display: flex;
+    gap: 80px;
+    font-size: 9.5px;
+    margin: 6px 0 4px 0;
+  }
+  .kontak .email {
+    color: #1a56b0;
+  }
+  table.isi {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1.5px solid #111;
+  }
+  table.isi td {
+    padding: 6px 8px;
+    vertical-align: top;
+  }
+  table.isi td.lbl {
+    width: 24%;
+  }
+  table.isi td.titik {
+    width: 2%;
+  }
+  table.isi tr.garis td {
+    border-top: 1.5px solid #111;
+  }
+  .val {
+    border-bottom: 1px solid #555;
+  }
+  .terbilang {
+    font-weight: 700;
+    font-style: italic;
+  }
+  .bawah {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 8px;
+  }
+  .total {
+    border: 1.5px solid #111;
+    width: 34%;
+    text-align: center;
+  }
+  .total .kepala {
+    border-bottom: 1.5px solid #111;
+    padding: 4px;
+  }
+  .total .angka {
+    padding: 18px 4px;
+    font-weight: 700;
+    font-size: 12px;
+  }
+  .ttd {
+    width: 40%;
+    text-align: center;
+  }
+  .ttd .ruang {
+    height: 46px;
+  }
+  .ttd .peran {
+    font-size: 9px;
+  }
+</style>
+</head>
+<body>
+  <div class="kop">
+    <img class="logo-kiri" src="{{LOGO_ALJABAR}}" alt="Aljabar Sejahtera Asia">
+    <img class="logo-kanan" src="{{LOGO_ELOWRIE}}" alt="Elowrie">
+  </div>
+  <div class="kop-bawah">
+    <div class="alamat">Alamat : Ruko Orchid Green Village No. 2<br>Palakali Tanah Baru Kec. Beji Kota Depok Jawa<br>Barat 16424</div>
+    <div class="judul"><div class="besar">kwitansi</div><div class="kecil">Official Receipt</div></div>
+  </div>
+  <div class="kontak">
+    <div>Telp : 0811 996 8855</div>
+    <div>Email : <span class="email">basyuni.prasetyo@aljabarsejahteraasia.com</span></div>
+  </div>
+
+  <table class="isi">
+    <tr>
+      <td class="lbl">No Kwitansi</td><td class="titik">:</td><td class="val" style="width:40%;">{{NO_KWITANSI}}</td>
+      <td style="width:12%; text-align:right;">Tanggal</td><td class="val">: {{TANGGAL}}</td>
+    </tr>
+    <tr>
+      <td class="lbl">Telah Diterima Dari</td><td class="titik">:</td><td class="val" colspan="3">{{NAMA_TOKO}}</td>
+    </tr>
+    <tr class="garis">
+      <td class="lbl">Uang Sejumlah</td><td class="titik">:</td><td colspan="3" class="terbilang"># {{TERBILANG}} Rupiah #</td>
+    </tr>
+    <tr>
+      <td class="lbl">Untuk Pembayaran</td><td class="titik">:</td><td colspan="3">Untuk Pembayaran Invoice No {{NO_INV}}</td>
+    </tr>
+    <tr>
+      <td class="lbl">Metode Pembayaran</td><td class="titik">:</td><td colspan="3">{{METODE}}</td>
+    </tr>
+  </table>
+
+  <div class="bawah">
+    <div class="total">
+      <div class="kepala">Jumlah Total</div>
+      <div class="angka">Rp.{{JUMLAH}}</div>
+    </div>
+    <div class="ttd">
+      <div>{{KOTA}}, {{TANGGAL_PANJANG}}</div>
+      <div class="ruang"></div>
+      <div class="peran">Penerima/ Stempel Tanda Tangan</div>
+      <div>{{PENANDATANGAN}}</div>
+    </div>
+  </div>
+</body>
+</html>

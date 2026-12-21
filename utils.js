@@ -156,7 +156,29 @@ function ddmm(date) {
   return `${d}${m}`;
 }
 
+const SATUAN = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan', 'Sepuluh', 'Sebelas'];
+
+/** Angka -> kata bahasa Indonesia (untuk kwitansi). 1260000 -> "Satu Juta Dua Ratus Enam Puluh Ribu". */
+function terbilang(n) {
+  const x = Math.floor(Math.abs(Number(n) || 0));
+  if (x === 0) return 'Nol';
+  const kata = (v) => {
+    if (v < 12) return SATUAN[v];
+    if (v < 20) return `${SATUAN[v - 10]} Belas`;
+    if (v < 100) return `${SATUAN[Math.floor(v / 10)]} Puluh ${kata(v % 10)}`;
+    if (v < 200) return `Seratus ${kata(v - 100)}`;
+    if (v < 1000) return `${SATUAN[Math.floor(v / 100)]} Ratus ${kata(v % 100)}`;
+    if (v < 2000) return `Seribu ${kata(v - 1000)}`;
+    if (v < 1e6) return `${kata(Math.floor(v / 1000))} Ribu ${kata(v % 1000)}`;
+    if (v < 1e9) return `${kata(Math.floor(v / 1e6))} Juta ${kata(v % 1e6)}`;
+    if (v < 1e12) return `${kata(Math.floor(v / 1e9))} Miliar ${kata(v % 1e9)}`;
+    return `${kata(Math.floor(v / 1e12))} Triliun ${kata(v % 1e12)}`;
+  };
+  return kata(x).replace(/\s+/g, ' ').trim();
+}
+
 module.exports = {
+  terbilang,
   formatWaktu,
   formatWaktuDb,
   potong,

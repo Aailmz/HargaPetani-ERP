@@ -3,11 +3,14 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer');
-const { rupiah, tglDMY } = require('../utils');
+const { rupiah, tglDMY, terbilang } = require('../utils');
 
 const ROOT = path.resolve(__dirname, '..');
 const TPL_INV = path.join(ROOT, 'templates', 'invoice.html');
 const TPL_SJ = path.join(ROOT, 'templates', 'surat-jalan.html');
+const TPL_KW = path.join(ROOT, 'templates', 'kwitansi.html');
+const BULAN_PANJANG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+const METODE_KWITANSI_DEFAULT = 'Transfer Ke Rekening BNI No.2024525461 an. PT Aljabar Sejahtera Asia.';
 const LOGO_ALJABAR = path.join(ROOT, 'assets', 'logo-aljabar.png');
 const LOGO_ELOWRIE = path.join(ROOT, 'assets', 'logo-elowrie.png');
 
@@ -190,6 +193,26 @@ async function buatDokumenPengiriman(data, dirDokumen) {
   return { pdf_inv: invPath, pdf_sj: sjPath };
 }
 
+/** Kwitansi per invoice (format mengikuti contoh kwitansi Aljabar). */
+function renderKwitansiHtml(data) {
+  const tpl = fs.readFileSync(TPL_KW, 'utf8');
+  const [y, m, d] = String(data.tanggal).split('-');
+  const jumlahDesimal = `${String(Math.round(data.jumlah)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.00`;
+  return tpl
+    .replace('{{LOGO_ALJABAR}}', fileKeDataUri(LOGO_ALJABAR))
+    .replace('{{LOGO_ELOWRIE}}', fileKeDataUri(LOGO_ELOWRIE))
+    .replace('{{NO_KWITANSI}}', escapeHtml(data.no_kwitansi))
+    .replace('{{TANGGAL}}', escapeHtml(tglDMY(data.tanggal)))
+    .replace('{{NAMA_TOKO}}', escapeHtml(String(data.nama_dokumen || data.toko_nama || '').toUpperCase()))
+    .replace('{{TERBILANG}}', escapeHtml(terbilang(data.jumlah)))
+    .replace('{{NO_INV}}', escapeHtml(data.no_inv))
+    .replace('{{METODE}}', escapeHtml(process.env.KWITANSI_METODE || METODE_KWITANSI_DEFAULT))
+    .replace('{{JUMLAH}}', escapeHtml(jumlahDesimal))
+    .replace('{{KOTA}}', escapeHtml(process.env.KWITANSI_KOTA || 'Depok'))
+    .replace('{{TANGGAL_PANJANG}}', escapeHtml(`${Number(d)} ${BULAN_PANJANG[Number(m) - 1]} ${y}`))
+    .replace('{{PENANDATANGAN}}', escapeHtml(process.env.KWITANSI_PENANDATANGAN || ''));
+}
+
 function dirKeluaran(dirDokumen) {
   return dirDokumen || path.resolve(process.env.DIR_DOKUMEN || path.join(ROOT, 'data', 'dokumen'));
 }
@@ -208,7 +231,15 @@ async function buatPdfInvoice(data, dirDokumen) {
   return invPath;
 }
 
+async function buatPdfKwitansi(data, dirDokumen) {
+  const kwPath = path.join(dirKeluaran(dirDokumen), namaFileAman('KW', data.no_kwitansi));
+  await renderHtmlKePdf(renderKwitansiHtml(data), kwPath);
+  return kwPath;
+}
+
 module.exports = {
+  buatPdfKwitansi,
+  renderKwitansiHtml,
   buatPdfSuratJalan,
   buatPdfInvoice,
   escapeHtml,

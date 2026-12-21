@@ -110,6 +110,11 @@ Hasil impor dan laporan validasi tersimpan di `data/import-report.md`.
 ERP_USERS=                               # lama, opsional: nomor yang otomatis dianggap operator
 GUDANG_DEFAULT=DEPOK
 STOK_CUTOFF=2026-08-08
+PENGINGAT_TAGIHAN=senin 08:00            # hari + jam WIB pengingat tagihan mingguan, atau off
+KWITANSI_SUFIKS=                         # akhiran nomor kwitansi {NNN}/{DDMM}/{SUFIKS}; kosong = kode toko
+KWITANSI_PENANDATANGAN=                  # nama di bawah tanda tangan kwitansi
+KWITANSI_KOTA=Depok
+KWITANSI_METODE=                         # teks metode pembayaran; kosong = transfer BNI Aljabar
 GUDANG_PRODUKSI=                         # opsional: gudang tujuan hasil produksi kalau tidak ada permintaan yang menunggu (default GUDANG_DEFAULT)
 EXCEL_SUMBER=./data-source/RINCIAN_STOCK_PENGIRIMAN___PROFIT.xlsx
 DIR_DOKUMEN=./data/dokumen
@@ -135,6 +140,10 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 | Ajukan tukar faktur | sales (invoice dari PO miliknya), operator |
 | Konfirmasi / kembalikan tukar faktur | keuangan, operator |
 | Daftar surat jalan & invoice | semua peran (sales dan driver hanya miliknya) |
+| Catat pembayaran | keuangan, operator (langsung resmi); sales (menunggu konfirmasi keuangan) |
+| Konfirmasi pembayaran, giro cair, tolak pembayaran; impor & cocokkan mutasi bank; kirim pengingat | keuangan, operator |
+| Kwitansi per invoice | keuangan, operator, sales (invoice miliknya) |
+| Daftar tagihan & riwayat pembayaran | semua peran (sales hanya miliknya) |
 | Status dan daftar PO, kirim ulang PDF | semua peran (sales hanya melihat PO miliknya) |
 | Cek stok, rekap pengiriman, cari master | siapa saja |
 | Atur pengguna, atur buffer produksi & isi per karton | operator |
@@ -174,7 +183,16 @@ Stok KODAU belum bisa dihitung (tidak ada data barang masuk), jadi PO dari KODAU
 5. **Tukar faktur**: sales/BMA melapor `invoice 2211/GELAELMT/INV2026 dan INV2026-1 sudah tukar faktur` (boleh dengan foto tanda terima). Keuangan dapat kartu per invoice dan cukup *membalas*: `ok` untuk konfirmasi, atau `tolak belum distempel` untuk mengembalikan ke sales. Tanya: `invoice yang belum tukar faktur`, `tukar faktur yang menunggu konfirmasi`, `DO yang masih di jalan`.
 6. **Batal**: `batalkan DO/2211/GELAELMT/2026` membatalkan surat jalan beserta invoicenya kalau sudah terbit. Stok kembali, nomor tidak dipakai ulang, driver dan keuangan dikabari, dan PO bisa dikirim ulang.
 
-Foto bukti terima dan tukar faktur disimpan di `DIR_DOKUMEN/bukti`. Data lama (impor Excel dan invoice tahap 1) tetap dianggap invoice + surat jalan satu nomor.
+Foto bukti terima dan tukar faktur disimpan di `DIR_DOKUMEN/bukti`.
+
+### 4d. Pembayaran, kwitansi, pengingat, mutasi bank
+
+1. **Catat pembayaran**: `Gelael transfer 620rb untuk INV 2311/GELAELMT/INV2026 dan INV2026-1, dipotong admin 10rb`. Satu pembayaran boleh untuk beberapa invoice. Invoice boleh dibayar beberapa kali, dan potongan (admin, promo) ikut menutup tagihan. Kalau invoice tidak disebut (`toko X bayar 500rb`), uang dialokasikan ke invoice toko itu dari yang paling lama. Lebih bayar dicatat sebagai sisa yang belum dialokasikan. Nomor pembayaran `BYR/{YYMMDD}/{NNN}`.
+2. **Status**: dicatat keuangan/operator = diterima. Dicatat sales (mis. terima tunai) = *menunggu konfirmasi*, dan keuangan dapat kartu lalu cukup membalas `ok` atau `tolak ...`. Cek/giro = *belum cair* sampai keuangan bilang `giro BYR/... cair`. Invoice baru lunas dari pembayaran yang diterima. Pembayaran yang dibatalkan (salah catat, giro ditolak) membuka tagihannya lagi.
+3. **Kwitansi per invoice** (untuk tukar faktur): `buatkan kwitansi INV 2311/GELAELMT/INV2026`. PDF A5 mengikuti contoh kwitansi Aljabar, dengan terbilang. Nomor `{NNN}/{DDMM}/{SUFIKS}`: NNN urut per tahun, SUFIKS = `KWITANSI_SUFIKS` atau kode toko. Minta lagi = kwitansi yang sama.
+4. **Pengingat tagihan** tiap Senin 08:00 WIB (`PENGINGAT_TAGIHAN`). Tiap sales dapat daftar invoice belum lunas di tokonya. Keuangan dapat semua toko, ditambah giro jatuh tempo 7 hari ke depan, pembayaran yang menunggu konfirmasi, dan mutasi bank yang belum dicocokkan. Tidak ada jatuh tempo invoice; yang ditampilkan umur invoice. Tidak terkirim dua kali walau bot restart. Pratinjau: `lihat isi pengingat tagihan`.
+5. **Mutasi bank**: bank dan API-nya belum ada, jadi keuangan mengirim file mutasi (CSV/Excel dari internet banking) ke bot. Hanya uang masuk yang dicatat; impor ulang tidak menggandakan. Bot menyarankan invoice dengan sisa yang sama (atau total sisa satu toko), tapi tidak pernah mencatat pembayaran sendiri; keuangan yang memilih. Adapter API bank nanti cukup didaftarkan di `erp/bank.js` (`daftarkanAdapter`, `BANK_ADAPTER`).
+6. Tab **TAGIHAN** di Google Sheets ditulis ulang otomatis: invoice, terbayar, sisa, status bayar, tukar faktur, kwitansi. Data lama (impor Excel dan invoice tahap 1) tetap dianggap invoice + surat jalan satu nomor.
 
 Riwayat status tersimpan di tabel `pesanan_event`, isi PO di `pesanan` dan `pesanan_item`, dan kartu WA yang membahas PO di `pesanan_pesan`. Tab **PESANAN** di Google Sheets ditulis ulang otomatis (500 PO terbaru) setiap ada perubahan.
 
@@ -187,6 +205,8 @@ node scripts/simulate.js ubah_draft '{"gudang":"DEPOK"}'
 node scripts/simulate.js konfirmasi_draft '{}'
 node scripts/simulate.js buat_do '{"no_po":"<nomor PO dari langkah sebelumnya>"}'
 node scripts/simulate.js lapor_terima '{"no_do":"<nomor DO dari langkah sebelumnya>"}'
+node scripts/simulate.js catat_pembayaran '{"jumlah":420000,"invoice":[{"no_inv":"<nomor invoice>"}]}'
+node scripts/simulate.js daftar_tagihan '{}'
 node scripts/simulate.js cek_stok '{"produk":"lemon madu 250"}'
 node scripts/simulate.js rekap_pengiriman '{"toko":"gelael mt haryono"}'
 node scripts/simulate.js batalkan_pengiriman '{"no_inv":"<nomor DO atau invoice>","alasan":"uji demo"}'

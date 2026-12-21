@@ -1,10 +1,14 @@
 // Definisi tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js.
 // Akses per peran (tahap 0), alur PO dengan approval operator (tahap 1), stok vs PO dan produksi (tahap 2),
-// surat jalan / barang diterima / invoice / tukar faktur (tahap 3).
+// surat jalan / barang diterima / invoice / tukar faktur (tahap 3), pembayaran / kwitansi / pengingat / mutasi bank (tahap 4).
 
 const { susunDraft, ubahDraft, hapusDraft } = require('./po');
 const kirimLib = require('./pengiriman');
 const invoiceLib = require('./invoice');
+const bayarLib = require('./pembayaran');
+const kwitansiLib = require('./kwitansi');
+const bankLib = require('./bank');
+const pengingatLib = require('./pengingat');
 const { hitungStok } = require('./stok');
 const { rekapPengiriman } = require('./laporan');
 const { cocokkanToko, cocokkanProduk, cariKandidatMaster } = require('./match');
@@ -41,6 +45,15 @@ const AKSES_TOOL = {
   ajukan_tukar_faktur: ['SALES', 'OPERATOR'],
   konfirmasi_tukar_faktur: ['KEUANGAN', 'OPERATOR'],
   daftar_invoice: SEMUA_PERAN,
+  catat_pembayaran: ['KEUANGAN', 'OPERATOR', 'SALES'],
+  konfirmasi_pembayaran: ['KEUANGAN', 'OPERATOR'],
+  daftar_tagihan: SEMUA_PERAN,
+  daftar_pembayaran: SEMUA_PERAN,
+  buat_kwitansi: ['KEUANGAN', 'OPERATOR', 'SALES'],
+  impor_mutasi_bank: ['KEUANGAN', 'OPERATOR'],
+  daftar_mutasi_bank: ['KEUANGAN', 'OPERATOR'],
+  abaikan_mutasi_bank: ['KEUANGAN', 'OPERATOR'],
+  kirim_pengingat_tagihan: ['KEUANGAN', 'OPERATOR'],
   atur_pengguna: ['OPERATOR'],
   daftar_pengguna: ['OPERATOR'],
   lapor_produksi: ['PRODUKSI', 'OPERATOR'],
@@ -515,6 +528,133 @@ const TOOLS_ERP = [
   {
     type: 'function',
     function: {
+      name: 'catat_pembayaran',
+      description:
+        'Catat uang masuk dari toko (transfer, cek/giro, tunai, setoran). Satu pembayaran boleh untuk beberapa invoice; potongan (biaya admin, promo) ikut menutup tagihan. Tanpa nomor invoice: dialokasikan ke invoice toko yang paling lama. Dari keuangan/operator langsung resmi; dari sales menunggu konfirmasi keuangan; giro lunas setelah cair.',
+      parameters: {
+        type: 'object',
+        properties: {
+          jumlah: { type: 'number', description: 'Uang yang diterima (setelah dipotong), rupiah' },
+          metode: { type: 'string', enum: ['TRANSFER', 'CEK_GIRO', 'TUNAI', 'SETORAN', 'LAINNYA'] },
+          invoice: {
+            type: 'array',
+            description: 'Invoice yang dibayar. jumlah/potongan per invoice hanya kalau disebut; kosongkan supaya diisi otomatis',
+            items: {
+              type: 'object',
+              properties: { no_inv: { type: 'string' }, jumlah: { type: 'number' }, potongan: { type: 'number' } },
+              required: ['no_inv'],
+            },
+          },
+          toko: { type: 'string', description: 'Kalau invoice tidak disebut' },
+          potongan: { type: 'number', description: 'Total potongan yang diterima sebagai pengurang tagihan' },
+          ket_potongan: { type: 'string', description: 'Mis. biaya admin bank, potongan promo' },
+          tanggal: { type: 'string', description: 'Tanggal uang masuk (default hari ini)' },
+          referensi: { type: 'string', description: 'No referensi transfer / no cek-giro' },
+          bank: { type: 'string' },
+          giro_jatuh_tempo: { type: 'string', description: 'Tanggal giro bisa dicairkan' },
+          mutasi_id: { type: 'integer', description: 'Nomor mutasi bank (#id) kalau pembayaran ini dari daftar mutasi' },
+          catatan: { type: 'string' },
+        },
+        required: ['jumlah'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'konfirmasi_pembayaran',
+      description:
+        'Keuangan memproses pembayaran: terima (pembayaran dari sales benar sudah masuk; balasan "ok" ke kartu pembayaran), cair (giro sudah cair), tolak (salah catat / giro ditolak, sertakan alasan).',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_bayar: { type: 'string', description: 'Nomor pembayaran, contoh BYR/261222/001. Ambil dari blok KARTU YANG DIBALAS kalau ada.' },
+          aksi: { type: 'string', enum: ['TERIMA', 'CAIR', 'TOLAK'] },
+          alasan: { type: 'string' },
+        },
+        required: ['no_bayar', 'aksi'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_tagihan',
+      description: 'Invoice yang belum lunas (sisa tagihan, umur, status tukar faktur), per toko atau per sales. "Siapa yang belum bayar?", "tagihan Gelael".',
+      parameters: {
+        type: 'object',
+        properties: {
+          toko: { type: 'string' },
+          sales: { type: 'string', description: 'Nomor WA atau nama sales' },
+          milik_saya: { type: 'boolean' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_pembayaran',
+      description: 'Riwayat pembayaran; bisa disaring status (menunggu konfirmasi, giro belum cair, diterima, dibatalkan) atau toko.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['MENUNGGU_KONFIRMASI', 'MENUNGGU_CAIR', 'DITERIMA', 'DIBATALKAN', 'SEMUA'] },
+          toko: { type: 'string' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'buat_kwitansi',
+      description: 'Buat (atau kirim ulang) PDF kwitansi per invoice, biasanya untuk dibawa saat tukar faktur. Boleh beberapa invoice sekaligus.',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_inv: { type: 'array', items: { type: 'string' } },
+          tanggal: { type: 'string', description: 'Tanggal kwitansi (default hari ini)' },
+        },
+        required: ['no_inv'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'impor_mutasi_bank',
+      description: 'Impor file mutasi rekening (CSV/Excel dari internet banking) yang dikirim keuangan. Hanya uang masuk yang dicatat, lalu bot menyarankan invoice yang cocok.',
+      parameters: { type: 'object', properties: { bank: { type: 'string', description: 'Nama bank/rekening (opsional)' } } },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_mutasi_bank',
+      description: 'Mutasi bank yang belum dicocokkan ke pembayaran, beserta saran invoicenya. Untuk mencatatnya pakai catat_pembayaran dengan mutasi_id.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'abaikan_mutasi_bank',
+      description: 'Tandai mutasi bank bukan pembayaran invoice (mis. bunga, setoran modal).',
+      parameters: { type: 'object', properties: { mutasi_id: { type: 'integer' }, alasan: { type: 'string' } }, required: ['mutasi_id'] },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'kirim_pengingat_tagihan',
+      description: 'Pengingat tagihan rutin (otomatis tiap Senin pagi). pratinjau=true: tampilkan isinya ke pengirim saja; false: kirim sekarang ke semua sales & keuangan.',
+      parameters: { type: 'object', properties: { pratinjau: { type: 'boolean', description: 'Default true' } } },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'atur_pengguna',
       description:
         'Daftarkan orang atau ubah perannya (khusus operator). Peran: operator, sales, produksi, driver, keuangan; satu nomor boleh beberapa peran. Wajib nomor WA; kalau belum disebut, tanyakan dulu.',
@@ -678,18 +818,64 @@ function buatEksekutorErp(deps = {}) {
       const r = await notif.kirimKeNomor(tujuan.nomor, teks);
       if (r) hasil = [r];
     }
-    const ref = { pengirimanId: tujuan.pengirimanId, invoiceId: tujuan.invoiceId };
+    const ref = { pengirimanId: tujuan.pengirimanId, invoiceId: tujuan.invoiceId, pembayaranId: tujuan.pembayaranId };
+    const ids = [...new Set((tujuan.pesananIds || [pesanan?.id]).filter(Boolean))];
+    const ingat = (jid, pesanId) => {
+      if (pesanId) for (const id of ids) catatPesanPesanan(db, id, jid, [pesanId], ref);
+    };
     for (const r of hasil) {
-      if (r.pesanId && pesanan?.id) catatPesanPesanan(db, pesanan.id, r.jid, [r.pesanId], ref);
-      if (tujuan.file) {
-        const f = await notif.kirimFileKeNomor(r.nomor, tujuan.file);
-        if (f?.pesanId && pesanan?.id) catatPesanPesanan(db, pesanan.id, r.jid, [f.pesanId], ref);
+      ingat(r.jid, r.pesanId);
+      for (const file of [].concat(tujuan.file || [])) {
+        const f = await notif.kirimFileKeNomor(r.nomor, file);
+        ingat(r.jid, f?.pesanId);
       }
     }
     return hasil;
   };
 
   const ctxPesanan = (ctx) => ({ ...ctx, peran: peranDari(ctx) });
+
+  const sinkronTagihan = () => {
+    if (typeof deps.onTagihanBerubah === 'function') {
+      deps.onTagihanBerubah();
+      return;
+    }
+    try {
+      require('./sheets-tagihan').jadwalkanSinkronTagihan(getDb());
+    } catch {
+      /* opsional */
+    }
+  };
+
+  /** Cari sales dari nama atau nomor (untuk filter daftar). */
+  const cariSales = (db, input) => {
+    const nomor = normalNomor(input);
+    if (nomor) return { ok: true, nomor };
+    const cocok = daftarPengguna(db).filter((u) => (u.nama || '').toLowerCase().includes(String(input).toLowerCase()));
+    if (cocok.length !== 1) return { ok: false, pesan: `Sales "${input}" ${cocok.length ? 'cocok ke beberapa orang' : 'tidak ketemu'}. Sebutkan nomornya.` };
+    return { ok: true, nomor: cocok[0].nomor };
+  };
+
+  const cariTokoId = (db, nama) => {
+    const mt = cocokkanToko(db, nama);
+    if (mt.status !== 'COCOK') return { ok: false, pesan: `Toko "${nama}" tidak spesifik/tidak ketemu.`, kandidat: (mt.kandidat || []).map((k) => k.nama) };
+    return { ok: true, id: mt.hasil.id, nama: mt.hasil.nama };
+  };
+
+  /** Kabar ke sales pemilik invoice di pembayaran ini (dikelompokkan per sales). */
+  const kabariSalesPembayaran = async (db, b, judul, ctx, lunasIds = []) => {
+    const perSales = new Map();
+    for (const a of b.alokasi) {
+      if (!a.sales_nomor) continue;
+      const g = perSales.get(a.sales_nomor) || [];
+      g.push(a);
+      perSales.set(a.sales_nomor, g);
+    }
+    for (const [nomor, list] of perSales) {
+      const baris = list.map((a) => `• ${a.no_inv} (${a.toko_nama}) ${rupiahSingkat(a.jumlah + a.potongan)}${lunasIds.includes(a.invoice_id) ? ' → *lunas*' : ''}`);
+      await kabari(db, null, { nomor, pesananIds: list.map((a) => a.pesanan_id), pembayaranId: b.id }, `${judul}\n${baris.join('\n')}`, ctx);
+    }
+  };
 
   /**
    * Tahap 2: setelah PO di-approve (atau PO yang sudah di-approve diubah), cek stok gudangnya.
@@ -980,7 +1166,10 @@ function buatEksekutorErp(deps = {}) {
       const teksOp = `✅ ${pg.no_sj} (${pg.toko_nama}) diterima toko, dilaporkan ${oleh}.${iv ? ` Invoice ${iv.no_inv} ${rupiahSingkat(iv.subtotal)}.` : ' Tidak ada barang yang diterima.'}${selisih}${sisa}`;
       await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor].filter(Boolean), ...ref }, teksOp, ctx);
       if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
-      if (iv) sinkronKirim(pg, pg.items);
+      if (iv) {
+        sinkronKirim(pg, pg.items);
+        sinkronTagihan();
+      }
       if (res.pesanan) sinkronPesanan(res.pesanan);
       return res;
     }),
@@ -1031,6 +1220,7 @@ function buatEksekutorErp(deps = {}) {
         terkirim += r.length;
       }
       if (!terkirim && !punyaPeran(peranDari(ctx), 'KEUANGAN')) res.peringatan = 'Belum ada orang keuangan terdaftar yang bisa dikabari. Daftarkan dulu pakai peran keuangan.';
+      sinkronTagihan();
       return res;
     }),
 
@@ -1046,6 +1236,7 @@ function buatEksekutorErp(deps = {}) {
           : `↩️ Tukar faktur ${iv.no_inv} (${iv.toko_nama}) dikembalikan ${oleh}${res.alasan ? `: ${res.alasan}` : ''}. Cek lagi lalu ajukan ulang.`;
         await kabari(db, p, { nomor: iv.tf_diajukan_nomor || iv.sales_nomor, pengirimanId: iv.pengiriman_id, invoiceId: iv.id }, teks, ctx);
       }
+      sinkronTagihan();
       return res;
     }),
 
@@ -1213,6 +1404,7 @@ function buatEksekutorErp(deps = {}) {
       if (!res.ok) return res;
       // baris Sheets hanya ada untuk pengiriman yang sudah punya nomor invoice
       if (res.pengiriman.no_inv) sinkronBatal(res.pengiriman);
+      if (res.invoice_dibatalkan) sinkronTagihan();
       if (res.pengiriman.pesanan_id) {
         const p = pesananLib.getPesanan(db, res.pengiriman.pesanan_id);
         if (p) {
@@ -1237,6 +1429,148 @@ function buatEksekutorErp(deps = {}) {
         if (res.pdf_inv && res.pdf_inv !== res.pdf_sj) await ctx.kirimFile(res.pdf_inv);
       }
       return res;
+    }),
+
+    catat_pembayaran: jaga('catat_pembayaran', async (args, ctx) => {
+      const db = getDb();
+      const c = ctxPesanan(ctx);
+      const input = { ...args };
+      if (!input.invoice?.length && input.toko) {
+        const t = cariTokoId(db, input.toko);
+        if (!t.ok) return t;
+        input.toko_id = t.id;
+      }
+      const foto = kirimLib.siapkanFotoBukti(ctx.lampiran, getDirDokumen(), 'BAYAR');
+      input.foto = foto.paths;
+      const res = bayarLib.catatPembayaran(db, input, c);
+      if (!res.ok) return res;
+      foto.salin();
+      const b = res.pembayaran;
+      const pesananIds = b.alokasi.map((a) => a.pesanan_id);
+      const oleh = namaPengirim(ctx);
+      if (b.status === bayarLib.STATUS_BAYAR.MENUNGGU_KONFIRMASI) {
+        const kartu = bayarLib.formatKartuPembayaran(b, { judul: `📨 *PEMBAYARAN dari ${oleh}*, menunggu konfirmasi`, petunjuk: bayarLib.PETUNJUK_KONFIRMASI });
+        const r = await kabari(db, null, { peran: 'KEUANGAN', pesananIds, pembayaranId: b.id }, kartu, ctx);
+        if (!r.length) res.peringatan = 'Belum ada orang keuangan terdaftar yang bisa mengonfirmasi. Daftarkan dulu pakai peran keuangan.';
+      } else {
+        const lunasIds = res.lunas.map((iv) => iv.id);
+        const judul = b.status === bayarLib.STATUS_BAYAR.MENUNGGU_CAIR ? `🧾 Giro ${rupiahSingkat(b.jumlah)} dicatat ${oleh} (lunas setelah cair):` : `💰 Pembayaran ${rupiahSingkat(b.jumlah)} diterima (dicatat ${oleh}):`;
+        await kabariSalesPembayaran(db, b, judul, ctx, lunasIds);
+        await kabari(db, null, { peran: 'KEUANGAN', pesananIds, pembayaranId: b.id }, bayarLib.formatKartuPembayaran(b, { judul: `💰 Dicatat ${oleh}` }), ctx);
+      }
+      sinkronTagihan();
+      return res;
+    }),
+
+    konfirmasi_pembayaran: jaga('konfirmasi_pembayaran', async (args, ctx) => {
+      const db = getDb();
+      const res = bayarLib.prosesPembayaran(db, args.no_bayar, args.aksi, args, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const b = res.pembayaran;
+      const oleh = namaPengirim(ctx);
+      const lunasIds = res.lunas.map((iv) => iv.id);
+      const judul = {
+        TERIMA: `✅ Pembayaran ${b.no_bayar} ${rupiahSingkat(b.jumlah)} dikonfirmasi ${oleh}:`,
+        CAIR: `✅ Giro ${b.no_bayar} ${rupiahSingkat(b.jumlah)} sudah cair (${oleh}):`,
+        TOLAK: `🚫 Pembayaran ${b.no_bayar} ${rupiahSingkat(b.jumlah)} dibatalkan ${oleh}${args.alasan ? `: ${args.alasan}` : ''}. Tagihannya terbuka lagi:`,
+      }[res.aksi];
+      await kabariSalesPembayaran(db, b, judul, ctx, lunasIds);
+      const pencatat = b.dicatat_nomor;
+      if (pencatat && !b.alokasi.some((a) => a.sales_nomor === pencatat)) {
+        await kabari(db, null, { nomor: pencatat, pesananIds: b.alokasi.map((a) => a.pesanan_id), pembayaranId: b.id }, judul.replace(/:$/, '.'), ctx);
+      }
+      sinkronTagihan();
+      return res;
+    }),
+
+    daftar_tagihan: jaga('daftar_tagihan', async (args, ctx) => {
+      const db = getDb();
+      const peran = peranDari(ctx);
+      const filter = {};
+      if (args.toko) {
+        const t = cariTokoId(db, args.toko);
+        if (!t.ok) return t;
+        filter.toko_id = t.id;
+      }
+      if (peran.every((x) => x === 'SALES') || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      else if (args.sales) {
+        const s = cariSales(db, args.sales);
+        if (!s.ok) return s;
+        filter.sales_nomor = s.nomor;
+      }
+      const rows = bayarLib.daftarTagihan(db, filter, ctx.refDate || new Date());
+      const total = rows.reduce((a, r) => a + r.sisa, 0);
+      return { ok: true, jumlah: rows.length, total_sisa: total, kartu: bayarLib.formatTagihan(rows, { tampilSales: !filter.sales_nomor }) };
+    }),
+
+    daftar_pembayaran: jaga('daftar_pembayaran', async (args, ctx) => {
+      const db = getDb();
+      const peran = peranDari(ctx);
+      const filter = { limit: 30 };
+      if (args.status && args.status !== 'SEMUA') filter.status = args.status;
+      if (args.toko) {
+        const t = cariTokoId(db, args.toko);
+        if (!t.ok) return t;
+        filter.toko_id = t.id;
+      }
+      if (!punyaPeran(peran, 'KEUANGAN', 'OPERATOR')) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      const rows = bayarLib.daftarPembayaran(db, filter);
+      return { ok: true, jumlah: rows.length, hasil: rows.map(bayarLib.barisPembayaran) };
+    }),
+
+    buat_kwitansi: jaga('buat_kwitansi', async (args, ctx) => {
+      const db = getDb();
+      const res = await kwitansiLib.buatKwitansi(db, args.no_inv, args, ctxPesanan(ctx), { dirDokumen: getDirDokumen(), skipPdf: ctx.skipPdf });
+      if (!res.ok) return res;
+      if (ctx.kirimFile) for (const f of res.pdf) await ctx.kirimFile(f);
+      if (res.kwitansi.some((k) => k.baru)) sinkronTagihan();
+      return res;
+    }),
+
+    impor_mutasi_bank: jaga('impor_mutasi_bank', async (args, ctx) => {
+      const db = getDb();
+      const file = (ctx.lampiran || []).find((l) => l.path && /\.(csv|txt|xlsx|xlsm)$/i.test(l.namaAsli || l.path));
+      if (!file) return { ok: false, pesan: 'Kirim file mutasi rekening (CSV atau Excel dari internet banking) bersama pesannya.' };
+      let mutasi;
+      try {
+        mutasi = await bankLib.bacaFileMutasi(file.path, file.namaAsli);
+      } catch (err) {
+        return { ok: false, pesan: `File mutasi belum terbaca: ${err.message}` };
+      }
+      file.dipakai = true;
+      const r = bankLib.simpanMutasi(db, mutasi, args.bank ? `FILE:${String(args.bank).toUpperCase()}` : 'FILE');
+      const baru = bankLib.daftarMutasi(db);
+      return {
+        ok: true,
+        dibaca: mutasi.length,
+        ...r,
+        pesan: `${mutasi.length} mutasi masuk terbaca: ${r.baru} baru, ${r.duplikat} sudah pernah diimpor.`,
+        belum_cocok: baru.map(bankLib.barisMutasi),
+      };
+    }),
+
+    daftar_mutasi_bank: jaga('daftar_mutasi_bank', async () => {
+      const db = getDb();
+      const rows = bankLib.daftarMutasi(db);
+      return { ok: true, jumlah: rows.length, hasil: rows.map(bankLib.barisMutasi) };
+    }),
+
+    abaikan_mutasi_bank: jaga('abaikan_mutasi_bank', async (args) => bankLib.abaikanMutasi(getDb(), args.mutasi_id, args.alasan)),
+
+    kirim_pengingat_tagihan: jaga('kirim_pengingat_tagihan', async (args, ctx) => {
+      const db = getDb();
+      const ref = ctx.refDate || new Date();
+      if (args.pratinjau !== false) {
+        const isi = pengingatLib.susunPengingat(db, ref);
+        return {
+          ok: true,
+          pratinjau: true,
+          penerima: isi.map((p) => `${p.peran.toLowerCase()} ${p.nomor} (${p.jumlah} invoice)`),
+          contoh: isi.find((p) => p.peran === 'KEUANGAN')?.teks || isi[0]?.teks || 'Tidak ada tagihan yang perlu diingatkan.',
+        };
+      }
+      const r = await pengingatLib.kirimPengingatTagihan(db, { refDate: ref, paksa: true, notif: getNotif() });
+      return { ok: true, terkirim: r.terkirim.length, pesan: `Pengingat terkirim ke ${r.terkirim.length} orang.` };
     }),
 
     atur_pengguna: jaga('atur_pengguna', async (args, ctx) => {

@@ -7,6 +7,7 @@ const { formatWaktu, potong, nomorDariJid } = require('./utils');
 const { TOOLS_ERP, buatEksekutorErp, toolsUntukPeran } = require('./erp/tools');
 const { peranPengguna, LABEL_PERAN } = require('./erp/pengguna');
 const pesananLib = require('./erp/pesanan');
+const bayarLib = require('./erp/pembayaran');
 
 const client = new OpenAI({
   apiKey: process.env.AI_API_KEY,
@@ -197,6 +198,10 @@ const TOOL_KARTU_ERP = [
   'tutup_sisa_pesanan',
   'ajukan_tukar_faktur',
   'konfirmasi_tukar_faktur',
+  'catat_pembayaran',
+  'konfirmasi_pembayaran',
+  'daftar_tagihan',
+  'buat_kwitansi',
   'lapor_produksi',
   'daftar_kebutuhan_produksi',
 ];
@@ -233,6 +238,12 @@ ${
 - Driver (atau sales/operator) yang melapor barang sudah sampai/diterima, biasanya membalas kartu DO dengan foto surat jalan bertanda tangan: panggil lapor_terima. Foto dari driver yang membalas kartu DO adalah bukti terima, bukan dump. Kalau ada barang ditolak toko, isi item dengan qty yang DITERIMA. Kalau tool minta foto, minta driver kirim fotonya.
 - Sisa PO yang tidak jadi dikirim: tutup_sisa_pesanan (operator, setelah diminta jelas). Batal DO/invoice: batalkan_pengiriman (setelah dikonfirmasi).
 - Tukar faktur: sales/BMA bilang invoice sudah tukar faktur -> ajukan_tukar_faktur (boleh beberapa nomor). Keuangan membalas kartu tukar faktur dengan "ok" -> konfirmasi_tukar_faktur; "tolak" + alasan -> konfirmasi_tukar_faktur setuju=false. Daftar invoice dan status tukar fakturnya pakai daftar_invoice; daftar surat jalan pakai daftar_pengiriman.
+- Pembayaran: uang masuk dari toko ("Gelael transfer 1.250.000 untuk INV X, potong admin 10rb", "terima giro BCA 5jt jatuh tempo 30 des", "toko X bayar tunai 300rb") -> catat_pembayaran. Satu pembayaran boleh untuk beberapa invoice; kalau invoice tidak disebut, isi toko. Potongan (admin, promo) isi di potongan, bukan dikurangkan dari tagihan sendiri. Dari sales otomatis menunggu konfirmasi keuangan.
+- Keuangan membalas kartu pembayaran dengan "ok" -> konfirmasi_pembayaran aksi TERIMA; "giro cair" -> CAIR; "tolak"/"salah catat"/"giro ditolak" + alasan -> TOLAK. Nomor pembayaran ambil dari blok KARTU YANG DIBALAS.
+- "Siapa yang belum bayar?", "tagihan Gelael", "tagihan Fikri" -> daftar_tagihan. Riwayat pembayaran -> daftar_pembayaran.
+- Kwitansi per invoice (untuk tukar faktur) -> buat_kwitansi, hanya kalau diminta.
+- Keuangan mengirim file mutasi rekening (CSV/Excel) -> impor_mutasi_bank, lalu tampilkan yang belum cocok. Mutasi yang dipilih dicatat dengan catat_pembayaran + mutasi_id. Mutasi bukan pembayaran invoice -> abaikan_mutasi_bank. Mutasi tidak pernah otomatis jadi pembayaran.
+- Pengingat tagihan terkirim otomatis tiap Senin pagi. Minta lihat isinya -> kirim_pengingat_tagihan (pratinjau); kirim sekarang hanya kalau jelas diminta (pratinjau=false).
 - Stok dicek otomatis saat PO di-approve. Kalau kurang, bot sendiri yang mengabari produksi (kekurangan + buffer); PO tetap jalan. Jangan janji tanggal kirim berubah.
 - Orang produksi melapor hasil yang SUDAH masuk gudang ("sudah produksi lemon madu 250 2 karton"): panggil lapor_produksi. Rencana atau produksi yang belum selesai jangan dicatat. "Produksi apa aja yang masih kurang?" pakai daftar_kebutuhan_produksi.
 - Buffer produksi dan isi per karton diatur operator pakai atur_produk.
@@ -240,7 +251,7 @@ ${
 - Jangan mengarang nama toko, produk, harga, nomor PO, atau nomor invoice. Kalau tidak cocok atau ambigu, ajukan satu pertanyaan singkat dengan maksimal 3 kandidat.
 - Pertanyaan stok pakai cek_stok; rekap pengiriman pakai rekap_pengiriman; cari master pakai cari_master; lengkapi alamat/kode/jenis toko pakai lengkapi_master_toko (setelah dikonfirmasi); kirim ulang PDF surat jalan/invoice pakai kirim_ulang_dokumen.
 - Kalau tool menolak karena peran, sampaikan apa adanya.
-- Jangan menjanjikan fitur yang belum ada (pembayaran, kwitansi, pengingat tagihan, tagihan konsinyasi bulanan, retur, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
+- Jangan menjanjikan fitur yang belum ada (tagihan konsinyasi bulanan, retur, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
 
 ATURAN SIMPAN KONTEN NON-PO (DUMP):
 - Untuk konten yang BUKAN PO pengiriman (nota belanja, obrolan penting, catatan lain), pakai alur dump lama (simpan_data, cari_data, ubah_data, hapus_data).
@@ -323,7 +334,11 @@ function buatPesanUser(ctx) {
           const fokus = dibahas ? ` · kartu ini membahas ${p.rujukan?.invoice_id ? `invoice ${dibahas.no_inv}` : `surat jalan ${dibahas.no_sj}`}` : '';
           return `PO ${p.no_po} · ${p.toko_nama} · status ${pesananLib.LABEL_STATUS[p.status] || p.status}${p.sales_nama ? ` · sales ${p.sales_nama}` : ''}${dok.length ? ` · dokumen: ${dok.join(', ')}` : ''}${fokus}`;
         })
-        .join('; ')}. Anggap pesan ini tanggapan untuk PO/surat jalan/invoice tersebut (approve, tolak, ubah, batal, lapor diterima, tukar faktur, atau tanya status).`
+        .join('; ')}.${(() => {
+          const ids = [...new Set(ctx.rujukanPesanan.map((p) => p.rujukan?.pembayaran_id).filter(Boolean))];
+          const b = ids.map((id) => bayarLib.ringkasPembayaran(require('./db').db, id)).filter(Boolean);
+          return b.length ? ` Kartu ini membahas pembayaran ${b.join('; ')}.` : '';
+        })()} Anggap pesan ini tanggapan untuk PO/surat jalan/invoice/pembayaran tersebut (approve, tolak, ubah, batal, lapor diterima, tukar faktur, konfirmasi pembayaran, atau tanya status).`
     : '';
   const sudah = ctx.sudahAda.length
     ? `\n\nSUDAH TERSIMPAN: sebagian pesan di atas sudah tercatat sebagai ${ctx.sudahAda.map((e) => `${dump.formatId(e.id)} (${e.jenis}: ${e.judul || 'tanpa judul'})`).join('; ')}.`

@@ -432,8 +432,17 @@ function batalkanPengiriman(db, noDok, alasan = '', ctx = {}) {
   const label = sebelum.no_sj || sebelum.no_inv;
   if (sebelum.status === 'DIBATALKAN') return { ok: false, pesan: `${label} memang sudah dibatalkan sebelumnya.` };
 
-  const catatanBaru = [sebelum.catatan, alasan ? `Batal: ${alasan}` : 'Dibatalkan'].filter(Boolean).join(' | ');
   const invoice = sebelum.invoice;
+  if (invoice) {
+    const bayar = db
+      .prepare("SELECT DISTINCT b.no_bayar FROM pembayaran_alokasi a JOIN pembayaran b ON b.id = a.pembayaran_id WHERE a.invoice_id = ? AND b.status <> 'DIBATALKAN'")
+      .all(invoice.id)
+      .map((r) => r.no_bayar);
+    if (bayar.length) {
+      return { ok: false, pesan: `Invoice ${invoice.no_inv} sudah punya pembayaran (${bayar.join(', ')}). Batalkan pembayarannya dulu kalau memang salah.` };
+    }
+  }
+  const catatanBaru = [sebelum.catatan, alasan ? `Batal: ${alasan}` : 'Dibatalkan'].filter(Boolean).join(' | ');
   db.transaction(() => {
     db.prepare("UPDATE pengiriman SET status = 'DIBATALKAN', catatan = ? WHERE id = ?").run(catatanBaru, sebelum.id);
     if (invoice) db.prepare("UPDATE invoice SET status = 'DIBATALKAN', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);

@@ -241,6 +241,80 @@ CREATE TABLE IF NOT EXISTS invoice (
 CREATE INDEX IF NOT EXISTS idx_invoice_tf ON invoice(status, tukar_faktur);
 CREATE INDEX IF NOT EXISTS idx_invoice_pengiriman ON invoice(pengiriman_id);
 
+-- Tahap 4: pembayaran bisa banyak-ke-banyak dengan invoice (transfer gabungan, cek/giro, potongan admin).
+CREATE TABLE IF NOT EXISTS pembayaran (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  no_bayar TEXT NOT NULL UNIQUE,
+  tanggal TEXT NOT NULL,
+  metode TEXT NOT NULL DEFAULT 'TRANSFER',
+  jumlah INTEGER NOT NULL,
+  potongan INTEGER NOT NULL DEFAULT 0,
+  ket_potongan TEXT,
+  lebih INTEGER NOT NULL DEFAULT 0,
+  referensi TEXT,
+  bank TEXT,
+  giro_jatuh_tempo TEXT,
+  status TEXT NOT NULL,
+  catatan TEXT,
+  bukti TEXT,
+  mutasi_id INTEGER,
+  dicatat_nomor TEXT,
+  dicatat_nama TEXT,
+  diproses_nama TEXT,
+  diproses_at TEXT,
+  alasan_batal TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_pembayaran_status ON pembayaran(status);
+
+CREATE TABLE IF NOT EXISTS pembayaran_alokasi (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pembayaran_id INTEGER NOT NULL REFERENCES pembayaran(id),
+  invoice_id INTEGER NOT NULL REFERENCES invoice(id),
+  jumlah INTEGER NOT NULL DEFAULT 0,
+  potongan INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_alokasi_invoice ON pembayaran_alokasi(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_alokasi_pembayaran ON pembayaran_alokasi(pembayaran_id);
+
+-- Kwitansi per invoice (biasanya dibawa saat tukar faktur, memuat instruksi transfer).
+CREATE TABLE IF NOT EXISTS kwitansi (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  no_kwitansi TEXT NOT NULL UNIQUE,
+  invoice_id INTEGER NOT NULL REFERENCES invoice(id),
+  tanggal TEXT NOT NULL,
+  jumlah INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'AKTIF',
+  pdf TEXT,
+  dibuat_oleh_nama TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_kwitansi_invoice ON kwitansi(invoice_id);
+
+-- Mutasi rekening dari adapter bank (CSV dulu; API bank menyusul). Dicocokkan ke pembayaran oleh keuangan.
+CREATE TABLE IF NOT EXISTS bank_mutasi (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sumber TEXT NOT NULL,
+  ref_unik TEXT NOT NULL UNIQUE,
+  tanggal TEXT NOT NULL,
+  jumlah INTEGER NOT NULL,
+  keterangan TEXT,
+  status TEXT NOT NULL DEFAULT 'BARU',
+  pembayaran_id INTEGER REFERENCES pembayaran(id),
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_bank_mutasi_status ON bank_mutasi(status);
+
+-- Pengingat rutin yang sudah terkirim (supaya restart bot tidak mengirim dua kali).
+CREATE TABLE IF NOT EXISTS pengingat_log (
+  jenis TEXT NOT NULL,
+  periode TEXT NOT NULL,
+  nomor TEXT NOT NULL,
+  waktu TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (jenis, periode, nomor)
+);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -294,6 +368,11 @@ function init(db) {
   tambahKolomBilaBelum(db, 'pesanan', 'sisa_ditutup', 'INTEGER NOT NULL DEFAULT 0');
   tambahKolomBilaBelum(db, 'pesanan_pesan', 'pengiriman_id', 'INTEGER');
   tambahKolomBilaBelum(db, 'pesanan_pesan', 'invoice_id', 'INTEGER');
+  // Tahap 4: status bayar invoice (dihitung ulang dari alokasi pembayaran yang diterima)
+  tambahKolomBilaBelum(db, 'invoice', 'terbayar', 'INTEGER NOT NULL DEFAULT 0');
+  tambahKolomBilaBelum(db, 'invoice', 'status_bayar', "TEXT NOT NULL DEFAULT 'BELUM'");
+  tambahKolomBilaBelum(db, 'invoice', 'lunas_at', 'TEXT');
+  tambahKolomBilaBelum(db, 'pesanan_pesan', 'pembayaran_id', 'INTEGER');
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

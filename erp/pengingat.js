@@ -3,11 +3,12 @@
 // pembayaran yang menunggu konfirmasi, dan mutasi bank yang belum dicocokkan).
 // Atur lewat PENGINGAT_TAGIHAN="senin 08:00" (hari Indonesia + jam WIB) atau "off".
 // Tahap 5: pengingat laporan konsinyasi bulanan (bawaan tanggal 1 jam 09:00 WIB, PENGINGAT_KONSINYASI="1 09:00" atau "off"):
-// ke sales untuk toko konsinyasinya yang belum melapor penjualan bulan lalu, ke operator & keuangan ringkasannya.
+// ke sales untuk toko konsinyasinya yang belum melapor penjualan bulan lalu (plus invoice yang titipannya habis = siap tukar faktur),
+// ke operator & keuangan ringkasannya.
 
 const { daftarTagihan, formatTagihan, daftarPembayaran, barisPembayaran } = require('./pembayaran');
 const { daftarPengguna, nomorDenganPeran } = require('./pengguna');
-const { hariIniWIB, geserHari } = require('../utils');
+const { hariIniWIB, geserHari, rupiah } = require('../utils');
 
 const HARI = { minggu: 0, senin: 1, selasa: 2, rabu: 3, kamis: 4, jumat: 5, sabtu: 6 };
 const JENIS = 'TAGIHAN_MINGGUAN';
@@ -58,26 +59,27 @@ function susunPengingatKonsinyasi(db, refDate = new Date()) {
   const label = kons.labelPeriode(periode);
   const semua = kons.daftarTitipan(db, { periode }, refDate).filter((r) => r.sisa > 0);
   const belum = semua.filter((r) => !r.sudah_lapor);
+  const siapTf = kons.siapTukarFaktur(db);
   const pesan = [];
   const perSales = new Map();
-  for (const r of belum) {
-    if (!r.sales_nomor) continue;
-    const g = perSales.get(r.sales_nomor) || [];
-    g.push(r);
-    perSales.set(r.sales_nomor, g);
-  }
-  for (const [nomor, list] of perSales) {
-    const baris = list.map((r) => `*${r.toko_nama}* · titipan: ${r.produk.map((p) => `${p.produk} ${p.sisa}`).join(', ')}`);
-    pesan.push({
-      nomor,
-      peran: 'SALES',
-      jumlah: list.length,
-      teks: `⏰ *LAPORAN KONSINYASI ${label.toUpperCase()}* · belum dilaporkan\n${baris.join('\n')}\n\nKabari ke sini per toko: tiap produk terjual berapa dan rusak berapa (atau sisa di rak berapa). Yang terjual langsung dibuatkan invoice.`,
-    });
+  const grup = (nomor) => {
+    if (!perSales.has(nomor)) perSales.set(nomor, { toko: [], tf: [] });
+    return perSales.get(nomor);
+  };
+  for (const r of belum) if (r.sales_nomor) grup(r.sales_nomor).toko.push(r);
+  for (const iv of siapTf) if (iv.sales_nomor) grup(iv.sales_nomor).tf.push(iv);
+  for (const [nomor, g] of perSales) {
+    const bagian = [];
+    if (g.toko.length) {
+      const baris = g.toko.map((r) => `*${r.toko_nama}* · titipan: ${r.produk.map((p) => `${p.produk} ${p.sisa}`).join(', ')}`);
+      bagian.push(`⏰ *LAPORAN KONSINYASI ${label.toUpperCase()}* · belum dilaporkan\n${baris.join('\n')}\n\nKabari ke sini per toko: tiap produk terjual berapa dan rusak berapa (atau sisa di rak berapa).`);
+    }
+    if (g.tf.length) bagian.push(`🧾 *Titipan habis, siap tukar faktur:*\n${g.tf.map((iv) => `• ${iv.no_inv} (${iv.toko_nama}) · ${rupiah(iv.tagihan)}`).join('\n')}`);
+    pesan.push({ nomor, peran: 'SALES', jumlah: g.toko.length, teks: bagian.join('\n\n') });
   }
   const retur = kons.daftarRetur(db, { status: kons.STATUS_RETUR.DICATAT, limit: 50 });
-  if (belum.length || retur.length) {
-    const bagian = [kons.formatTitipan(semua, { judul: `⏰ *KONSINYASI ${label.toUpperCase()}*`, periode, tampilSales: true })];
+  if (belum.length || retur.length || siapTf.length) {
+    const bagian = [kons.formatTitipan(semua, { judul: `⏰ *KONSINYASI ${label.toUpperCase()}*`, periode, tampilSales: true, siapTf })];
     if (retur.length) bagian.push(`↩️ *Retur belum sampai gudang:*\n${retur.map((r) => `• ${kons.barisRetur(r)}`).join('\n')}`);
     const ringkas = bagian.join('\n\n');
     const tujuan = new Set([...nomorDenganPeran(db, 'OPERATOR'), ...nomorDenganPeran(db, 'KEUANGAN')]);

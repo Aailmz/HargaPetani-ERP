@@ -1,4 +1,4 @@
-// Tahap 5: cermin tab "TITIPAN" (sisa titipan konsinyasi per toko & produk) dan "RETUR" di Google Sheets.
+// Tahap 5: cermin tab "TITIPAN" (sisa titipan konsinyasi per toko & produk) dan "RETUR" (beserta invoice yang dipotong) di Google Sheets.
 // Ditulis ulang utuh dengan jeda beberapa detik setiap ada perubahan DO konsinyasi, laporan penjualan, atau retur.
 
 const sheets = require('../sheets');
@@ -8,7 +8,7 @@ const { tglDMY } = require('../utils');
 const TAB_TITIPAN = 'TITIPAN';
 const TAB_RETUR = 'RETUR';
 const HEADER_TITIPAN = ['Toko', 'Sales', 'Produk', 'Diterima', 'Terjual', 'Retur', 'Sisa Titipan', 'Nilai Sisa', 'Titipan Tertua', 'Umur (hari)', 'Laporan Terakhir'];
-const HEADER_RETUR = ['No Retur', 'Tanggal', 'Toko', 'Produk', 'Qty', 'Kondisi', 'Status', 'Gudang', 'Alasan', 'Laporan', 'Dicatat', 'Diterima Gudang'];
+const HEADER_RETUR = ['No Retur', 'Tanggal', 'Toko', 'Produk', 'Qty', 'Kondisi', 'Nilai', 'Potong Invoice', 'Status', 'Gudang', 'Alasan', 'Laporan', 'Dicatat', 'Diterima Gudang'];
 const JEDA_MS = 5000;
 
 let timer = null;
@@ -49,6 +49,8 @@ function barisRetur(db) {
         it.produk,
         it.qty,
         kons.LABEL_KONDISI[it.kondisi] || it.kondisi,
+        it.nilai,
+        r.potongan.map((p) => p.no_inv).join(', '),
         kons.LABEL_STATUS_RETUR[r.status] || r.status,
         r.gudang,
         r.alasan_batal ? `${r.alasan || ''} (batal: ${r.alasan_batal})` : r.alasan || '',

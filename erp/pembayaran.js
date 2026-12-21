@@ -47,7 +47,9 @@ function normalNoBayar(input) {
 
 /** Terbayar = pembayaran yang DITERIMA; menunggu = sudah dicatat tapi belum dikonfirmasi/cair. */
 function infoBayar(db, invoiceId) {
-  const iv = db.prepare('SELECT id, subtotal, status_bayar FROM invoice WHERE id = ?').get(invoiceId);
+  const row = db.prepare('SELECT id, subtotal, retur, status_bayar FROM invoice WHERE id = ?').get(invoiceId);
+  // tagihan = nilai invoice dikurangi retur barang titipan (konsinyasi)
+  const iv = { ...row, subtotal: row.subtotal - (row.retur || 0) };
   const r = db
     .prepare(`
       SELECT
@@ -402,6 +404,8 @@ function formatTagihan(rows, opts = {}) {
       const extra = [];
       if (r.terbayar) extra.push(`terbayar ${rupiah(r.terbayar)}`);
       if (r.menunggu) extra.push(`${rupiah(r.menunggu)} menunggu konfirmasi/cair`);
+      if (r.retur) extra.push(`dipotong retur ${rupiah(r.retur)}`);
+      if (r.jenis === 'KONSINYASI' && r.tukar_faktur === 'BELUM' && r.titipan_sisa != null) extra.push(r.titipan_sisa > 0 ? `konsinyasi, titipan sisa ${r.titipan_sisa}` : 'konsinyasi, titipan habis: siap tukar faktur');
       lines.push(`• ${r.no_inv} · ${tglDMY(r.tanggal)} (${r.umur} hari) · sisa ${rupiah(r.sisa)} · ${LABEL_TUKAR_FAKTUR[r.tukar_faktur]}${extra.length ? ` · ${extra.join(', ')}` : ''}${opts.tampilSales && r.sales_nama ? ` · ${r.sales_nama}` : ''}`);
     }
   }

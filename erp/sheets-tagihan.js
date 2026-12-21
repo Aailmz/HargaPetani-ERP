@@ -7,7 +7,7 @@ const { LABEL_INVOICE_BAYAR, infoBayar } = require('./pembayaran');
 const { tglDMY } = require('../utils');
 
 const TAB_TAGIHAN = 'TAGIHAN';
-const HEADER = ['No Invoice', 'Tanggal', 'Toko', 'Sales', 'No PO', 'No DO', 'Total', 'Terbayar', 'Menunggu Konfirmasi/Cair', 'Sisa', 'Status Bayar', 'Tukar Faktur', 'Tgl Tukar Faktur', 'No Kwitansi', 'Lunas'];
+const HEADER = ['No Invoice', 'Tanggal', 'Toko', 'Sales', 'No PO', 'No DO', 'Jenis', 'Total', 'Retur', 'Terbayar', 'Menunggu Konfirmasi/Cair', 'Sisa', 'Status Bayar', 'Tukar Faktur', 'Tgl Tukar Faktur', 'No Kwitansi', 'Lunas'];
 const JEDA_MS = 5000;
 
 let timer = null;
@@ -17,7 +17,7 @@ function barisSheet(db) {
   const rows = db
     .prepare(`
       SELECT iv.*, t.nama AS toko_nama, p.no_po, COALESCE(iv.sales_nama, p.sales_nama) AS sales_nama, COALESCE(iv.sales_nomor, p.sales_nomor) AS sales_nomor,
-             COALESCE(pg.no_sj, (SELECT 'Konsinyasi ' || l.periode FROM konsinyasi_laporan l WHERE l.id = iv.laporan_id)) AS no_sj,
+             pg.no_sj,
              (SELECT no_kwitansi FROM kwitansi k WHERE k.invoice_id = iv.id AND k.status = 'AKTIF' ORDER BY k.id DESC LIMIT 1) AS no_kwitansi
       FROM invoice iv
       JOIN toko t ON t.id = iv.toko_id
@@ -36,7 +36,9 @@ function barisSheet(db) {
       iv.sales_nama || iv.sales_nomor || '',
       iv.no_po || '',
       iv.no_sj || '',
+      iv.jenis === 'KONSINYASI' ? 'Konsinyasi' : 'Biasa',
       iv.subtotal,
+      iv.retur || 0,
       info.terbayar,
       info.menunggu,
       info.sisa,

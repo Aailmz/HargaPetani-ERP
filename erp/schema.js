@@ -215,11 +215,11 @@ CREATE INDEX IF NOT EXISTS idx_permintaan_produksi ON permintaan_produksi(status
 
 -- Tahap 3: invoice terbit saat barang diterima toko (satu DO -> paling banyak satu invoice aktif),
 -- plus status tukar faktur (diajukan sales/BMA, dikonfirmasi keuangan).
--- Tahap 5: invoice konsinyasi lahir dari laporan penjualan (tanpa satu DO), itemnya di invoice_item.
+-- Tahap 5: toko konsinyasi juga ditagih saat terima (jenis KONSINYASI); retur barang titipan memotong invoice DO asalnya.
 CREATE TABLE IF NOT EXISTS invoice (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   no_inv TEXT NOT NULL UNIQUE,
-  pengiriman_id INTEGER REFERENCES pengiriman(id),
+  pengiriman_id INTEGER NOT NULL REFERENCES pengiriman(id),
   pesanan_id INTEGER REFERENCES pesanan(id),
   toko_id INTEGER NOT NULL REFERENCES toko(id),
   tanggal TEXT NOT NULL,
@@ -316,8 +316,9 @@ CREATE TABLE IF NOT EXISTS pengingat_log (
   PRIMARY KEY (jenis, periode, nomor)
 );
 
--- Tahap 5: konsinyasi. Barang yang diterima toko konsinyasi jadi titipan (pengiriman.konsinyasi = 1, tanpa invoice).
--- Sales/BMA melapor penjualan per periode (bulanan): yang terjual ditagih, yang rusak diretur.
+-- Tahap 5: konsinyasi. Barang yang diterima toko konsinyasi = titipan (pengiriman.konsinyasi = 1), invoicenya terbit saat terima.
+-- Sales/BMA melapor penjualan per periode (bulanan) untuk memantau titipan: yang rusak jadi retur (memotong invoice),
+-- DO yang titipannya habis siap tukar faktur.
 CREATE TABLE IF NOT EXISTS konsinyasi_laporan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   no_lap TEXT NOT NULL UNIQUE,
@@ -325,7 +326,6 @@ CREATE TABLE IF NOT EXISTS konsinyasi_laporan (
   periode TEXT NOT NULL,
   tanggal TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'AKTIF',
-  invoice_id INTEGER REFERENCES invoice(id),
   retur_id INTEGER,
   sales_nomor TEXT,
   sales_nama TEXT,
@@ -349,17 +349,8 @@ CREATE TABLE IF NOT EXISTS konsinyasi_laporan_item (
   sisa_lapor INTEGER
 );
 
-CREATE TABLE IF NOT EXISTS invoice_item (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  invoice_id INTEGER NOT NULL REFERENCES invoice(id),
-  produk_id INTEGER NOT NULL REFERENCES produk(id),
-  qty INTEGER NOT NULL,
-  harga INTEGER NOT NULL,
-  total INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_invoice_item ON invoice_item(invoice_id);
-
--- Retur barang titipan (rusak/kedaluwarsa/ditarik). Mengurangi titipan saat dicatat; barang LAYAK masuk stok gudang saat diterima.
+-- Retur barang titipan (rusak/kedaluwarsa/ditarik). Mengurangi titipan dan memotong invoice DO asalnya (FIFO) saat dicatat;
+-- barang LAYAK masuk stok gudang saat returnya diterima gudang.
 CREATE TABLE IF NOT EXISTS retur (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   no_retur TEXT NOT NULL UNIQUE,
@@ -386,10 +377,14 @@ CREATE TABLE IF NOT EXISTS retur_item (
   retur_id INTEGER NOT NULL REFERENCES retur(id),
   produk_id INTEGER NOT NULL REFERENCES produk(id),
   qty INTEGER NOT NULL,
-  kondisi TEXT NOT NULL DEFAULT 'RUSAK'
+  kondisi TEXT NOT NULL DEFAULT 'RUSAK',
+  pengiriman_id INTEGER REFERENCES pengiriman(id),
+  invoice_id INTEGER REFERENCES invoice(id),
+  harga INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_retur_item_invoice ON retur_item(invoice_id);
 
--- Kartu WA yang membahas dokumen apa pun (retur, laporan konsinyasi, invoice tanpa PO, pembayaran),
+-- Kartu WA yang membahas dokumen apa pun (retur, laporan konsinyasi, invoice, pembayaran), termasuk yang tanpa PO,
 -- supaya balasan ke kartu jelas targetnya walau tidak ada PO-nya.
 CREATE TABLE IF NOT EXISTS kartu_pesan (
   chat_jid TEXT NOT NULL,
@@ -430,31 +425,6 @@ function tambahKolomBilaBelum(db, tabel, kolom, definisi) {
   if (!ada) db.exec(`ALTER TABLE ${tabel} ADD COLUMN ${kolom} ${definisi}`);
 }
 
-/** Tahap 5: invoice lama dibuat dengan pengiriman_id NOT NULL; invoice konsinyasi tidak punya satu DO. */
-function longgarkanInvoice(db) {
-  const kol = db.prepare('PRAGMA table_info(invoice)').all();
-  if (!kol.find((c) => c.name === 'pengiriman_id')?.notnull) return;
-  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'invoice'").get().sql;
-  const baru = sql
-    .replace(/pengiriman_id\s+INTEGER\s+NOT\s+NULL/i, 'pengiriman_id INTEGER')
-    .replace(/CREATE TABLE\s+(IF NOT EXISTS\s+)?"?invoice"?/i, 'CREATE TABLE invoice_migrasi');
-  const fk = db.pragma('foreign_keys', { simple: true });
-  db.pragma('foreign_keys = OFF');
-  try {
-    db.transaction(() => {
-      db.exec(baru);
-      const cols = kol.map((c) => c.name).join(', ');
-      db.exec(`INSERT INTO invoice_migrasi (${cols}) SELECT ${cols} FROM invoice`);
-      db.exec('DROP TABLE invoice');
-      db.exec('ALTER TABLE invoice_migrasi RENAME TO invoice');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_invoice_tf ON invoice(status, tukar_faktur)');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_invoice_pengiriman ON invoice(pengiriman_id)');
-    })();
-  } finally {
-    db.pragma(`foreign_keys = ${fk ? 'ON' : 'OFF'}`);
-  }
-}
-
 function init(db) {
   db.exec(DDL);
   // Migrasi: dokumen pengiriman sekarang lahir dari pesanan yang sudah di-approve
@@ -483,11 +453,13 @@ function init(db) {
   tambahKolomBilaBelum(db, 'invoice', 'status_bayar', "TEXT NOT NULL DEFAULT 'BELUM'");
   tambahKolomBilaBelum(db, 'invoice', 'lunas_at', 'TEXT');
   tambahKolomBilaBelum(db, 'pesanan_pesan', 'pembayaran_id', 'INTEGER');
-  // Tahap 5: konsinyasi (titipan per DO, invoice dari laporan penjualan) dan pemilik invoice tanpa PO
-  longgarkanInvoice(db);
+  // Tahap 5: konsinyasi (titipan per DO, retur memotong invoice) dan pemilik invoice disimpan di invoice
   tambahKolomBilaBelum(db, 'pengiriman', 'konsinyasi', 'INTEGER NOT NULL DEFAULT 0');
   tambahKolomBilaBelum(db, 'invoice', 'jenis', "TEXT NOT NULL DEFAULT 'PENGIRIMAN'");
-  tambahKolomBilaBelum(db, 'invoice', 'laporan_id', 'INTEGER');
+  tambahKolomBilaBelum(db, 'invoice', 'retur', 'INTEGER NOT NULL DEFAULT 0');
+  tambahKolomBilaBelum(db, 'retur_item', 'pengiriman_id', 'INTEGER');
+  tambahKolomBilaBelum(db, 'retur_item', 'invoice_id', 'INTEGER');
+  tambahKolomBilaBelum(db, 'retur_item', 'harga', 'INTEGER NOT NULL DEFAULT 0');
   tambahKolomBilaBelum(db, 'invoice', 'sales_nomor', 'TEXT');
   tambahKolomBilaBelum(db, 'invoice', 'sales_nama', 'TEXT');
   db.exec(`

@@ -225,8 +225,8 @@ function formatKartuPesanan(p, opts = {}) {
 
 function barisDokumen(d) {
   if (d.status_kirim === 'DITERIMA') {
-    const inv = d.no_inv ? ` · invoice ${d.no_inv} (${LABEL_TUKAR_FAKTUR[d.tukar_faktur] || d.tukar_faktur})` : d.konsinyasi ? ' · titipan konsinyasi (ditagih dari laporan penjualan)' : ' · tanpa invoice';
-    return `✅ ${d.no_sj} diterima ${tglDMY(d.tanggal_terima)}${inv}`;
+    const inv = d.no_inv ? ` · invoice ${d.no_inv} (${LABEL_TUKAR_FAKTUR[d.tukar_faktur] || d.tukar_faktur})` : ' · tanpa invoice';
+    return `✅ ${d.no_sj} diterima ${tglDMY(d.tanggal_terima)}${inv}${d.konsinyasi ? ' · titipan konsinyasi' : ''}`;
   }
   if (d.status_kirim === 'DIKIRIM') return `🚚 ${d.no_sj} dalam perjalanan${d.driver_nama ? ` (driver ${d.driver_nama})` : ''}`;
   return `🧾 ${d.no_sj || d.no_inv}`;

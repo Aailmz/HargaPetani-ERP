@@ -1,5 +1,5 @@
 // Tahap 5: ingat pesan WA (kartu) yang membahas dokumen apa pun, termasuk yang tidak punya PO
-// (retur, laporan konsinyasi, invoice konsinyasi, pembayaran), supaya balasan ke kartu itu jelas targetnya.
+// (retur, laporan konsinyasi, invoice, pembayaran), supaya balasan ke kartu itu jelas targetnya.
 
 const JENIS = { INVOICE: 'INVOICE', PEMBAYARAN: 'PEMBAYARAN', RETUR: 'RETUR', LAPORAN: 'LAPORAN_KONSINYASI' };
 
@@ -36,7 +36,10 @@ function ringkasKartu(db, refs = [], kecuali = {}) {
       teks = b ? `pembayaran ${b}` : null;
     } else if (r.jenis === JENIS.INVOICE) {
       const iv = getInvoice(db, r.id);
-      if (iv) teks = `invoice ${iv.no_inv} (${iv.toko_nama}${iv.jenis === 'KONSINYASI' ? `, konsinyasi ${konsLib.labelPeriode(iv.periode)}` : ''}, ${rupiah(iv.subtotal)}, ${iv.status === 'DIBATALKAN' ? 'dibatalkan' : LABEL_TUKAR_FAKTUR[iv.tukar_faktur]})`;
+      if (iv) {
+        const kons = iv.jenis === 'KONSINYASI' && iv.titipan_sisa != null ? `, konsinyasi ${iv.titipan_sisa > 0 ? `titipan sisa ${iv.titipan_sisa}` : 'titipan habis'}` : '';
+        teks = `invoice ${iv.no_inv} (${iv.toko_nama}${iv.no_sj ? `, ${iv.no_sj}` : ''}${kons}, tagihan ${rupiah(iv.tagihan)}${iv.retur ? ` setelah retur ${rupiah(iv.retur)}` : ''}, ${iv.status === 'DIBATALKAN' ? 'dibatalkan' : LABEL_TUKAR_FAKTUR[iv.tukar_faktur]})`;
+      }
     }
     if (teks) out.push(teks);
   }

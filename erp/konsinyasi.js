@@ -1,15 +1,13 @@
 // Tahap 5: konsinyasi dan retur.
-// Barang yang diterima toko konsinyasi = titipan (per DO, harga dari PO). Tiap periode (asumsi: bulanan) sales/BMA
-// melapor per produk: terjual, rusak, atau sisa di rak. Yang terjual ditagih (invoice konsinyasi, harga FIFO per DO),
-// yang rusak jadi retur. Retur juga bisa dicatat terpisah (kedaluwarsa, ditarik). Retur mengurangi titipan saat dicatat;
-// barang yang masih LAYAK masuk lagi ke stok gudang saat returnya diterima gudang.
+// Toko konsinyasi ditagih saat barang diterima (invoice per DO, sama seperti beli putus); bedanya di skema bayar:
+// barangnya titipan, tukar faktur baru setelah titipan DO itu habis (terjual/rusak), dan barang yang diretur
+// memotong invoice DO asalnya. Titipan dihitung per DO: diterima - retur (tercatat per DO) - terjual (FIFO, DO paling lama dulu).
+// Laporan penjualan per periode (asumsi: bulanan) dari sales/BMA hanya untuk memantau titipan: terjual, rusak, atau sisa di rak.
+// Yang rusak jadi retur. Retur juga bisa dicatat terpisah (kedaluwarsa, ditarik); barang LAYAK masuk stok gudang saat diterima gudang.
 
-const fs = require('fs');
 const { getTokoById, logPerubahan } = require('./master');
 const { cocokkanProduk } = require('./match');
 const { normalNomor, punyaPeran } = require('./pengguna');
-const { buatNomorInvoice } = require('./nomor');
-const { buatPdfInvoice } = require('./dokumen');
 const { BULAN, labelPeriode } = require('./invoice');
 const { rupiah, tglDMY, hariIniWIB } = require('../utils');
 
@@ -83,17 +81,18 @@ function milikSales(db, tokoId, nomor) {
   return !!nomor && salesToko(db, tokoId).some((s) => s.nomor === nomor);
 }
 
-// ========== TITIPAN (FIFO PER DO) ==========
+// ========== TITIPAN (PER DO) ==========
 
 /**
- * Titipan satu toko: batch = baris DO konsinyasi yang sudah diterima. Terjual dan retur dikurangkan FIFO
- * (DO paling lama dulu), jadi tiap batch punya sisa dan harga sendiri.
+ * Titipan satu toko: batch = baris DO konsinyasi yang sudah diterima (beserta invoicenya).
+ * Retur tercatat per DO; terjual dikurangkan FIFO (DO paling lama dulu).
  */
 function batchTitipan(db, tokoId) {
   const batches = db
     .prepare(`
       SELECT pi.id AS item_id, pi.produk_id, pr.nama AS produk, pi.qty, pi.harga, pg.id AS pengiriman_id, pg.no_sj, pg.gudang,
-             pg.pesanan_id, COALESCE(pg.tanggal_terima, pg.tanggal) AS tanggal
+             pg.pesanan_id, COALESCE(pg.tanggal_terima, pg.tanggal) AS tanggal,
+             (SELECT iv.id FROM invoice iv WHERE iv.pengiriman_id = pg.id AND iv.status = 'TERBIT' ORDER BY iv.id DESC LIMIT 1) AS invoice_id
       FROM pengiriman_item pi
       JOIN pengiriman pg ON pg.id = pi.pengiriman_id
       JOIN produk pr ON pr.id = pi.produk_id
@@ -112,23 +111,33 @@ function batchTitipan(db, tokoId) {
       .all(tokoId)
       .map((r) => [r.produk_id, r.q])
   );
-  const retur = new Map(
-    db
-      .prepare(`
-        SELECT ri.produk_id, SUM(ri.qty) AS q FROM retur_item ri JOIN retur r ON r.id = ri.retur_id
-        WHERE r.toko_id = ? AND r.status <> 'DIBATALKAN' GROUP BY ri.produk_id
-      `)
-      .all(tokoId)
-      .map((r) => [r.produk_id, r.q])
-  );
+  const returRows = db
+    .prepare(`
+      SELECT ri.produk_id, ri.pengiriman_id, SUM(ri.qty) AS q FROM retur_item ri JOIN retur r ON r.id = ri.retur_id
+      WHERE r.toko_id = ? AND r.status <> 'DIBATALKAN' GROUP BY ri.produk_id, ri.pengiriman_id
+    `)
+    .all(tokoId);
   const perProduk = new Map();
   for (const b of batches) {
-    const p = perProduk.get(b.produk_id) || { produk_id: b.produk_id, produk: b.produk, diterima: 0, terjual: terjual.get(b.produk_id) || 0, retur: retur.get(b.produk_id) || 0 };
+    const p = perProduk.get(b.produk_id) || { produk_id: b.produk_id, produk: b.produk, diterima: 0, terjual: terjual.get(b.produk_id) || 0, retur: 0 };
     p.diterima += b.qty;
     perProduk.set(b.produk_id, p);
   }
+  // retur dikurangkan dari DO asalnya (yang tanpa DO: FIFO)
+  for (const r of returRows) {
+    const p = perProduk.get(r.produk_id);
+    if (p) p.retur += r.q;
+    let sisa = r.q;
+    for (const b of batches) {
+      if (sisa <= 0) break;
+      if (b.produk_id !== r.produk_id || (r.pengiriman_id && b.pengiriman_id !== r.pengiriman_id)) continue;
+      const q = Math.min(b.sisa, sisa);
+      b.sisa -= q;
+      sisa -= q;
+    }
+  }
   for (const p of perProduk.values()) {
-    let keluar = p.terjual + p.retur;
+    let keluar = p.terjual;
     for (const b of batches) {
       if (b.produk_id !== p.produk_id || keluar <= 0) continue;
       const ambil = Math.min(b.sisa, keluar);
@@ -157,16 +166,29 @@ function ambilFifo(batches, produkId, qty) {
   return hasil;
 }
 
+/** Sisa titipan dari satu DO (semua produknya). */
+function sisaTitipanDo(db, pengirimanId) {
+  const pg = db.prepare('SELECT toko_id, konsinyasi FROM pengiriman WHERE id = ?').get(pengirimanId);
+  if (!pg || !pg.konsinyasi) return null;
+  return batchTitipan(db, pg.toko_id)
+    .batches.filter((b) => b.pengiriman_id === pengirimanId)
+    .reduce((a, b) => a + b.sisa, 0);
+}
+
 /** DO yang titipannya habis (semua barisnya sisa 0) di `sesudah` padahal di `sebelum` masih ada. */
 function doHabis(sebelum, sesudah) {
   const sisa = (list) => {
     const m = new Map();
-    for (const b of list) m.set(b.no_sj, (m.get(b.no_sj) || 0) + b.sisa);
+    for (const b of list) {
+      const g = m.get(b.pengiriman_id) || { pengiriman_id: b.pengiriman_id, no_sj: b.no_sj, invoice_id: b.invoice_id, sisa: 0 };
+      g.sisa += b.sisa;
+      m.set(b.pengiriman_id, g);
+    }
     return m;
   };
   const a = sisa(sebelum);
   const b = sisa(sesudah);
-  return [...a.entries()].filter(([no, q]) => q > 0 && (b.get(no) || 0) === 0).map(([no]) => no);
+  return [...a.values()].filter((g) => g.sisa > 0 && (b.get(g.pengiriman_id)?.sisa || 0) === 0);
 }
 
 function tokoKonsinyasi(db, tokoId) {
@@ -177,9 +199,29 @@ function laporanTerakhir(db, tokoId) {
   return db.prepare("SELECT no_lap, periode, tanggal FROM konsinyasi_laporan WHERE toko_id = ? AND status = 'AKTIF' ORDER BY periode DESC, id DESC LIMIT 1").get(tokoId) || null;
 }
 
+/** Invoice konsinyasi yang titipannya sudah habis tapi belum tukar faktur. */
+function siapTukarFaktur(db, filter = {}) {
+  const { getInvoice } = require('./invoice');
+  const where = ["iv.status = 'TERBIT'", "iv.jenis = 'KONSINYASI'", "iv.tukar_faktur = 'BELUM'"];
+  const val = [];
+  if (filter.toko_id) {
+    where.push('iv.toko_id = ?');
+    val.push(filter.toko_id);
+  }
+  if (filter.sales_nomor) {
+    where.push('iv.sales_nomor = ?');
+    val.push(filter.sales_nomor);
+  }
+  return db
+    .prepare(`SELECT iv.id FROM invoice iv WHERE ${where.join(' AND ')} ORDER BY iv.tanggal, iv.id`)
+    .all(...val)
+    .map((r) => getInvoice(db, r.id))
+    .filter((iv) => iv.titipan_sisa === 0);
+}
+
 /** Ringkasan titipan per toko (hanya toko yang punya titipan konsinyasi). */
 function daftarTitipan(db, filter = {}, refDate = new Date()) {
-  const where = ["pg.konsinyasi = 1", "pg.status = 'AKTIF'", "pg.status_kirim = 'DITERIMA'"];
+  const where = ['pg.konsinyasi = 1', "pg.status = 'AKTIF'", "pg.status_kirim = 'DITERIMA'"];
   const val = [];
   if (filter.toko_id) {
     where.push('pg.toko_id = ?');
@@ -234,6 +276,7 @@ function formatTitipan(rows, opts = {}) {
     lines.push('', `*${r.toko_nama}* · ${rupiah(r.nilai)}${r.umur != null ? ` · titipan tertua ${r.umur} hari` : ''} · ${lap}${status}${opts.tampilSales && r.sales_nama ? ` · ${r.sales_nama}` : ''}`);
     for (const p of r.produk) lines.push(`• ${p.produk}: sisa ${p.sisa} (diterima ${p.diterima}, terjual ${p.terjual}, retur ${p.retur})`);
   }
+  if (opts.siapTf?.length) lines.push('', `🧾 *Titipan habis, siap tukar faktur:* ${opts.siapTf.map((iv) => `${iv.no_inv} (${iv.toko_nama}, ${rupiah(iv.tagihan)})`).join('; ')}`);
   return lines.join('\n');
 }
 
@@ -261,6 +304,39 @@ function normalNo(input) {
   return String(input || '').trim().toUpperCase().replace(/\s+/g, '');
 }
 
+// ========== POTONGAN RETUR DI INVOICE ==========
+
+/**
+ * Hitung ulang potongan retur satu invoice (dari retur yang tidak dibatalkan) dan status bayarnya.
+ * Kwitansi aktif yang nilainya jadi beda ikut dibatalkan supaya dibuat ulang dengan nilai baru.
+ */
+function hitungReturInvoice(db, invoiceId) {
+  const { hitungUlangInvoice } = require('./pembayaran');
+  const nilai = db
+    .prepare(`
+      SELECT COALESCE(SUM(ri.qty * ri.harga), 0) AS n FROM retur_item ri JOIN retur r ON r.id = ri.retur_id
+      WHERE ri.invoice_id = ? AND r.status <> 'DIBATALKAN'
+    `)
+    .get(invoiceId).n;
+  db.prepare('UPDATE invoice SET retur = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(nilai, invoiceId);
+  hitungUlangInvoice(db, invoiceId);
+  const iv = db.prepare('SELECT id, no_inv, subtotal, retur FROM invoice WHERE id = ?').get(invoiceId);
+  const tagihan = iv.subtotal - iv.retur;
+  const kw = db.prepare("SELECT id, no_kwitansi FROM kwitansi WHERE invoice_id = ? AND status = 'AKTIF' AND jumlah <> ?").all(invoiceId, tagihan);
+  for (const k of kw) db.prepare("UPDATE kwitansi SET status = 'DIBATALKAN' WHERE id = ?").run(k.id);
+  return { invoice_id: iv.id, no_inv: iv.no_inv, retur: iv.retur, tagihan, kwitansi_batal: kw.map((k) => k.no_kwitansi) };
+}
+
+/** Invoice yang dipotong oleh satu retur: [{ invoice_id, no_inv, nilai }]. */
+function potonganRetur(db, returId) {
+  return db
+    .prepare(`
+      SELECT ri.invoice_id, iv.no_inv, SUM(ri.qty * ri.harga) AS nilai FROM retur_item ri JOIN invoice iv ON iv.id = ri.invoice_id
+      WHERE ri.retur_id = ? GROUP BY ri.invoice_id ORDER BY ri.invoice_id
+    `)
+    .all(returId);
+}
+
 // ========== RETUR ==========
 
 function getRetur(db, input) {
@@ -271,12 +347,26 @@ function getRetur(db, input) {
       : db.prepare('SELECT * FROM retur WHERE no_retur = ?').get(normalNo(input).replace(/^RTR(?=\d)/, 'RTR/'));
   if (!row) return null;
   const toko = getTokoById(db, row.toko_id);
+  // satu produk bisa terbagi ke beberapa DO; untuk tampilan digabung per produk + kondisi
   const items = db
-    .prepare('SELECT ri.*, pr.nama AS produk FROM retur_item ri JOIN produk pr ON pr.id = ri.produk_id WHERE ri.retur_id = ? ORDER BY ri.id')
+    .prepare(`
+      SELECT ri.produk_id, pr.nama AS produk, ri.kondisi, SUM(ri.qty) AS qty, SUM(ri.qty * ri.harga) AS nilai
+      FROM retur_item ri JOIN produk pr ON pr.id = ri.produk_id
+      WHERE ri.retur_id = ? GROUP BY ri.produk_id, ri.kondisi ORDER BY MIN(ri.id)
+    `)
     .all(row.id);
   const lap = row.laporan_id ? db.prepare('SELECT no_lap FROM konsinyasi_laporan WHERE id = ?').get(row.laporan_id) : null;
   const sales = salesToko(db, row.toko_id)[0] || null;
-  return { ...row, toko_nama: toko?.nama || '?', toko_alamat: toko?.alamat || null, items, no_lap: lap?.no_lap || null, sales_nomor: sales?.nomor || null, sales_nama: sales?.nama || null };
+  return {
+    ...row,
+    toko_nama: toko?.nama || '?',
+    toko_alamat: toko?.alamat || null,
+    items,
+    potongan: potonganRetur(db, row.id),
+    no_lap: lap?.no_lap || null,
+    sales_nomor: sales?.nomor || null,
+    sales_nama: sales?.nama || null,
+  };
 }
 
 function formatKartuRetur(r, opts = {}) {
@@ -285,6 +375,10 @@ function formatKartuRetur(r, opts = {}) {
   lines.push(`↩️ *${r.no_retur}* · ${LABEL_STATUS_RETUR[r.status]}`);
   lines.push(`Toko: *${r.toko_nama}*${r.toko_alamat ? ` (${r.toko_alamat})` : ''} → gudang ${r.gudang}`);
   r.items.forEach((it, i) => lines.push(`${i + 1}. ${it.produk} · ${it.qty} botol · ${LABEL_KONDISI[it.kondisi] || it.kondisi}`));
+  if (r.potongan.length) {
+    const kata = r.status === STATUS_RETUR.DIBATALKAN ? 'Tidak jadi memotong' : 'Memotong';
+    lines.push(`${kata} invoice: ${r.potongan.map((p) => `${p.no_inv} −${rupiah(p.nilai)}`).join(', ')}`);
+  }
   const meta = [`Tanggal ${tglDMY(r.tanggal)}`];
   if (r.no_lap) meta.push(`dari laporan ${r.no_lap}`);
   if (r.dicatat_nama) meta.push(`dicatat ${r.dicatat_nama}`);
@@ -297,7 +391,8 @@ function formatKartuRetur(r, opts = {}) {
 }
 
 function barisRetur(r) {
-  return `${r.no_retur} · ${r.toko_nama} · ${tglDMY(r.tanggal)} · ${r.items.map((it) => `${it.produk} ${it.qty} (${LABEL_KONDISI[it.kondisi]})`).join(', ')} · ${LABEL_STATUS_RETUR[r.status]}`;
+  const pot = r.potongan.length ? ` · potong ${r.potongan.map((p) => p.no_inv).join(', ')}` : '';
+  return `${r.no_retur} · ${r.toko_nama} · ${tglDMY(r.tanggal)} · ${r.items.map((it) => `${it.produk} ${it.qty} (${LABEL_KONDISI[it.kondisi]})`).join(', ')} · ${LABEL_STATUS_RETUR[r.status]}${pot}`;
 }
 
 function ringkasRetur(db, id) {
@@ -313,7 +408,7 @@ function bacaKondisi(v) {
 }
 
 /** Validasi item retur terhadap titipan. Mengembalikan { ok, items:[{produk_id, produk, qty, kondisi}] }. */
-function siapkanItemRetur(db, tokoId, rawItems, titipan) {
+function siapkanItemRetur(db, rawItems, titipan) {
   const items = [];
   const pakai = new Map();
   for (const raw of rawItems || []) {
@@ -333,15 +428,25 @@ function siapkanItemRetur(db, tokoId, rawItems, titipan) {
   return { ok: true, items };
 }
 
-/** Sisipkan retur + item (dipakai catatRetur dan laporan konsinyasi). */
-function sisipRetur(db, { toko, tanggal, gudang, items, alasan, laporanId = null, foto = null, ctx = {} }) {
+/**
+ * Sisipkan retur + item (dipakai catatRetur dan laporan konsinyasi). Tiap item dibagi FIFO ke DO yang masih
+ * punya titipan (`batches` dari batchTitipan, ikut dikurangi), lalu invoice DO itu dipotong. Harus di dalam transaksi.
+ */
+function sisipRetur(db, { toko, tanggal, gudang, items, batches, alasan, laporanId = null, foto = null, ctx = {} }) {
   const no = nomorRetur(db, tanggal);
   const r = db
     .prepare('INSERT INTO retur (no_retur, toko_id, laporan_id, tanggal, gudang, alasan, foto, dicatat_nomor, dicatat_nama) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(no, toko.id, laporanId, tanggal, gudang, alasan || null, foto, normalNomor(ctx.pengirimJid), ctx.pengirimNama || null);
-  const ins = db.prepare('INSERT INTO retur_item (retur_id, produk_id, qty, kondisi) VALUES (?, ?, ?, ?)');
-  for (const it of items) ins.run(r.lastInsertRowid, it.produk_id, it.qty, it.kondisi);
-  return r.lastInsertRowid;
+  const ins = db.prepare('INSERT INTO retur_item (retur_id, produk_id, qty, kondisi, pengiriman_id, invoice_id, harga) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const invoiceIds = new Set();
+  for (const it of items) {
+    for (const a of ambilFifo(batches, it.produk_id, it.qty)) {
+      ins.run(r.lastInsertRowid, it.produk_id, a.qty, it.kondisi, a.batch.pengiriman_id, a.batch.invoice_id || null, a.batch.harga);
+      if (a.batch.invoice_id) invoiceIds.add(a.batch.invoice_id);
+    }
+  }
+  const invoice = [...invoiceIds].map((id) => hitungReturInvoice(db, id));
+  return { id: r.lastInsertRowid, invoice };
 }
 
 function gudangValid(db, kode) {
@@ -350,9 +455,14 @@ function gudangValid(db, kode) {
   return g?.kode || false;
 }
 
+/** Gudang bawaan retur: gudang DO paling lama yang masih punya titipan produk itu. */
+function gudangAsal(batches, produkId) {
+  return batches.find((b) => b.produk_id === produkId && b.sisa > 0)?.gudang || batches[batches.length - 1]?.gudang;
+}
+
 /**
  * Catat retur dari toko konsinyasi. args: { toko_id, item:[{produk, qty, kondisi}], alasan, gudang, sudah_di_gudang }.
- * Sales hanya untuk tokonya; driver dan operator boleh semua.
+ * Sales hanya untuk tokonya; driver, keuangan, dan operator boleh semua.
  */
 function catatRetur(db, args = {}, ctx = {}, opts = {}) {
   const toko = getTokoById(db, args.toko_id);
@@ -364,21 +474,30 @@ function catatRetur(db, args = {}, ctx = {}, opts = {}) {
   }
   if (!tokoKonsinyasi(db, toko.id)) return { ok: false, pesan: `${toko.nama} tidak punya titipan konsinyasi. Retur hanya untuk barang titipan; barang yang ditolak saat kirim dicatat di laporan terima.` };
   const titipan = batchTitipan(db, toko.id);
-  const siap = siapkanItemRetur(db, toko.id, args.item, titipan);
+  const siap = siapkanItemRetur(db, args.item, titipan);
   if (!siap.ok) return siap;
   let gudang = gudangValid(db, args.gudang);
   if (gudang === false) return { ok: false, pesan: `Gudang "${args.gudang}" tidak dikenal.` };
-  if (!gudang) gudang = ambilFifo(titipan.batches.map((b) => ({ ...b })), siap.items[0].produk_id, 1)[0]?.batch.gudang || titipan.batches[0]?.gudang;
+  if (!gudang) gudang = gudangAsal(titipan.batches, siap.items[0].produk_id);
   const langsung = !!args.sudah_di_gudang && punyaPeran(peran, 'OPERATOR', 'DRIVER', 'PRODUKSI');
   const tanggal = hariIniWIB(ctx.refDate || new Date());
-  let id;
+  const sebelum = titipan.batches.map((b) => ({ ...b }));
+  let hasil;
   db.transaction(() => {
-    id = sisipRetur(db, { toko, tanggal, gudang, items: siap.items, alasan: args.alasan, foto: (opts.foto || []).join('\n') || null, ctx });
-    if (langsung) terimaDalamTx(db, id, gudang, tanggal, ctx);
-    logPerubahan(db, { oleh: ctx.pengirimNama || nomor || 'user', aksi: 'CATAT_RETUR', tabel: 'retur', rec_id: id, sesudah: { toko: toko.nama, items: siap.items, langsung } });
+    hasil = sisipRetur(db, { toko, tanggal, gudang, items: siap.items, batches: titipan.batches, alasan: args.alasan, foto: (opts.foto || []).join('\n') || null, ctx });
+    if (langsung) terimaDalamTx(db, hasil.id, gudang, tanggal, ctx);
+    logPerubahan(db, { oleh: ctx.pengirimNama || nomor || 'user', aksi: 'CATAT_RETUR', tabel: 'retur', rec_id: hasil.id, sesudah: { toko: toko.nama, items: siap.items, langsung, invoice: hasil.invoice } });
   })();
-  const r = getRetur(db, id);
-  return { ok: true, retur: r, langsung, kartu: formatKartuRetur(r, { judul: langsung ? '↩️ *RETUR DITERIMA GUDANG*' : '↩️ *RETUR DICATAT*' }) };
+  const r = getRetur(db, hasil.id);
+  const habis = doHabis(sebelum, batchTitipan(db, toko.id).batches);
+  const lines = [formatKartuRetur(r, { judul: langsung ? '↩️ *RETUR DITERIMA GUDANG*' : '↩️ *RETUR DICATAT*' })];
+  lines.push(...barisPotongan(hasil.invoice));
+  if (habis.length) lines.push(`✅ Titipan ${habis.map((h) => h.no_sj).join(', ')} sudah habis, invoicenya siap tukar faktur.`);
+  return { ok: true, retur: r, langsung, invoice: hasil.invoice, do_habis: habis, kartu: lines.join('\n') };
+}
+
+function barisPotongan(invoice = []) {
+  return invoice.map((iv) => `🧾 ${iv.no_inv}: dipotong retur ${rupiah(iv.retur)} → tagihan *${rupiah(iv.tagihan)}*${iv.kwitansi_batal.length ? ` (kwitansi ${iv.kwitansi_batal.join(', ')} dibatalkan, buat ulang kalau perlu)` : ''}`);
 }
 
 function terimaDalamTx(db, id, gudang, tanggal, ctx) {
@@ -400,13 +519,17 @@ function terimaRetur(db, input, args = {}, ctx = {}) {
   if (gudang === false) return { ok: false, pesan: `Gudang "${args.gudang}" tidak dikenal.` };
   gudang = gudang || r.gudang;
   const tanggal = hariIniWIB(ctx.refDate || new Date());
-  let layak;
-  db.transaction(() => {
-    const cek = db.prepare('SELECT status FROM retur WHERE id = ?').get(r.id);
-    if (cek.status !== STATUS_RETUR.DICATAT) throw new Error('SUDAH_DIPROSES');
-    layak = terimaDalamTx(db, r.id, gudang, tanggal, ctx);
-    logPerubahan(db, { oleh: ctx.pengirimNama || 'user', aksi: 'TERIMA_RETUR', tabel: 'retur', rec_id: r.id, sesudah: { gudang, layak } });
-  })();
+  try {
+    db.transaction(() => {
+      const cek = db.prepare('SELECT status FROM retur WHERE id = ?').get(r.id);
+      if (cek.status !== STATUS_RETUR.DICATAT) throw new Error('SUDAH_DIPROSES');
+      const layak = terimaDalamTx(db, r.id, gudang, tanggal, ctx);
+      logPerubahan(db, { oleh: ctx.pengirimNama || 'user', aksi: 'TERIMA_RETUR', tabel: 'retur', rec_id: r.id, sesudah: { gudang, layak } });
+    })();
+  } catch (err) {
+    if (err.message === 'SUDAH_DIPROSES') return { ok: false, pesan: `${r.no_retur} barusan sudah diproses orang lain.` };
+    throw err;
+  }
   const sesudah = getRetur(db, r.id);
   const masuk = sesudah.items.filter((it) => it.kondisi === KONDISI.LAYAK);
   const ekor = masuk.length ? `\nMasuk stok ${gudang}: ${masuk.map((it) => `${it.produk} ${it.qty}`).join(', ')}.` : '\nSemua barang rusak, tidak menambah stok.';
@@ -420,9 +543,14 @@ function batalkanRetur(db, input, alasan, ctx = {}) {
   if (r.laporan_id) return { ok: false, retur: r, pesan: `${r.no_retur} berasal dari laporan konsinyasi ${r.no_lap}. Kalau jumlah rusaknya salah, batalkan laporannya lalu lapor ulang.` };
   const nomor = normalNomor(ctx.pengirimJid);
   if (!punyaPeran(ctx.peran || [], 'OPERATOR') && r.dicatat_nomor !== nomor) return { ok: false, ditolak: true, pesan: 'Retur hanya bisa dibatalkan oleh pencatatnya atau operator.' };
-  db.prepare("UPDATE retur SET status = 'DIBATALKAN', alasan_batal = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(alasan || 'dibatalkan', r.id);
-  logPerubahan(db, { oleh: ctx.pengirimNama || nomor || 'user', aksi: 'BATAL_RETUR', tabel: 'retur', rec_id: r.id, sebelum: { status: r.status }, sesudah: { status: 'DIBATALKAN', alasan } });
-  return { ok: true, retur: getRetur(db, r.id), pesan: `${r.no_retur} dibatalkan. Barangnya dihitung sebagai titipan di ${r.toko_nama} lagi.` };
+  let invoice;
+  db.transaction(() => {
+    db.prepare("UPDATE retur SET status = 'DIBATALKAN', alasan_batal = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(alasan || 'dibatalkan', r.id);
+    invoice = r.potongan.map((p) => hitungReturInvoice(db, p.invoice_id));
+    logPerubahan(db, { oleh: ctx.pengirimNama || nomor || 'user', aksi: 'BATAL_RETUR', tabel: 'retur', rec_id: r.id, sebelum: { status: r.status }, sesudah: { status: 'DIBATALKAN', alasan, invoice } });
+  })();
+  const pulih = invoice.length ? ` Tagihan kembali: ${invoice.map((iv) => `${iv.no_inv} ${rupiah(iv.tagihan)}`).join(', ')}.` : '';
+  return { ok: true, retur: getRetur(db, r.id), invoice, pesan: `${r.no_retur} dibatalkan. Barangnya dihitung sebagai titipan di ${r.toko_nama} lagi.${pulih}` };
 }
 
 function daftarRetur(db, filter = {}) {
@@ -444,25 +572,21 @@ function daftarRetur(db, filter = {}) {
     .map((r) => getRetur(db, r.id));
 }
 
-// ========== LAPORAN PENJUALAN KONSINYASI ==========
+// ========== LAPORAN PENJUALAN KONSINYASI (PEMANTAUAN TITIPAN) ==========
 
 function getLaporan(db, input) {
   if (input == null || input === '') return null;
-  let row;
-  if (typeof input === 'number') row = db.prepare('SELECT * FROM konsinyasi_laporan WHERE id = ?').get(input);
-  else {
-    const no = normalNo(input);
-    row = db.prepare('SELECT * FROM konsinyasi_laporan WHERE no_lap = ?').get(no);
-    if (!row) row = db.prepare("SELECT l.* FROM konsinyasi_laporan l JOIN invoice iv ON iv.id = l.invoice_id WHERE iv.no_inv = ? ORDER BY l.id DESC LIMIT 1").get(no.replace(/^(NO\.?|INVOICE|INV)(?=\d)/, ''));
-  }
+  const row =
+    typeof input === 'number'
+      ? db.prepare('SELECT * FROM konsinyasi_laporan WHERE id = ?').get(input)
+      : db.prepare('SELECT * FROM konsinyasi_laporan WHERE no_lap = ?').get(normalNo(input));
   if (!row) return null;
   const toko = getTokoById(db, row.toko_id);
   const items = db
     .prepare('SELECT li.*, pr.nama AS produk FROM konsinyasi_laporan_item li JOIN produk pr ON pr.id = li.produk_id WHERE li.laporan_id = ? ORDER BY li.id')
     .all(row.id);
-  const invoice = row.invoice_id ? db.prepare('SELECT id, no_inv, subtotal, status, status_bayar, tukar_faktur, pdf FROM invoice WHERE id = ?').get(row.invoice_id) : null;
   const retur = row.retur_id ? db.prepare('SELECT id, no_retur, status FROM retur WHERE id = ?').get(row.retur_id) : null;
-  return { ...row, toko_nama: toko?.nama || '?', toko_kode: toko?.kode || null, items, invoice, retur };
+  return { ...row, toko_nama: toko?.nama || '?', toko_kode: toko?.kode || null, items, retur };
 }
 
 function formatKartuLaporan(l, opts = {}) {
@@ -474,8 +598,6 @@ function formatKartuLaporan(l, opts = {}) {
     const beda = it.sisa_lapor != null && it.sisa_lapor !== sisa ? ` ⚠️ hitungan toko ${it.sisa_lapor}` : '';
     lines.push(`${i + 1}. ${it.produk}: terjual *${it.terjual}*${it.rusak ? ` · rusak ${it.rusak}` : ''} · sisa ${sisa}${beda}`);
   });
-  if (l.invoice) lines.push(`🧾 Invoice ${l.invoice.no_inv} · *${rupiah(l.invoice.subtotal)}*${l.invoice.status === 'DIBATALKAN' ? ' (dibatalkan)' : ''}`);
-  else lines.push('Tidak ada yang terjual, jadi tidak ada invoice.');
   if (l.retur) lines.push(`↩️ Retur rusak ${l.retur.no_retur} · ${LABEL_STATUS_RETUR[l.retur.status]}`);
   lines.push(`Dilaporkan ${tglDMY(l.tanggal)}${l.dilaporkan_nama ? ` oleh ${l.dilaporkan_nama}` : ''}${l.sales_nama ? ` · Sales: ${l.sales_nama}` : ''}`);
   if (l.catatan) lines.push(`Catatan: ${l.catatan}`);
@@ -486,7 +608,7 @@ function formatKartuLaporan(l, opts = {}) {
 
 function ringkasLaporan(db, id) {
   const l = getLaporan(db, id);
-  return l ? `laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${labelPeriode(l.periode)}${l.invoice ? `, invoice ${l.invoice.no_inv}` : ''}${l.retur ? `, retur ${l.retur.no_retur}` : ''})` : null;
+  return l ? `laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${labelPeriode(l.periode)}${l.retur ? `, retur ${l.retur.no_retur}` : ''})` : null;
 }
 
 function angkaOpsional(v) {
@@ -496,11 +618,12 @@ function angkaOpsional(v) {
 }
 
 /**
- * Laporan penjualan toko konsinyasi untuk satu periode.
+ * Laporan penjualan toko konsinyasi untuk satu periode (pemantauan titipan, tidak menerbitkan invoice).
  * args: { toko_id, periode, item:[{produk, terjual?, sisa?, rusak?}], tambahan, catatan }
- * Per produk cukup terjual ATAU sisa di rak (terjual = titipan - rusak - sisa). Produk yang tidak disebut dianggap belum ada perubahan.
+ * Per produk cukup terjual ATAU sisa di rak (terjual = titipan - rusak - sisa). Produk yang tidak disebut dianggap tidak berubah.
+ * Yang rusak jadi retur (memotong invoice DO asalnya); DO yang titipannya habis siap tukar faktur.
  */
-async function laporKonsinyasi(db, args = {}, ctx = {}, opts = {}) {
+function laporKonsinyasi(db, args = {}, ctx = {}, opts = {}) {
   const toko = getTokoById(db, args.toko_id);
   if (!toko) return { ok: false, pesan: 'Toko tidak ditemukan.' };
   const peran = ctx.peran || [];
@@ -524,6 +647,7 @@ async function laporKonsinyasi(db, args = {}, ctx = {}, opts = {}) {
   }
 
   const titipan = batchTitipan(db, toko.id);
+  const daftarTitip = () => [...titipan.perProduk.values()].filter((p) => p.sisa > 0).map((p) => `${p.produk} ${p.sisa}`);
   const items = [];
   const gagal = [];
   const dilihat = new Set();
@@ -561,23 +685,15 @@ async function laporKonsinyasi(db, args = {}, ctx = {}, opts = {}) {
     }
     items.push({ produk_id: m.hasil.id, produk: m.hasil.nama, titipan: p.sisa, terjual, rusak, sisa_lapor: sisa });
   }
-  if (gagal.length) return { ok: false, pesan: `Laporan belum bisa dicatat: ${gagal.join('; ')}.`, titipan: [...titipan.perProduk.values()].filter((p) => p.sisa > 0).map((p) => `${p.produk} ${p.sisa}`) };
-  if (!items.length) {
-    return {
-      ok: false,
-      pesan: 'Sebutkan per produk: terjual berapa dan rusak berapa (atau sisa di rak berapa).',
-      titipan: [...titipan.perProduk.values()].filter((p) => p.sisa > 0).map((p) => `${p.produk} ${p.sisa}`),
-    };
-  }
-  const adaTagihan = items.some((it) => it.terjual > 0);
-  if (adaTagihan && !toko.kode) return { ok: false, pesan: `Kode toko ${toko.nama} belum ada, jadi nomor invoice belum bisa dibuat. Lengkapi kodenya dulu.` };
+  if (gagal.length) return { ok: false, pesan: `Laporan belum bisa dicatat: ${gagal.join('; ')}.`, titipan: daftarTitip() };
+  if (!items.length) return { ok: false, pesan: 'Sebutkan per produk: terjual berapa dan rusak berapa (atau sisa di rak berapa).', titipan: daftarTitip() };
 
   const tanggal = hariIniWIB(refDate);
   const oleh = ctx.pengirimNama || nomor || 'user';
   const sales = punyaPeran(peran, 'SALES') && milikSales(db, toko.id, nomor) ? { nomor, nama: ctx.pengirimNama || null } : salesToko(db, toko.id)[0] || null;
   const sebelum = titipan.batches.map((b) => ({ ...b }));
   let laporanId;
-  let tanggalKirim = null;
+  let potongan = [];
   db.transaction(() => {
     const no = nomorLaporan(db, toko, periode);
     const r = db
@@ -590,128 +706,72 @@ async function laporKonsinyasi(db, args = {}, ctx = {}, opts = {}) {
     const insItem = db.prepare('INSERT INTO konsinyasi_laporan_item (laporan_id, produk_id, titipan, terjual, rusak, sisa_lapor) VALUES (?, ?, ?, ?, ?, ?)');
     for (const it of items) insItem.run(laporanId, it.produk_id, it.titipan, it.terjual, it.rusak, it.sisa_lapor);
 
-    // harga per DO (FIFO): barang terjual diambil dari titipan paling lama
-    const baris = new Map();
-    const batches = titipan.batches;
-    for (const it of items) {
-      for (const a of ambilFifo(batches, it.produk_id, it.terjual)) {
-        const key = `${it.produk_id}:${a.batch.harga}`;
-        const g = baris.get(key) || { produk_id: it.produk_id, produk: it.produk, harga: a.batch.harga, qty: 0 };
-        g.qty += a.qty;
-        baris.set(key, g);
-        if (!tanggalKirim || a.batch.tanggal < tanggalKirim) tanggalKirim = a.batch.tanggal;
-      }
-    }
-    let invoiceId = null;
-    if (adaTagihan) {
-      const subtotal = [...baris.values()].reduce((a, g) => a + g.qty * g.harga, 0);
-      const noInv = buatNomorInvoice(db, toko.kode, tanggal);
-      const iv = db
-        .prepare("INSERT INTO invoice (no_inv, pengiriman_id, pesanan_id, toko_id, tanggal, subtotal, dibuat_oleh_nama, jenis, laporan_id, sales_nomor, sales_nama) VALUES (?, NULL, NULL, ?, ?, ?, ?, 'KONSINYASI', ?, ?, ?)")
-        .run(noInv, toko.id, tanggal, subtotal, oleh, laporanId, sales?.nomor || null, sales?.nama || null);
-      invoiceId = iv.lastInsertRowid;
-      const insInv = db.prepare('INSERT INTO invoice_item (invoice_id, produk_id, qty, harga, total) VALUES (?, ?, ?, ?, ?)');
-      for (const g of baris.values()) insInv.run(invoiceId, g.produk_id, g.qty, g.harga, g.qty * g.harga);
-    }
+    // terjual diambil FIFO dulu, rusak dari sisa titipan sesudahnya
+    for (const it of items) ambilFifo(titipan.batches, it.produk_id, it.terjual);
     let returId = null;
     const rusak = items.filter((it) => it.rusak > 0);
     if (rusak.length) {
-      const gudang = ambilFifo(batches.map((b) => ({ ...b })), rusak[0].produk_id, 1)[0]?.batch.gudang || batches[batches.length - 1].gudang;
-      returId = sisipRetur(db, {
+      const hasil = sisipRetur(db, {
         toko,
         tanggal,
-        gudang,
+        gudang: gudangAsal(titipan.batches, rusak[0].produk_id),
         items: rusak.map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.rusak, kondisi: KONDISI.RUSAK })),
+        batches: titipan.batches,
         alasan: `barang rusak dari laporan ${no}`,
         laporanId,
         ctx,
       });
+      returId = hasil.id;
+      potongan = hasil.invoice;
     }
-    db.prepare('UPDATE konsinyasi_laporan SET invoice_id = ?, retur_id = ? WHERE id = ?').run(invoiceId, returId, laporanId);
-    logPerubahan(db, { oleh, aksi: 'LAPOR_KONSINYASI', tabel: 'konsinyasi_laporan', rec_id: laporanId, sesudah: { toko: toko.nama, periode, items, invoice_id: invoiceId, retur_id: returId } });
+    db.prepare('UPDATE konsinyasi_laporan SET retur_id = ? WHERE id = ?').run(returId, laporanId);
+    logPerubahan(db, { oleh, aksi: 'LAPOR_KONSINYASI', tabel: 'konsinyasi_laporan', rec_id: laporanId, sesudah: { toko: toko.nama, periode, items, retur_id: returId, potongan } });
   })();
 
   const lap = getLaporan(db, laporanId);
-  const habis = doHabis(sebelum, batchTitipan(db, toko.id).batches);
-  let pdf = null;
-  if (lap.invoice && !opts.skipPdf) {
-    pdf = await buatPdfInvoiceKonsinyasi(db, lap.invoice.id, opts.dirDokumen, tanggalKirim);
-    lap.invoice.pdf = pdf;
-  }
+  const sesudah = batchTitipan(db, toko.id);
+  const habis = doHabis(sebelum, sesudah.batches);
+  const { getInvoice } = require('./invoice');
+  const siapTf = habis.map((h) => h.invoice_id && getInvoice(db, h.invoice_id)).filter((iv) => iv && iv.tukar_faktur === 'BELUM');
   const lines = [formatKartuLaporan(lap, { judul: '📊 *LAPORAN KONSINYASI DICATAT*' })];
-  if (habis.length) lines.push(`✅ Titipan dari ${habis.join(', ')} sudah habis (terjual/rusak semua).`);
-  const sisaTitipan = [...batchTitipan(db, toko.id).perProduk.values()].filter((p) => p.sisa > 0);
+  lines.push(...barisPotongan(potongan));
+  if (siapTf.length) lines.push(`✅ Titipan habis, siap tukar faktur: ${siapTf.map((iv) => `${iv.no_inv} (${iv.no_sj}, tagihan ${rupiah(iv.tagihan)})`).join('; ')}`);
+  const sisaTitipan = [...sesudah.perProduk.values()].filter((p) => p.sisa > 0);
   lines.push(sisaTitipan.length ? `Sisa titipan: ${sisaTitipan.map((p) => `${p.produk} ${p.sisa}`).join(', ')}` : 'Titipan di toko ini sudah habis.');
-  return { ok: true, laporan: lap, invoice: lap.invoice, retur: lap.retur ? getRetur(db, lap.retur.id) : null, do_habis: habis, pdf_inv: pdf, kartu: lines.join('\n') };
+  return { ok: true, laporan: lap, retur: lap.retur ? getRetur(db, lap.retur.id) : null, potongan, do_habis: habis, siap_tukar_faktur: siapTf, kartu: lines.join('\n') };
 }
 
-/** Buat (ulang) PDF invoice konsinyasi dari invoice_item. */
-async function buatPdfInvoiceKonsinyasi(db, invoiceId, dirDokumen, tanggalKirim = null) {
-  const iv = db.prepare('SELECT * FROM invoice WHERE id = ?').get(invoiceId);
-  const toko = getTokoById(db, iv.toko_id);
-  const items = db
-    .prepare('SELECT ii.*, pr.nama AS produk FROM invoice_item ii JOIN produk pr ON pr.id = ii.produk_id WHERE ii.invoice_id = ? ORDER BY ii.id')
-    .all(invoiceId);
-  const pdf = await buatPdfInvoice(
-    {
-      nama_dokumen: toko.nama_dokumen || toko.nama,
-      toko_nama: toko.nama,
-      alamat: toko.alamat || '',
-      jenis_toko: toko.jenis,
-      tanggal: iv.tanggal,
-      tanggal_kirim: tanggalKirim || iv.tanggal,
-      no_inv: iv.no_inv,
-      no_po_toko: '',
-      subtotal: iv.subtotal,
-      items,
-    },
-    dirDokumen
-  );
-  db.prepare('UPDATE invoice SET pdf = ? WHERE id = ?').run(pdf, invoiceId);
-  return pdf;
-}
-
-/** PDF invoice konsinyasi yang sudah ada, atau dibuat ulang kalau filenya hilang. */
-async function ambilPdfInvoiceKonsinyasi(db, invoiceId, dirDokumen) {
-  const iv = db.prepare('SELECT pdf FROM invoice WHERE id = ?').get(invoiceId);
-  if (iv?.pdf && fs.existsSync(iv.pdf)) return iv.pdf;
-  return buatPdfInvoiceKonsinyasi(db, invoiceId, dirDokumen);
-}
-
-/** Batalkan laporan (salah hitung). Invoicenya ikut batal; retur rusak yang belum diterima gudang ikut batal. */
+/** Batalkan laporan (salah hitung). Retur rusak dari laporan itu yang belum diterima gudang ikut batal (potongan invoice kembali). */
 function batalkanLaporan(db, input, alasan, ctx = {}) {
   const l = getLaporan(db, input);
   if (!l) return { ok: false, pesan: `Laporan konsinyasi "${input}" tidak ditemukan.` };
   if (l.status !== 'AKTIF') return { ok: false, pesan: `${l.no_lap} memang sudah dibatalkan.` };
   if (!punyaPeran(ctx.peran || [], 'OPERATOR', 'KEUANGAN')) return { ok: false, ditolak: true, pesan: 'Laporan konsinyasi hanya bisa dibatalkan operator atau keuangan.' };
-  if (l.invoice) {
-    const bayar = db
-      .prepare("SELECT DISTINCT b.no_bayar FROM pembayaran_alokasi a JOIN pembayaran b ON b.id = a.pembayaran_id WHERE a.invoice_id = ? AND b.status <> 'DIBATALKAN'")
-      .all(l.invoice.id)
-      .map((r) => r.no_bayar);
-    if (bayar.length) return { ok: false, pesan: `Invoice ${l.invoice.no_inv} sudah punya pembayaran (${bayar.join(', ')}). Batalkan pembayarannya dulu kalau memang salah.` };
-  }
   const returDiterima = l.retur && l.retur.status === STATUS_RETUR.DITERIMA;
+  let invoice = [];
   db.transaction(() => {
     db.prepare("UPDATE konsinyasi_laporan SET status = 'DIBATALKAN', alasan_batal = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(alasan || 'dibatalkan', l.id);
-    if (l.invoice) {
-      db.prepare("UPDATE invoice SET status = 'DIBATALKAN', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(l.invoice.id);
-      db.prepare("UPDATE kwitansi SET status = 'DIBATALKAN' WHERE invoice_id = ? AND status = 'AKTIF'").run(l.invoice.id);
-    }
     if (l.retur && l.retur.status === STATUS_RETUR.DICATAT) {
       db.prepare("UPDATE retur SET status = 'DIBATALKAN', alasan_batal = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(`laporan ${l.no_lap} dibatalkan`, l.retur.id);
+      invoice = potonganRetur(db, l.retur.id).map((p) => hitungReturInvoice(db, p.invoice_id));
     }
-    logPerubahan(db, { oleh: ctx.pengirimNama || 'user', aksi: 'BATAL_LAPORAN_KONSINYASI', tabel: 'konsinyasi_laporan', rec_id: l.id, sebelum: { status: 'AKTIF' }, sesudah: { status: 'DIBATALKAN', alasan } });
+    logPerubahan(db, { oleh: ctx.pengirimNama || 'user', aksi: 'BATAL_LAPORAN_KONSINYASI', tabel: 'konsinyasi_laporan', rec_id: l.id, sebelum: { status: 'AKTIF' }, sesudah: { status: 'DIBATALKAN', alasan, invoice } });
   })();
-  const ekor = [
-    l.invoice ? ` Invoice ${l.invoice.no_inv} ikut dibatalkan${l.invoice.tukar_faktur !== 'BELUM' ? ' (padahal sudah diajukan tukar faktur, kabari tokonya)' : ''}.` : '',
-    l.retur ? (returDiterima ? ` Retur ${l.retur.no_retur} sudah diterima gudang, jadi tetap tercatat.` : ` Retur ${l.retur.no_retur} ikut dibatalkan.`) : '',
-  ].join('');
-  return { ok: true, laporan: getLaporan(db, l.id), invoice_dibatalkan: l.invoice || null, pesan: `${l.no_lap} dibatalkan. Barangnya kembali dihitung sebagai titipan.${ekor}` };
+  const ekor = l.retur
+    ? returDiterima
+      ? ` Retur ${l.retur.no_retur} sudah diterima gudang, jadi tetap tercatat (potongan invoicenya tetap).`
+      : ` Retur ${l.retur.no_retur} ikut dibatalkan${invoice.length ? `, tagihan kembali: ${invoice.map((iv) => `${iv.no_inv} ${rupiah(iv.tagihan)}`).join(', ')}` : ''}.`
+    : '';
+  return { ok: true, laporan: getLaporan(db, l.id), invoice, pesan: `${l.no_lap} dibatalkan. Barangnya kembali dihitung sebagai titipan.${ekor}` };
 }
 
 /** Dipakai saat membatalkan DO konsinyasi: titipannya tidak boleh sudah terjual/diretur. */
 function cekBatalDoKonsinyasi(db, pengiriman) {
+  const retur = db
+    .prepare("SELECT DISTINCT r.no_retur FROM retur_item ri JOIN retur r ON r.id = ri.retur_id WHERE ri.pengiriman_id = ? AND r.status <> 'DIBATALKAN'")
+    .all(pengiriman.id)
+    .map((r) => r.no_retur);
+  if (retur.length) return `Titipan dari ${pengiriman.no_sj} sudah ada yang diretur (${retur.join(', ')}). Batalkan returnya dulu kalau memang salah.`;
   const { perProduk } = batchTitipan(db, pengiriman.toko_id);
   const kurang = [];
   for (const it of pengiriman.items || []) {
@@ -719,7 +779,7 @@ function cekBatalDoKonsinyasi(db, pengiriman) {
     if (p && p.sisa < it.qty) kurang.push(`${it.produk} (sisa titipan ${p.sisa}, DO ini ${it.qty})`);
   }
   if (!kurang.length) return null;
-  return `Titipan dari ${pengiriman.no_sj} sudah ada yang terjual/diretur: ${kurang.join(', ')}. Batalkan laporan konsinyasi atau returnya dulu kalau memang salah.`;
+  return `Titipan dari ${pengiriman.no_sj} sudah ada yang terjual: ${kurang.join(', ')}. Batalkan laporan konsinyasinya dulu kalau memang salah.`;
 }
 
 module.exports = {
@@ -736,9 +796,13 @@ module.exports = {
   salesToko,
   milikSales,
   batchTitipan,
+  sisaTitipanDo,
+  siapTukarFaktur,
   daftarTitipan,
   formatTitipan,
   umurHari,
+  hitungReturInvoice,
+  potonganRetur,
   getRetur,
   formatKartuRetur,
   barisRetur,
@@ -751,8 +815,6 @@ module.exports = {
   formatKartuLaporan,
   ringkasLaporan,
   laporKonsinyasi,
-  buatPdfInvoiceKonsinyasi,
-  ambilPdfInvoiceKonsinyasi,
   batalkanLaporan,
   cekBatalDoKonsinyasi,
 };

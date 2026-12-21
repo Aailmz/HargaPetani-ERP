@@ -145,87 +145,72 @@ describe('Tahap 5: konsinyasi dan retur', () => {
     assert.throws(() => pengingat.bacaJadwalBulanan('31 09:00'));
   });
 
-  it('migrasi: invoice lama (pengiriman_id NOT NULL) dilonggarkan tanpa kehilangan data', () => {
-    const lama = new Database(':memory:');
-    lama.pragma('foreign_keys = ON');
-    lama.exec(`
-      CREATE TABLE entri (id INTEGER PRIMARY KEY AUTOINCREMENT);
-      CREATE TABLE invoice (id INTEGER PRIMARY KEY AUTOINCREMENT, no_inv TEXT NOT NULL UNIQUE, pengiriman_id INTEGER NOT NULL, pesanan_id INTEGER,
-        toko_id INTEGER NOT NULL, tanggal TEXT NOT NULL, subtotal INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'TERBIT',
-        tukar_faktur TEXT NOT NULL DEFAULT 'BELUM', tf_tanggal TEXT, tf_diajukan_nomor TEXT, tf_diajukan_nama TEXT, tf_diajukan_at TEXT,
-        tf_dikonfirmasi_nama TEXT, tf_dikonfirmasi_at TEXT, tf_catatan TEXT, tf_foto TEXT, pdf TEXT, dibuat_oleh_nama TEXT,
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
-      INSERT INTO invoice (no_inv, pengiriman_id, toko_id, tanggal, subtotal) VALUES ('0111/X/INV2026', 7, 1, '2026-11-01', 1000);
-    `);
-    schema.init(lama);
-    const kol = lama.prepare('PRAGMA table_info(invoice)').all();
-    assert.equal(kol.find((c) => c.name === 'pengiriman_id').notnull, 0);
-    assert.ok(kol.find((c) => c.name === 'jenis'));
-    const iv = lama.prepare('SELECT * FROM invoice').get();
-    assert.equal(iv.no_inv, '0111/X/INV2026');
-    assert.equal(iv.pengiriman_id, 7);
-    assert.equal(iv.jenis, 'PENGIRIMAN');
-    assert.equal(lama.pragma('foreign_keys', { simple: true }), 1);
-    schema.init(lama); // aman dijalankan ulang
-    lama.close();
-  });
-
   let doPertama;
-  it('barang diterima toko konsinyasi jadi titipan, tanpa invoice', async () => {
+  let invPertama;
+  it('barang diterima toko konsinyasi: invoice langsung terbit, barangnya titipan', async () => {
     const t = await kirimTitipan(20);
     doPertama = t.pengiriman.no_sj;
-    assert.equal(t.invoice, null);
+    invPertama = t.invoice;
+    assert.ok(t.invoice, 'invoice tetap terbit saat terima');
+    assert.equal(t.invoice.subtotal, 20 * 15750);
+    assert.equal(t.invoice.jenis, 'KONSINYASI');
     assert.equal(t.konsinyasi, true);
     assert.equal(t.pengiriman.konsinyasi, 1);
     assert.match(t.kartu, /titipan/);
     assert.equal(t.pesanan.status, 'SELESAI');
-    assert.equal(keNomor(BUDI).length, 0, 'keuangan belum perlu tahu (tidak ada invoice)');
-    assert.match(keNomor(FIKRI)[0].teks, /titipan konsinyasi/);
+    assert.match(keNomor(BUDI)[0].teks, /INVOICE TERBIT/);
+    assert.match(keNomor(BUDI)[0].teks, /titipan sisa 20/);
+    assert.match(keNomor(FIKRI).find((m) => m.teks).teks, /Tukar faktur setelah titipan DO ini habis/);
     assert.ok(konsBerubah > 0);
 
     const lihat = await eks.titipan_konsinyasi({ toko: TOKO }, ctx(FIKRI, 'Fikri'));
-    assert.equal(lihat.ok, true);
     assert.match(lihat.kartu, /sisa 20/);
     const lain = await eks.titipan_konsinyasi({}, ctx(AROB, 'Arob'));
     assert.match(lain.kartu, /Tidak ada titipan/, 'sales lain tidak melihat toko Fikri');
+
+    const tf = await eks.ajukan_tukar_faktur({ no_inv: [invPertama.no_inv] }, ctx(FIKRI, 'Fikri'));
+    assert.equal(tf.ok, false, 'tukar faktur konsinyasi ditolak sebelum titipan habis');
+    assert.match(tf.pesan, /titipan .* masih 20 botol/);
   });
 
   let laporan;
-  it('laporan penjualan: invoice dari yang terjual (harga FIFO per DO), rusak jadi retur', async () => {
-    await kirimTitipan(10, 16000);
+  let invKedua;
+  it('laporan penjualan tidak membuat invoice; rusak jadi retur yang memotong invoice DO asalnya', async () => {
+    invKedua = (await kirimTitipan(10, 16000)).invoice;
     reset();
+    const nInvoice = db.prepare('SELECT COUNT(*) AS c FROM invoice').get().c;
     const r = await eks.lapor_konsinyasi(
       { toko: TOKO, periode: 'november', item: [{ produk: 'lemon madu 250', terjual: 25, rusak: 2 }] },
       ctx(FIKRI, 'Fikri')
     );
     assert.equal(r.ok, true, r.pesan);
     laporan = r.laporan;
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM invoice').get().c, nInvoice, 'tidak ada invoice baru');
     assert.equal(laporan.periode, '2026-11');
     assert.match(laporan.no_lap, /^KNS\/PMRS3\/202611$/);
-    // 20 dari DO pertama (15.750) + 5 dari DO kedua (16.000)
-    assert.equal(r.invoice.subtotal, 20 * 15750 + 5 * 16000);
-    const items = db.prepare('SELECT qty, harga FROM invoice_item WHERE invoice_id = ? ORDER BY harga').all(r.invoice.id);
-    assert.deepEqual(items.map((i) => [i.qty, i.harga]), [[20, 15750], [5, 16000]]);
-    assert.deepEqual(r.do_habis, [doPertama]);
-    assert.match(r.kartu, /Sisa titipan: .*3/);
+    // terjual 25 = 20 dari DO pertama + 5 dari DO kedua; rusak 2 dari DO kedua
     assert.equal(r.retur.items[0].qty, 2);
-    assert.equal(r.retur.status, 'DICATAT');
+    assert.deepEqual(r.potongan.map((p) => [p.no_inv, p.retur, p.tagihan]), [[invKedua.no_inv, 2 * 16000, 10 * 16000 - 2 * 16000]]);
+    assert.deepEqual(r.do_habis.map((h) => h.no_sj), [doPertama]);
+    assert.deepEqual(r.siap_tukar_faktur.map((iv) => iv.no_inv), [invPertama.no_inv]);
+    assert.match(r.kartu, /siap tukar faktur/);
+    assert.match(r.kartu, /Sisa titipan: .*3/);
 
-    const iv = db.prepare('SELECT * FROM invoice WHERE id = ?').get(r.invoice.id);
-    assert.equal(iv.jenis, 'KONSINYASI');
-    assert.equal(iv.pengiriman_id, null);
-    assert.equal(iv.sales_nomor, FIKRI);
-
-    const kartuKeu = keNomor(BUDI).find((m) => m.teks);
-    assert.match(kartuKeu.teks, /INVOICE KONSINYASI TERBIT/);
-    assert.match(kartuKeu.teks, /Konsinyasi November 2026/);
+    const keu = keNomor(BUDI).find((m) => /Laporan konsinyasi/.test(m.teks || ''));
+    assert.match(keu.teks, /dipotong retur/);
+    assert.match(keu.teks, /siap tukar faktur/);
     const kartuDriver = keNomor(JOKO).find((m) => m.teks && /RETUR RUSAK/.test(m.teks));
     assert.ok(kartuDriver, 'driver dapat kartu retur');
-    assert.match(kartuDriver.teks, /sudah diterima/);
+    assert.match(kartuDriver.teks, /Memotong invoice/);
 
-    // tagihan sales memuat invoice konsinyasi (pemilik dari invoice, bukan PO)
+    const iv2 = db.prepare('SELECT retur, status_bayar FROM invoice WHERE id = ?').get(invKedua.id);
+    assert.equal(iv2.retur, 32000);
     const tagihan = await eks.daftar_tagihan({}, ctx(FIKRI, 'Fikri'));
-    assert.match(tagihan.kartu, new RegExp(r.invoice.no_inv.replace(/\//g, '\\/')));
+    assert.match(tagihan.kartu, /dipotong retur 32\.000/);
+    assert.match(tagihan.kartu, /titipan habis: siap tukar faktur/);
+
+    const tf = await eks.ajukan_tukar_faktur({ no_inv: [invPertama.no_inv] }, ctx(FIKRI, 'Fikri'));
+    assert.equal(tf.ok, true, tf.pesan);
   });
 
   it('laporan dobel, angka tidak cocok, dan sales lain ditolak', async () => {
@@ -253,7 +238,7 @@ describe('Tahap 5: konsinyasi dan retur', () => {
     const kartu = keNomor(JOKO).find((m) => m.teks && /RETUR RUSAK/.test(m.teks));
     const refs = kartuLib.cariKartu(db, [kartu.id]);
     assert.deepEqual(refs, [{ jenis: 'RETUR', id: laporan.retur.id }]);
-    assert.match(kartuLib.ringkasKartu(db, refs)[0], /RTR\//);
+    assert.match(kartuLib.ringkasKartu(db, refs)[0], /RTR\/.*potong/);
 
     const stokSebelum = db.prepare("SELECT COUNT(*) AS c FROM stok_masuk WHERE sumber = 'RETUR'").get().c;
     const r = await eks.terima_retur({ no_retur: laporan.retur.no_retur }, ctx(JOKO, 'Joko'));
@@ -265,10 +250,19 @@ describe('Tahap 5: konsinyasi dan retur', () => {
     assert.equal(lagi.ok, false);
   });
 
-  it('retur barang layak dari sales masuk stok gudang setelah diterima', async () => {
+  it('retur barang layak: memotong invoice, kwitansi lama batal, masuk stok gudang setelah diterima', async () => {
+    const kw = await eks.buat_kwitansi({ no_inv: [invKedua.no_inv] }, ctx(BUDI, 'Budi'));
+    assert.equal(kw.ok, true, kw.pesan);
+    assert.equal(kw.kwitansi[0].kwitansi.jumlah, 128000, 'kwitansi pakai nilai setelah retur');
+
+    reset();
     const r = await eks.catat_retur({ toko: TOKO, item: [{ produk: 'lemon madu 250', qty: 1, kondisi: 'LAYAK' }], alasan: 'ditarik, tidak laku' }, ctx(FIKRI, 'Fikri'));
     assert.equal(r.ok, true, r.pesan);
     assert.equal(r.retur.status, 'DICATAT');
+    assert.deepEqual(r.invoice.map((iv) => [iv.no_inv, iv.tagihan]), [[invKedua.no_inv, 112000]]);
+    assert.equal(r.invoice[0].kwitansi_batal.length, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM kwitansi WHERE invoice_id = ? AND status = 'AKTIF'").get(invKedua.id).c, 0);
+    assert.match(keNomor(BUDI)[0].teks, /memotong invoice/);
     const terlalu = await eks.catat_retur({ toko: TOKO, item: [{ produk: 'lemon madu 250', qty: 5 }] }, ctx(FIKRI, 'Fikri'));
     assert.equal(terlalu.ok, false, 'sisa titipan tinggal 2');
 
@@ -276,55 +270,51 @@ describe('Tahap 5: konsinyasi dan retur', () => {
     assert.equal(t.ok, true, t.pesan);
     const masuk = db.prepare("SELECT gudang, qty FROM stok_masuk WHERE sumber = 'RETUR' ORDER BY id DESC LIMIT 1").get();
     assert.deepEqual({ ...masuk }, { gudang: 'DEPOK', qty: 1 });
-
     const daftar = await eks.daftar_retur({}, ctx(ANI, 'Ani'));
     assert.equal(daftar.jumlah, 2);
-    const titipan = kons.batchTitipan(db, kons.getRetur(db, r.retur.id).toko_id);
-    assert.equal([...titipan.perProduk.values()][0].sisa, 2);
   });
 
-  it('pembayaran invoice konsinyasi mengabari sales pemiliknya', async () => {
-    reset();
-    const b = await eks.catat_pembayaran({ jumlah: 395000, invoice: [{ no_inv: laporan.invoice.no_inv }] }, ctx(BUDI, 'Budi'));
+  it('retur salah catat dibatalkan: potongan invoice kembali', async () => {
+    const r = await eks.catat_retur({ toko: TOKO, item: [{ produk: 'lemon madu 250', qty: 1 }] }, ctx(FIKRI, 'Fikri'));
+    assert.equal(r.ok, true, r.pesan);
+    assert.equal(r.invoice[0].tagihan, 96000);
+    const b = await eks.batalkan_retur({ no_retur: r.retur.no_retur, alasan: 'salah toko' }, ctx(FIKRI, 'Fikri'));
     assert.equal(b.ok, true, b.pesan);
-    assert.equal(db.prepare('SELECT status_bayar FROM invoice WHERE id = ?').get(laporan.invoice.id).status_bayar, 'LUNAS');
-    const kabar = keNomor(FIKRI).find((m) => m.teks && /lunas/.test(m.teks));
-    assert.ok(kabar, 'Fikri dikabari pembayaran invoice konsinyasinya');
-    assert.ok(kartuLib.cariKartu(db, [kabar.id]).some((r) => r.jenis === 'PEMBAYARAN'));
-
-    const batal = await eks.batalkan_laporan_konsinyasi({ no: laporan.no_lap }, ctx(ANI, 'Ani'));
-    assert.equal(batal.ok, false);
-    assert.match(batal.pesan, /sudah punya pembayaran/);
-    const batalDo = await eks.batalkan_pengiriman({ no_inv: doPertama }, ctx(ANI, 'Ani'));
-    assert.equal(batalDo.ok, false);
-    assert.match(batalDo.pesan, /sudah ada yang terjual/);
-    const viaInv = await eks.batalkan_pengiriman({ no_inv: laporan.invoice.no_inv }, ctx(ANI, 'Ani'));
-    assert.equal(viaInv.ok, false);
-    assert.match(viaInv.pesan, /invoice konsinyasi/);
+    assert.equal(db.prepare('SELECT subtotal - retur AS t FROM invoice WHERE id = ?').get(invKedua.id).t, 112000);
   });
 
-  it('laporan tambahan dari sisa di rak, lalu dibatalkan: titipan kembali', async () => {
+  it('pembayaran invoice konsinyasi, dan DO yang titipannya sudah terjual/diretur tidak bisa dibatalkan', async () => {
+    reset();
+    const b = await eks.catat_pembayaran({ jumlah: 315000, invoice: [{ no_inv: invPertama.no_inv }] }, ctx(BUDI, 'Budi'));
+    assert.equal(b.ok, true, b.pesan);
+    assert.equal(db.prepare('SELECT status_bayar FROM invoice WHERE id = ?').get(invPertama.id).status_bayar, 'LUNAS');
+    assert.ok(keNomor(FIKRI).find((m) => m.teks && /lunas/.test(m.teks)));
+
+    const satu = await eks.batalkan_pengiriman({ no_inv: doPertama }, ctx(ANI, 'Ani'));
+    assert.equal(satu.ok, false);
+    const dua = await eks.batalkan_pengiriman({ no_inv: invKedua.no_inv }, ctx(ANI, 'Ani'));
+    assert.equal(dua.ok, false);
+    assert.match(dua.pesan, /sudah ada yang diretur/);
+
+    // invoice kedua dibayar sebesar tagihan setelah retur -> lunas
+    const b2 = await eks.catat_pembayaran({ jumlah: 112000, invoice: [{ no_inv: invKedua.no_inv }] }, ctx(BUDI, 'Budi'));
+    assert.equal(b2.ok, true, b2.pesan);
+    assert.equal(db.prepare('SELECT status_bayar FROM invoice WHERE id = ?').get(invKedua.id).status_bayar, 'LUNAS');
+  });
+
+  it('laporan tambahan dari sisa di rak menghabiskan titipan, lalu dibatalkan: titipan kembali', async () => {
     const r = await eks.lapor_konsinyasi({ toko: TOKO, periode: 'november', tambahan: true, item: [{ produk: 'lemon madu 250', sisa: 0 }] }, ctx(FIKRI, 'Fikri'));
     assert.equal(r.ok, true, r.pesan);
     assert.equal(r.laporan.items[0].terjual, 2);
     assert.match(r.laporan.no_lap, /-2$/);
-    assert.equal(r.invoice.subtotal, 2 * 16000);
+    assert.deepEqual(r.siap_tukar_faktur.map((iv) => iv.no_inv), [invKedua.no_inv]);
     assert.match(r.kartu, /sudah habis/);
 
     const sales = await eks.batalkan_laporan_konsinyasi({ no: r.laporan.no_lap }, ctx(FIKRI, 'Fikri'));
     assert.equal(sales.ok, false, 'sales tidak boleh membatalkan');
-    const b = await eks.batalkan_laporan_konsinyasi({ no: r.invoice.no_inv, alasan: 'salah hitung' }, ctx(ANI, 'Ani'));
+    const b = await eks.batalkan_laporan_konsinyasi({ no: r.laporan.no_lap, alasan: 'salah hitung' }, ctx(ANI, 'Ani'));
     assert.equal(b.ok, true, b.pesan);
-    assert.equal(db.prepare('SELECT status FROM invoice WHERE id = ?').get(r.invoice.id).status, 'DIBATALKAN');
-    const tokoId = r.laporan.toko_id;
-    assert.equal([...kons.batchTitipan(db, tokoId).perProduk.values()][0].sisa, 2);
-  });
-
-  it('PDF invoice konsinyasi bisa dikirim ulang (dibuat dari item invoice)', async () => {
-    const r = await eks.kirim_ulang_dokumen({ no_inv: laporan.no_lap }, ctx(BUDI, 'Budi'));
-    assert.equal(r.ok, true, r.pesan);
-    assert.ok(fs.existsSync(r.pdf_inv));
-    assert.ok(fs.statSync(r.pdf_inv).size > 1000);
+    assert.equal(kons.sisaTitipanDo(db, invKedua.pengiriman_id), 2);
   });
 
   it('pengingat konsinyasi bulanan: sales untuk tokonya, operator & keuangan ringkasan, tidak dobel', async () => {
@@ -359,7 +349,8 @@ describe('Tahap 5: konsinyasi dan retur', () => {
     assert.equal(baris[sheetsKons.HEADER_TITIPAN.indexOf('Sisa Titipan')], 2);
     assert.equal(baris[sheetsKons.HEADER_TITIPAN.indexOf('Diterima')], 30);
     const retur = sheetsKons.barisRetur(db);
-    assert.equal(retur.length, 2);
+    assert.equal(retur.length, 3);
     assert.equal(retur[0].length, sheetsKons.HEADER_RETUR.length);
+    assert.ok(retur.some((r) => r[sheetsKons.HEADER_RETUR.indexOf('Potong Invoice')] === invKedua.no_inv));
   });
 });

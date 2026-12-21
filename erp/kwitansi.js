@@ -75,7 +75,7 @@ async function buatKwitansi(db, nomorList, args = {}, ctx = {}, opts = {}) {
         const noKw = buatNomorKwitansi(db, tanggal, sufiks);
         const r = db
           .prepare('INSERT INTO kwitansi (no_kwitansi, invoice_id, tanggal, jumlah, dibuat_oleh_nama) VALUES (?, ?, ?, ?, ?)')
-          .run(noKw, iv.id, tanggal, iv.subtotal, oleh);
+          .run(noKw, iv.id, tanggal, iv.tagihan ?? iv.subtotal, oleh);
         kw = db.prepare('SELECT * FROM kwitansi WHERE id = ?').get(r.lastInsertRowid);
         if (iv.pesanan_id) catatEvent(db, iv.pesanan_id, { aksi: 'KWITANSI_DIBUAT', ctx, catatan: `${noKw} untuk ${iv.no_inv}` });
         logPerubahan(db, { oleh, aksi: 'BUAT_KWITANSI', tabel: 'kwitansi', rec_id: kw.id, sesudah: kw });

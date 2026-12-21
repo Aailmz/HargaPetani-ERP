@@ -329,7 +329,7 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
   const toko = getTokoById(db, pg.toko_id);
   const tanggal = hariIniWIB(ctx.refDate || new Date());
   const oleh = ctx.pengirimNama || normalNomor(ctx.pengirimJid) || 'user';
-  // Tahap 5: toko konsinyasi tidak ditagih saat terima; barangnya jadi titipan, ditagih dari laporan penjualan.
+  // Tahap 5: toko konsinyasi juga ditagih saat terima; barangnya dicatat sebagai titipan (tukar faktur setelah habis).
   const konsinyasi = String(toko?.jenis || '').toUpperCase() === 'KONSINYASI';
   let hasil = null;
 
@@ -355,11 +355,11 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
         .map((it) => ({ produk: it.produk, kirim: it.qty_kirim ?? it.qty, diterima: terima.get(it.id) }));
 
       let invoice = null;
-      if (subtotal > 0 && !konsinyasi) {
+      if (subtotal > 0) {
         const noInv = buatNomorInvoice(db, toko.kode, tanggal);
         const r = db
-          .prepare('INSERT INTO invoice (no_inv, pengiriman_id, pesanan_id, toko_id, tanggal, subtotal, dibuat_oleh_nama, sales_nomor, sales_nama) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(noInv, pg.id, pg.pesanan_id || null, pg.toko_id, tanggal, subtotal, oleh, pg.sales_nomor || null, pg.sales_nama || null);
+          .prepare('INSERT INTO invoice (no_inv, pengiriman_id, pesanan_id, toko_id, tanggal, subtotal, dibuat_oleh_nama, sales_nomor, sales_nama, jenis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(noInv, pg.id, pg.pesanan_id || null, pg.toko_id, tanggal, subtotal, oleh, pg.sales_nomor || null, pg.sales_nama || null, konsinyasi ? 'KONSINYASI' : 'PENGIRIMAN');
         db.prepare('UPDATE pengiriman SET no_inv = ? WHERE id = ?').run(noInv, pg.id);
         invoice = db.prepare('SELECT * FROM invoice WHERE id = ?').get(r.lastInsertRowid);
       }
@@ -395,8 +395,8 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
 
   const lines = [formatKartuDo(hasil.pengiriman, { judul: '✅ *BARANG DITERIMA TOKO*' })];
   if (hasil.selisih.length) lines.push(`⚠️ Tidak diterima (kembali ke gudang): ${hasil.selisih.map((s) => `${s.produk} ${s.kirim - s.diterima}`).join(', ')}`);
-  if (hasil.konsinyasi) lines.push(`📦 Toko konsinyasi: barang jadi *titipan* senilai ${rupiah(hasil.pengiriman.subtotal)}. Invoice dibuat dari laporan penjualan (yang laku saja), bukan sekarang.`);
-  else if (!hasil.invoice) lines.push('Tidak ada barang yang diterima, jadi invoice tidak dibuat.');
+  if (!hasil.invoice) lines.push('Tidak ada barang yang diterima, jadi invoice tidak dibuat.');
+  if (hasil.konsinyasi) lines.push('📦 Toko konsinyasi: barang jadi *titipan*. Tukar faktur setelah titipan DO ini habis (terjual/rusak); barang rusak yang diretur memotong invoice ini.');
   if (hasil.pesanan?.ada_sisa && !hasil.pesanan.sisa_ditutup) {
     lines.push(`Sisa PO ${hasil.pesanan.no_po} belum terkirim: ${hasil.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}`);
   }

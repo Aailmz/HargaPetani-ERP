@@ -1,7 +1,7 @@
 // Definisi tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js.
 // Akses per peran (tahap 0), alur PO dengan approval operator (tahap 1), stok vs PO dan produksi (tahap 2),
 // surat jalan / barang diterima / invoice / tukar faktur (tahap 3), pembayaran / kwitansi / pengingat / mutasi bank (tahap 4),
-// konsinyasi (titipan, laporan penjualan bulanan, invoice dari yang terjual) dan retur (tahap 5).
+// konsinyasi (invoice saat terima, titipan per DO, tukar faktur setelah habis, laporan bulanan) dan retur yang memotong invoice (tahap 5).
 
 const { susunDraft, ubahDraft, hapusDraft } = require('./po');
 const kirimLib = require('./pengiriman');
@@ -321,7 +321,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'kirim_ulang_dokumen',
-      description: 'Kirim ulang PDF surat jalan dan invoice (kalau sudah terbit) dari nomor DO, nomor invoice (termasuk invoice konsinyasi), nomor laporan konsinyasi, atau nomor PO.',
+      description: 'Kirim ulang PDF surat jalan dan invoice (kalau sudah terbit) dari nomor DO, nomor invoice, atau nomor PO.',
       parameters: {
         type: 'object',
         properties: {
@@ -674,7 +674,7 @@ const TOOLS_ERP = [
     function: {
       name: 'lapor_konsinyasi',
       description:
-        'Laporan penjualan toko KONSINYASI untuk satu periode (biasanya bulanan): per produk terjual berapa, rusak berapa, atau sisa di rak berapa. Yang terjual langsung dibuatkan invoice (harga dari DO titipan), yang rusak jadi retur. Produk yang tidak disebut dianggap tidak berubah.',
+        'Laporan penjualan toko KONSINYASI untuk satu periode (biasanya bulanan), untuk memantau titipan: per produk terjual berapa, rusak berapa, atau sisa di rak berapa. TIDAK membuat invoice (invoice sudah terbit saat barang diterima). Yang rusak jadi retur dan memotong invoice DO asalnya; DO yang titipannya habis jadi siap tukar faktur. Produk yang tidak disebut dianggap tidak berubah.',
       parameters: {
         type: 'object',
         properties: {
@@ -704,11 +704,11 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'batalkan_laporan_konsinyasi',
-      description: 'Batalkan laporan konsinyasi yang salah (invoice-nya ikut batal, retur rusak yang belum sampai gudang ikut batal). Hanya setelah user jelas minta batal.',
+      description: 'Batalkan laporan konsinyasi yang salah (retur rusak dari laporan itu yang belum sampai gudang ikut batal, potongan invoicenya kembali). Hanya setelah user jelas minta batal.',
       parameters: {
         type: 'object',
         properties: {
-          no: { type: 'string', description: 'Nomor laporan (KNS/...) atau nomor invoice konsinyasinya' },
+          no: { type: 'string', description: 'Nomor laporan (KNS/...)' },
           alasan: { type: 'string' },
         },
         required: ['no'],
@@ -735,7 +735,7 @@ const TOOLS_ERP = [
     function: {
       name: 'catat_retur',
       description:
-        'Catat barang titipan konsinyasi yang ditarik dari toko (rusak, kedaluwarsa, atau ditarik karena tidak laku). Barang rusak dari laporan penjualan sudah otomatis jadi retur, jangan dicatat dua kali.',
+        'Catat barang titipan konsinyasi yang ditarik dari toko (rusak, kedaluwarsa, atau ditarik karena tidak laku). Nilainya memotong invoice DO asalnya (DO paling lama dulu). Barang rusak dari laporan penjualan sudah otomatis jadi retur, jangan dicatat dua kali.',
       parameters: {
         type: 'object',
         properties: {
@@ -779,7 +779,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'batalkan_retur',
-      description: 'Batalkan retur yang salah catat (belum sampai gudang). Hanya setelah user jelas minta batal.',
+      description: 'Batalkan retur yang salah catat (belum sampai gudang); potongan invoicenya kembali. Hanya setelah user jelas minta batal.',
       parameters: {
         type: 'object',
         properties: { no_retur: { type: 'string' }, alasan: { type: 'string' } },
@@ -1329,13 +1329,13 @@ function buatEksekutorErp(deps = {}) {
         const kartuInv = invoiceLib.formatKartuInvoice(invoiceLib.getInvoice(db, iv.id), { judul: `🧾 *INVOICE TERBIT* (barang diterima, dilaporkan ${oleh})` });
         await kabari(db, p, { peran: 'KEUANGAN', file: res.pdf_inv, ...ref }, kartuInv + (selisih ? `\n⚠️${selisih}` : ''), ctx);
         if (p.sales_nomor) {
-          await kabari(db, p, { nomor: p.sales_nomor, file: res.pdf_inv, ...ref }, `${kartuInv}${selisih ? `\n⚠️${selisih}` : ''}\nSetelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).`, ctx);
+          const ekorSales = res.konsinyasi
+            ? 'Toko konsinyasi: barangnya titipan. Tiap awal bulan kabari penjualannya (per produk terjual dan rusak, atau sisa di rak). Tukar faktur setelah titipan DO ini habis.'
+            : 'Setelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).';
+          await kabari(db, p, { nomor: p.sales_nomor, file: res.pdf_inv, ...ref }, `${kartuInv}${selisih ? `\n⚠️${selisih}` : ''}\n${ekorSales}`, ctx);
         }
       }
-      if (res.konsinyasi && p.sales_nomor) {
-        await kabari(db, p, { nomor: p.sales_nomor, ...ref }, `📦 ${pg.no_sj} (${pg.toko_nama}) diterima toko dan jadi *titipan konsinyasi* ${rupiahSingkat(pg.subtotal)}.${selisih ? ` ⚠️${selisih}` : ''}\nTiap awal bulan kabari ke sini penjualannya: per produk terjual berapa dan rusak berapa (atau sisa di rak). Yang terjual langsung dibuatkan invoice.`, ctx);
-      }
-      const hasilTeks = iv ? ` Invoice ${iv.no_inv} ${rupiahSingkat(iv.subtotal)}.` : res.konsinyasi ? ` Jadi titipan konsinyasi ${rupiahSingkat(pg.subtotal)}.` : ' Tidak ada barang yang diterima.';
+      const hasilTeks = iv ? ` Invoice ${iv.no_inv} ${rupiahSingkat(iv.subtotal)}${res.konsinyasi ? ' (konsinyasi, titipan)' : ''}.` : ' Tidak ada barang yang diterima.';
       const teksOp = `✅ ${pg.no_sj} (${pg.toko_nama}) diterima toko, dilaporkan ${oleh}.${hasilTeks}${selisih}${sisa}`;
       await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor].filter(Boolean), ...ref }, teksOp, ctx);
       if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
@@ -1574,10 +1574,6 @@ function buatEksekutorErp(deps = {}) {
 
     batalkan_pengiriman: jaga('batalkan_pengiriman', async (args, ctx) => {
       const db = getDb();
-      const ivKons = invoiceLib.getInvoice(db, args.no_inv);
-      if (ivKons?.jenis === 'KONSINYASI') {
-        return { ok: false, pesan: `${ivKons.no_inv} adalah invoice konsinyasi dari laporan ${ivKons.no_lap}. Yang dibatalkan laporannya (batalkan_laporan_konsinyasi), setelah dikonfirmasi user.` };
-      }
       const res = kirimLib.batalkanPengiriman(db, args.no_inv, args.alasan || '', ctx);
       if (!res.ok) return res;
       // baris Sheets hanya ada untuk pengiriman yang sudah punya nomor invoice
@@ -1602,12 +1598,6 @@ function buatEksekutorErp(deps = {}) {
 
     kirim_ulang_dokumen: jaga('kirim_ulang_dokumen', async (args, ctx) => {
       const db = getDb();
-      const ivKons = invoiceLib.getInvoice(db, args.no_inv);
-      if (ivKons?.jenis === 'KONSINYASI') {
-        const pdf = await konsLib.ambilPdfInvoiceKonsinyasi(db, ivKons.id, getDirDokumen());
-        if (ctx.kirimFile) await ctx.kirimFile(pdf);
-        return { ok: true, invoice: ivKons.no_inv, pdf_inv: pdf, pesan: `PDF invoice konsinyasi ${ivKons.no_inv} (${ivKons.toko_nama}).` };
-      }
       const res = await kirimLib.ambilDokumenPengiriman(db, args.no_inv, getDirDokumen());
       if (res.ok && ctx.kirimFile) {
         if (res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
@@ -1777,29 +1767,27 @@ function buatEksekutorErp(deps = {}) {
       const t = cariTokoId(db, args.toko);
       if (!t.ok) return t;
       const foto = kirimLib.siapkanFotoBukti(ctx.lampiran, getDirDokumen(), 'KONSINYASI');
-      const res = await konsLib.laporKonsinyasi(db, { ...args, toko_id: t.id }, ctxPesanan(ctx), { dirDokumen: getDirDokumen(), skipPdf: ctx.skipPdf, foto: foto.paths });
+      const res = konsLib.laporKonsinyasi(db, { ...args, toko_id: t.id }, ctxPesanan(ctx), { foto: foto.paths });
       if (!res.ok) return res;
       foto.salin();
       const l = res.laporan;
       const oleh = namaPengirim(ctx);
       const kartuLap = { jenis: kartuLib.JENIS.LAPORAN, id: l.id };
-      if (res.invoice) {
-        const iv = invoiceLib.getInvoice(db, res.invoice.id);
-        const kartuInv = invoiceLib.formatKartuInvoice(iv, { judul: `🧾 *INVOICE KONSINYASI TERBIT* (laporan penjualan dari ${oleh})` });
-        await kabari(db, null, { peran: 'KEUANGAN', file: res.pdf_inv, invoiceId: iv.id, kartu: [kartuLap] }, kartuInv, ctx);
-        if (iv.sales_nomor) {
-          await kabari(db, null, { nomor: iv.sales_nomor, file: res.pdf_inv, invoiceId: iv.id, kartu: [kartuLap] }, `${kartuInv}\nSetelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).`, ctx);
-        }
-      } else if (l.sales_nomor) {
-        await kabari(db, null, { nomor: l.sales_nomor, kartu: [kartuLap] }, res.kartu, ctx);
-      }
+      // sales pemilik toko dapat kartunya kalau bukan dia yang melapor
+      if (l.sales_nomor) await kabari(db, null, { nomor: l.sales_nomor, kartu: [kartuLap] }, `${res.kartu.replace('LAPORAN KONSINYASI DICATAT', `LAPORAN KONSINYASI dari ${oleh}`)}`, ctx);
       if (res.retur) {
         const r = await kabari(db, null, { peran: ['DRIVER', 'OPERATOR'], kartu: [{ jenis: kartuLib.JENIS.RETUR, id: res.retur.id }] }, konsLib.formatKartuRetur(res.retur, { judul: `↩️ *RETUR RUSAK* perlu diambil dari toko (laporan ${l.no_lap})`, petunjuk: konsLib.PETUNJUK_RETUR }), ctx);
         if (!r.length) res.peringatan = 'Belum ada driver/operator terdaftar yang bisa dikabari soal retur.';
       }
-      await kabari(db, null, { peran: 'OPERATOR', kecuali: [l.sales_nomor].filter(Boolean), kartu: [kartuLap] }, `📊 Laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${konsLib.labelPeriode(l.periode)}) dicatat ${oleh}.${res.invoice ? ` Invoice ${res.invoice.no_inv} ${rupiahSingkat(res.invoice.subtotal)}.` : ' Tidak ada yang terjual.'}`, ctx);
-      if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
-      if (res.invoice) sinkronTagihan();
+      const keu = [];
+      for (const iv of res.potongan) keu.push(`• ${iv.no_inv}: dipotong retur ${rupiahSingkat(iv.retur)} → tagihan ${rupiahSingkat(iv.tagihan)}`);
+      for (const iv of res.siap_tukar_faktur) keu.push(`• ${iv.no_inv}: titipan habis, siap tukar faktur (${rupiahSingkat(iv.tagihan)})`);
+      if (keu.length) {
+        const kartuInv = [...res.potongan.map((iv) => ({ jenis: kartuLib.JENIS.INVOICE, id: iv.invoice_id })), ...res.siap_tukar_faktur.map((iv) => ({ jenis: kartuLib.JENIS.INVOICE, id: iv.id }))];
+        await kabari(db, null, { peran: 'KEUANGAN', kartu: [kartuLap, ...kartuInv] }, `📊 Laporan konsinyasi ${l.no_lap} (${l.toko_nama}) dari ${oleh}:\n${keu.join('\n')}`, ctx);
+      }
+      await kabari(db, null, { peran: 'OPERATOR', kecuali: [l.sales_nomor].filter(Boolean), kartu: [kartuLap] }, `📊 Laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${konsLib.labelPeriode(l.periode)}) dicatat ${oleh}: terjual ${l.items.reduce((a, it) => a + it.terjual, 0)}, rusak ${l.items.reduce((a, it) => a + it.rusak, 0)}.`, ctx);
+      if (res.potongan.length) sinkronTagihan();
       sinkronKonsinyasi();
       return res;
     }),
@@ -1809,11 +1797,12 @@ function buatEksekutorErp(deps = {}) {
       const res = konsLib.batalkanLaporan(db, args.no, args.alasan, ctxPesanan(ctx));
       if (!res.ok) return res;
       const l = res.laporan;
-      const teks = `🗑️ Laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${konsLib.labelPeriode(l.periode)}) dibatalkan ${namaPengirim(ctx)}${args.alasan ? `: ${args.alasan}` : ''}.${res.invoice_dibatalkan ? ` Invoice ${res.invoice_dibatalkan.no_inv} ikut batal.` : ''}`;
+      const pulih = res.invoice.length ? ` Potongan retur dibatalkan, tagihan kembali: ${res.invoice.map((iv) => `${iv.no_inv} ${rupiahSingkat(iv.tagihan)}`).join(', ')}.` : '';
+      const teks = `🗑️ Laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${konsLib.labelPeriode(l.periode)}) dibatalkan ${namaPengirim(ctx)}${args.alasan ? `: ${args.alasan}` : ''}.${pulih}`;
       const kartu = [{ jenis: kartuLib.JENIS.LAPORAN, id: l.id }];
       if (l.sales_nomor) await kabari(db, null, { nomor: l.sales_nomor, kartu }, `${teks} Kalau perlu, lapor ulang angkanya.`, ctx);
       await kabari(db, null, { peran: ['KEUANGAN', 'OPERATOR'], kecuali: [l.sales_nomor].filter(Boolean), kartu }, teks, ctx);
-      if (res.invoice_dibatalkan) sinkronTagihan();
+      if (res.invoice.length) sinkronTagihan();
       sinkronKonsinyasi();
       return res;
     }),
@@ -1834,7 +1823,8 @@ function buatEksekutorErp(deps = {}) {
       }
       if (!punyaPeran(peran, 'OPERATOR', 'KEUANGAN', 'DRIVER', 'PRODUKSI') || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
       const rows = konsLib.daftarTitipan(db, filter, ref);
-      return { ok: true, jumlah: rows.length, kartu: konsLib.formatTitipan(rows, { periode: filter.periode, tampilSales: !filter.sales_nomor }) };
+      const siapTf = konsLib.siapTukarFaktur(db, { toko_id: filter.toko_id, sales_nomor: filter.sales_nomor });
+      return { ok: true, jumlah: rows.length, kartu: konsLib.formatTitipan(rows, { periode: filter.periode, tampilSales: !filter.sales_nomor, siapTf }) };
     }),
 
     catat_retur: jaga('catat_retur', async (args, ctx) => {
@@ -1854,7 +1844,13 @@ function buatEksekutorErp(deps = {}) {
         const terkirim = await kabari(db, null, { peran: ['DRIVER', 'OPERATOR'], kartu }, konsLib.formatKartuRetur(r, { judul: `↩️ *RETUR dari ${oleh}*, perlu diambil dari toko`, petunjuk: konsLib.PETUNJUK_RETUR }), ctx);
         if (!terkirim.length) res.peringatan = 'Belum ada driver/operator terdaftar yang bisa dikabari untuk mengambil returnya.';
       }
-      if (r.sales_nomor) await kabari(db, null, { nomor: r.sales_nomor, kartu }, `↩️ Retur ${r.no_retur} dari ${r.toko_nama} dicatat ${oleh}: ${r.items.map((it) => `${it.produk} ${it.qty} (${konsLib.LABEL_KONDISI[it.kondisi]})`).join(', ')}.`, ctx);
+      const potong = res.invoice.map((iv) => `${iv.no_inv} → tagihan ${rupiahSingkat(iv.tagihan)}`).join(', ');
+      if (r.sales_nomor) await kabari(db, null, { nomor: r.sales_nomor, kartu }, `↩️ Retur ${r.no_retur} dari ${r.toko_nama} dicatat ${oleh}: ${r.items.map((it) => `${it.produk} ${it.qty} (${konsLib.LABEL_KONDISI[it.kondisi]})`).join(', ')}.${potong ? ` Invoice dipotong: ${potong}.` : ''}`, ctx);
+      if (res.invoice.length) {
+        const kartuInv = res.invoice.map((iv) => ({ jenis: kartuLib.JENIS.INVOICE, id: iv.invoice_id }));
+        await kabari(db, null, { peran: 'KEUANGAN', kartu: [...kartu, ...kartuInv] }, `↩️ Retur ${r.no_retur} (${r.toko_nama}) memotong invoice:\n${res.invoice.map((iv) => `• ${iv.no_inv} −${rupiahSingkat(r.potongan.find((p) => p.invoice_id === iv.invoice_id)?.nilai || 0)} → tagihan ${rupiahSingkat(iv.tagihan)}${iv.kwitansi_batal.length ? ` (kwitansi ${iv.kwitansi_batal.join(', ')} dibatalkan)` : ''}`).join('\n')}`, ctx);
+        sinkronTagihan();
+      }
       sinkronKonsinyasi();
       return res;
     }),
@@ -1878,7 +1874,12 @@ function buatEksekutorErp(deps = {}) {
       const res = konsLib.batalkanRetur(db, args.no_retur, args.alasan, ctxPesanan(ctx));
       if (!res.ok) return res;
       const r = res.retur;
-      await kabari(db, null, { peran: ['DRIVER', 'OPERATOR'], kartu: [{ jenis: kartuLib.JENIS.RETUR, id: r.id }] }, `🗑️ Retur ${r.no_retur} (${r.toko_nama}) dibatalkan ${namaPengirim(ctx)}${args.alasan ? `: ${args.alasan}` : ''}. Tidak perlu diambil.`, ctx);
+      const teks = `🗑️ Retur ${r.no_retur} (${r.toko_nama}) dibatalkan ${namaPengirim(ctx)}${args.alasan ? `: ${args.alasan}` : ''}.`;
+      await kabari(db, null, { peran: ['DRIVER', 'OPERATOR'], kartu: [{ jenis: kartuLib.JENIS.RETUR, id: r.id }] }, `${teks} Tidak perlu diambil.`, ctx);
+      if (res.invoice.length) {
+        await kabari(db, null, { peran: 'KEUANGAN', kartu: [{ jenis: kartuLib.JENIS.RETUR, id: r.id }] }, `${teks} Tagihan kembali: ${res.invoice.map((iv) => `${iv.no_inv} ${rupiahSingkat(iv.tagihan)}`).join(', ')}.`, ctx);
+        sinkronTagihan();
+      }
       sinkronKonsinyasi();
       return res;
     }),

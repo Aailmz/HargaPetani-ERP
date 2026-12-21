@@ -25,7 +25,6 @@ function lengkapiInvoice(db, row) {
   const toko = getTokoById(db, row.toko_id);
   const p = row.pesanan_id ? db.prepare('SELECT no_po, sales_nomor, sales_nama FROM pesanan WHERE id = ?').get(row.pesanan_id) : null;
   const pg = row.pengiriman_id ? db.prepare('SELECT no_sj, tanggal FROM pengiriman WHERE id = ?').get(row.pengiriman_id) : null;
-  const lap = row.laporan_id ? db.prepare('SELECT no_lap, periode FROM konsinyasi_laporan WHERE id = ?').get(row.laporan_id) : null;
   return {
     ...row,
     toko_nama: toko?.nama || '?',
@@ -35,8 +34,10 @@ function lengkapiInvoice(db, row) {
     sales_nama: row.sales_nama || p?.sales_nama || null,
     no_sj: pg?.no_sj || null,
     tanggal_kirim: pg?.tanggal || null,
-    no_lap: lap?.no_lap || null,
-    periode: lap?.periode || null,
+    retur: row.retur || 0,
+    tagihan: row.subtotal - (row.retur || 0),
+    // konsinyasi: sisa titipan dari DO invoice ini (tukar faktur setelah habis)
+    titipan_sisa: row.jenis === 'KONSINYASI' && row.pengiriman_id ? require('./konsinyasi').sisaTitipanDo(db, row.pengiriman_id) : null,
   };
 }
 
@@ -49,11 +50,6 @@ function getInvoice(db, input) {
   if (!row) {
     row = db
       .prepare("SELECT iv.* FROM invoice iv JOIN pengiriman pg ON pg.id = iv.pengiriman_id WHERE pg.no_sj = ? AND iv.status = 'TERBIT' ORDER BY iv.id DESC LIMIT 1")
-      .get(no);
-  }
-  if (!row) {
-    row = db
-      .prepare("SELECT iv.* FROM invoice iv JOIN konsinyasi_laporan l ON l.id = iv.laporan_id WHERE l.no_lap = ? ORDER BY (iv.status = 'TERBIT') DESC, iv.id DESC LIMIT 1")
       .get(no);
   }
   if (!row) {
@@ -73,8 +69,11 @@ function formatKartuInvoice(iv, opts = {}) {
   if (opts.judul) lines.push(opts.judul);
   lines.push(`🧾 *${iv.no_inv}* · ${iv.status === 'DIBATALKAN' ? 'Dibatalkan' : LABEL_TUKAR_FAKTUR[iv.tukar_faktur]}`);
   lines.push(`Toko: *${iv.toko_nama}*${iv.no_po ? ` · PO ${iv.no_po}` : ''}${iv.sales_nama ? ` · Sales: ${iv.sales_nama}` : ''}`);
-  if (iv.jenis === 'KONSINYASI') lines.push(`Konsinyasi ${labelPeriode(iv.periode)}${iv.no_lap ? ` · laporan ${iv.no_lap}` : ''}`);
   lines.push(`Tanggal: ${tglDMY(iv.tanggal)}${iv.no_sj ? ` · ${iv.no_sj}` : ''} · Total: *${rupiah(iv.subtotal)}*`);
+  if (iv.retur) lines.push(`Dipotong retur ${rupiah(iv.retur)} → tagihan *${rupiah(iv.tagihan)}*`);
+  if (iv.jenis === 'KONSINYASI' && iv.titipan_sisa != null) {
+    lines.push(iv.titipan_sisa > 0 ? `Konsinyasi · titipan sisa ${iv.titipan_sisa} botol (tukar faktur setelah habis)` : 'Konsinyasi · titipan sudah habis, siap tukar faktur');
+  }
   if (iv.tukar_faktur !== TF.BELUM && iv.tf_tanggal) {
     lines.push(`Tukar faktur ${tglDMY(iv.tf_tanggal)}${iv.tf_diajukan_nama ? ` oleh ${iv.tf_diajukan_nama}` : ''}${iv.tf_dikonfirmasi_nama ? ` · dikonfirmasi ${iv.tf_dikonfirmasi_nama}` : ''}`);
   }
@@ -100,6 +99,7 @@ function ajukanTukarFaktur(db, nomorList, args = {}, ctx = {}) {
   const operator = punyaPeran(ctx.peran || [], 'OPERATOR');
   const nomorPengirim = normalNomor(ctx.pengirimJid);
   const nama = ctx.pengirimNama || nomorPengirim || 'user';
+  const catatan = [];
   let tanggal = hariIniWIB(ctx.refDate || new Date());
   if (args.tanggal) {
     tanggal = parseTanggalIndo(args.tanggal, ctx.refDate || new Date());
@@ -121,7 +121,10 @@ function ajukanTukarFaktur(db, nomorList, args = {}, ctx = {}) {
       else if (iv.status !== 'TERBIT') gagal.push({ no: iv.no_inv, alasan: 'invoice sudah dibatalkan' });
       else if (!operator && iv.sales_nomor !== nomorPengirim) gagal.push({ no: iv.no_inv, alasan: 'bukan invoice dari PO milikmu' });
       else if (iv.tukar_faktur !== TF.BELUM) gagal.push({ no: iv.no_inv, alasan: LABEL_TUKAR_FAKTUR[iv.tukar_faktur] });
+      // konsinyasi: tukar faktur setelah titipan DO-nya habis; operator boleh memaksa
+      else if (iv.titipan_sisa > 0 && !operator) gagal.push({ no: iv.no_inv, alasan: `konsinyasi, titipan ${iv.no_sj} masih ${iv.titipan_sisa} botol. Laporkan dulu penjualan/rusaknya sampai habis` });
       else {
+        if (iv.titipan_sisa > 0) catatan.push(`${iv.no_inv}: titipan masih ${iv.titipan_sisa} botol`);
         upd.run(tanggal, nomorPengirim, nama, args.catatan || null, (args.foto || []).join('\n') || null, iv.id);
         if (iv.pesanan_id) catatEvent(db, iv.pesanan_id, { aksi: 'TUKAR_FAKTUR_DIAJUKAN', ctx, catatan: `${iv.no_inv}, tanggal ${tglDMY(tanggal)}` });
         logPerubahan(db, { oleh: nama, aksi: 'AJUKAN_TUKAR_FAKTUR', tabel: 'invoice', rec_id: iv.id, sebelum: { tukar_faktur: iv.tukar_faktur }, sesudah: { tukar_faktur: TF.DIAJUKAN, tf_tanggal: tanggal } });
@@ -130,11 +133,12 @@ function ajukanTukarFaktur(db, nomorList, args = {}, ctx = {}) {
     }
   })();
   if (!berhasil.length) return { ok: false, gagal, pesan: `Tukar faktur belum bisa dicatat: ${gagal.map((g) => `${g.no} (${g.alasan})`).join('; ')}.` };
-  const total = berhasil.reduce((a, iv) => a + iv.subtotal, 0);
+  const total = berhasil.reduce((a, iv) => a + iv.tagihan, 0);
   const kartu = [
     `📨 *TUKAR FAKTUR DIAJUKAN* · ${berhasil.length} invoice · ${rupiah(total)}`,
-    ...berhasil.map((iv, i) => `${i + 1}. ${iv.no_inv} · ${iv.toko_nama} · ${rupiah(iv.subtotal)}`),
+    ...berhasil.map((iv, i) => `${i + 1}. ${iv.no_inv} · ${iv.toko_nama} · ${rupiah(iv.tagihan)}${iv.retur ? ` (setelah retur ${rupiah(iv.retur)})` : ''}`),
     `Tanggal tukar faktur: ${tglDMY(tanggal)} · menunggu konfirmasi keuangan`,
+    ...(catatan.length ? [`⚠️ Diajukan operator walau titipan belum habis: ${catatan.join('; ')}`] : []),
     ...(gagal.length ? [`Tidak diproses: ${gagal.map((g) => `${g.no} (${g.alasan})`).join('; ')}`] : []),
   ].join('\n');
   return { ok: true, invoice: berhasil, gagal, tanggal, total, kartu };
@@ -174,7 +178,7 @@ function konfirmasiTukarFaktur(db, nomorList, args = {}, ctx = {}) {
   const judul = setuju ? '✅ *TUKAR FAKTUR DIKONFIRMASI*' : `↩️ *TUKAR FAKTUR DIKEMBALIKAN*${args.alasan ? `: ${args.alasan}` : ''}`;
   const kartu = [
     `${judul} · ${berhasil.length} invoice`,
-    ...berhasil.map((iv, i) => `${i + 1}. ${iv.no_inv} · ${iv.toko_nama} · ${rupiah(iv.subtotal)}`),
+    ...berhasil.map((iv, i) => `${i + 1}. ${iv.no_inv} · ${iv.toko_nama} · ${rupiah(iv.tagihan)}`),
     ...(gagal.length ? [`Tidak diproses: ${gagal.map((g) => `${g.no} (${g.alasan})`).join('; ')}`] : []),
   ].join('\n');
   return { ok: true, setuju, alasan: args.alasan || null, invoice: berhasil, gagal, kartu };
@@ -203,7 +207,8 @@ function daftarInvoice(db, filter = {}) {
 }
 
 function barisInvoice(iv) {
-  return `${iv.no_inv} · ${iv.toko_nama} · ${tglDMY(iv.tanggal)} · ${rupiah(iv.subtotal)} · ${LABEL_TUKAR_FAKTUR[iv.tukar_faktur]}${iv.sales_nama ? ` · ${iv.sales_nama}` : ''}`;
+  const kons = iv.jenis === 'KONSINYASI' && iv.titipan_sisa != null ? ` · konsinyasi, ${iv.titipan_sisa > 0 ? `titipan sisa ${iv.titipan_sisa}` : 'titipan habis'}` : '';
+  return `${iv.no_inv} · ${iv.toko_nama} · ${tglDMY(iv.tanggal)} · ${rupiah(iv.tagihan)}${iv.retur ? ` (retur ${rupiah(iv.retur)})` : ''} · ${LABEL_TUKAR_FAKTUR[iv.tukar_faktur]}${kons}${iv.sales_nama ? ` · ${iv.sales_nama}` : ''}`;
 }
 
 module.exports = {

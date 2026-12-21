@@ -15,7 +15,7 @@ const qrcode = require('qrcode-terminal');
 const fs = require('fs');
 const path = require('path');
 
-const { tandaiPesanDiproses, simpanChatHistory, getChatHistory, bersihkanBerkalaan } = require('./db');
+const { tandaiPesanDiproses, simpanChatHistory, getChatHistory, bersihkanBerkalaan, DATA_DIR } = require('./db');
 const dump = require('./dump');
 const agent = require('./agent');
 const media = require('./media');
@@ -107,6 +107,42 @@ async function namaGrup(jid) {
   } catch {
     return c?.nama || null;
   }
+}
+
+// ========== DAFTAR GRUP ==========
+
+const FILE_GRUP = path.join(DATA_DIR, 'grup.json');
+const daftarGrup = new Map(); // id -> { id, nama, anggota }
+
+function tulisDaftarGrup() {
+  const grup = [...daftarGrup.values()].sort((a, b) => a.nama.localeCompare(b.nama));
+  fs.writeFileSync(FILE_GRUP, JSON.stringify({ diperbarui: new Date().toISOString(), jumlah: grup.length, grup }, null, 2));
+  return grup;
+}
+
+/** Gabungkan metadata grup dari Baileys ke daftar (tanpa meminta ulang ke WhatsApp). */
+function catatGrup(list = []) {
+  let berubah = false;
+  for (const g of list) {
+    if (!g?.id) continue;
+    const lama = daftarGrup.get(g.id) || { id: g.id, nama: '', anggota: 0 };
+    const baru = { ...lama, nama: g.subject ?? lama.nama, anggota: g.participants ? g.participants.length : lama.anggota };
+    if (baru.nama !== lama.nama || baru.anggota !== lama.anggota || !daftarGrup.has(g.id)) berubah = true;
+    daftarGrup.set(g.id, baru);
+    if (baru.nama) cacheGrup.set(g.id, { nama: baru.nama, waktu: Date.now() });
+  }
+  return berubah;
+}
+
+/** Ambil semua grup yang diikuti bot, simpan ke data/grup.json (ID, nama, jumlah anggota), dan tampilkan di log. */
+async function simpanDaftarGrup() {
+  const semua = await sock.groupFetchAllParticipating();
+  daftarGrup.clear();
+  catatGrup(Object.values(semua));
+  const grup = tulisDaftarGrup();
+  console.log(`\n👥 Bot ada di ${grup.length} grup (disimpan ke ${FILE_GRUP}):`);
+  for (const g of grup) console.log(`   ${g.id}  ${g.nama} (${g.anggota} anggota)`);
+  return grup;
 }
 
 async function grupDiabaikan(chatJid) {
@@ -786,8 +822,21 @@ async function startBot() {
       console.log(`Grup diabaikan: ${[...GRUP_DIABAIKAN].join(', ') || '(tidak ada)'}\n`);
       // siapkan tab Sheets sekarang (buat/rapikan/isi ulang bila perlu), tanpa menunggu dump pertama
       Promise.resolve(sync.siapkanSheetsAwal()).catch((err) => console.error('❌ Persiapan Sheets gagal:', err.message));
+      simpanDaftarGrup().catch((err) => console.error('❌ Ambil daftar grup gagal:', err.message));
     }
   });
+
+  // bot diundang ke grup baru atau grup diganti namanya: perbarui data/grup.json (tanpa meminta ulang ke WhatsApp,
+  // karena groupFetchAllParticipating sendiri memicu groups.update)
+  const perbaruiGrup = (list) => {
+    try {
+      if (catatGrup(list)) tulisDaftarGrup();
+    } catch (err) {
+      console.error('❌ Perbarui daftar grup gagal:', err.message);
+    }
+  };
+  sock.ev.on('groups.upsert', perbaruiGrup);
+  sock.ev.on('groups.update', perbaruiGrup);
 
   sock.ev.on('messages.upsert', ({ messages, type }) => {
     if (type !== 'notify') return;

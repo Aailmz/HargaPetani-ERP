@@ -31,6 +31,7 @@ Semua ada di folder `data/` (di-gitignore, backup folder ini saja):
 | `data/files/DUMP-0042.jpg` | File asli. Banyak file dalam satu dump: `DUMP-0042-1.jpg`, `-2`, ... |
 | `data/exports/` | Hasil rekap |
 | `data/tmp/` | File sementara (otomatis dibersihkan) |
+| `data/grup.json` | Semua grup WhatsApp yang diikuti bot: ID (`...@g.us`), nama, jumlah anggota. Diperbarui tiap bot tersambung dan saat bot masuk grup baru atau nama grup berubah; daftarnya juga tampil di log saat start |
 
 Isi DB berupa teks. Gambar dibaca model vision (deskripsi + OCR), PDF diambil teksnya, Excel diubah jadi tabel teks. Voice note diterima dan disimpan, transkripsi belum ada.
 

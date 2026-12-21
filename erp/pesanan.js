@@ -50,6 +50,7 @@ const LABEL_AKSI = {
   PEMBAYARAN_DIBATALKAN: 'pembayaran dibatalkan',
   LUNAS: 'invoice lunas',
   KWITANSI_DIBUAT: 'kwitansi dibuat',
+  JADI_TITIPAN: 'jadi titipan konsinyasi',
 };
 
 const LABEL_TUKAR_FAKTUR = { BELUM: 'belum tukar faktur', DIAJUKAN: 'tukar faktur menunggu konfirmasi keuangan', DIKONFIRMASI: 'sudah tukar faktur' };
@@ -107,7 +108,7 @@ function getItems(db, pesananId) {
 function getDokumen(db, pesananId) {
   return db
     .prepare(`
-      SELECT pg.id, pg.no_sj, pg.tanggal, pg.status_kirim, pg.driver_nama, pg.driver_nomor, pg.tanggal_terima,
+      SELECT pg.id, pg.no_sj, pg.tanggal, pg.status_kirim, pg.driver_nama, pg.driver_nomor, pg.tanggal_terima, pg.konsinyasi,
              iv.id AS invoice_id, iv.no_inv, iv.tukar_faktur, iv.subtotal AS invoice_total
       FROM pengiriman pg
       LEFT JOIN invoice iv ON iv.pengiriman_id = pg.id AND iv.status = 'TERBIT'
@@ -224,7 +225,7 @@ function formatKartuPesanan(p, opts = {}) {
 
 function barisDokumen(d) {
   if (d.status_kirim === 'DITERIMA') {
-    const inv = d.no_inv ? ` · invoice ${d.no_inv} (${LABEL_TUKAR_FAKTUR[d.tukar_faktur] || d.tukar_faktur})` : ' · tanpa invoice';
+    const inv = d.no_inv ? ` · invoice ${d.no_inv} (${LABEL_TUKAR_FAKTUR[d.tukar_faktur] || d.tukar_faktur})` : d.konsinyasi ? ' · titipan konsinyasi (ditagih dari laporan penjualan)' : ' · tanpa invoice';
     return `✅ ${d.no_sj} diterima ${tglDMY(d.tanggal_terima)}${inv}`;
   }
   if (d.status_kirim === 'DIKIRIM') return `🚚 ${d.no_sj} dalam perjalanan${d.driver_nama ? ` (driver ${d.driver_nama})` : ''}`;

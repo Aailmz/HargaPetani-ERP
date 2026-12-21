@@ -1,6 +1,7 @@
 // Definisi tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js.
 // Akses per peran (tahap 0), alur PO dengan approval operator (tahap 1), stok vs PO dan produksi (tahap 2),
-// surat jalan / barang diterima / invoice / tukar faktur (tahap 3), pembayaran / kwitansi / pengingat / mutasi bank (tahap 4).
+// surat jalan / barang diterima / invoice / tukar faktur (tahap 3), pembayaran / kwitansi / pengingat / mutasi bank (tahap 4),
+// konsinyasi (titipan, laporan penjualan bulanan, invoice dari yang terjual) dan retur (tahap 5).
 
 const { susunDraft, ubahDraft, hapusDraft } = require('./po');
 const kirimLib = require('./pengiriman');
@@ -9,6 +10,8 @@ const bayarLib = require('./pembayaran');
 const kwitansiLib = require('./kwitansi');
 const bankLib = require('./bank');
 const pengingatLib = require('./pengingat');
+const konsLib = require('./konsinyasi');
+const kartuLib = require('./kartu');
 const { hitungStok } = require('./stok');
 const { rekapPengiriman } = require('./laporan');
 const { cocokkanToko, cocokkanProduk, cariKandidatMaster } = require('./match');
@@ -54,6 +57,13 @@ const AKSES_TOOL = {
   daftar_mutasi_bank: ['KEUANGAN', 'OPERATOR'],
   abaikan_mutasi_bank: ['KEUANGAN', 'OPERATOR'],
   kirim_pengingat_tagihan: ['KEUANGAN', 'OPERATOR'],
+  lapor_konsinyasi: ['SALES', 'OPERATOR', 'KEUANGAN'],
+  batalkan_laporan_konsinyasi: ['OPERATOR', 'KEUANGAN'],
+  titipan_konsinyasi: SEMUA_PERAN,
+  catat_retur: ['SALES', 'OPERATOR', 'DRIVER', 'KEUANGAN'],
+  terima_retur: ['DRIVER', 'OPERATOR', 'PRODUKSI'],
+  batalkan_retur: ['SALES', 'OPERATOR', 'DRIVER', 'KEUANGAN'],
+  daftar_retur: SEMUA_PERAN,
   atur_pengguna: ['OPERATOR'],
   daftar_pengguna: ['OPERATOR'],
   lapor_produksi: ['PRODUKSI', 'OPERATOR'],
@@ -311,7 +321,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'kirim_ulang_dokumen',
-      description: 'Kirim ulang PDF surat jalan dan invoice (kalau sudah terbit) dari nomor DO, nomor invoice, atau nomor PO.',
+      description: 'Kirim ulang PDF surat jalan dan invoice (kalau sudah terbit) dari nomor DO, nomor invoice (termasuk invoice konsinyasi), nomor laporan konsinyasi, atau nomor PO.',
       parameters: {
         type: 'object',
         properties: {
@@ -648,8 +658,147 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'kirim_pengingat_tagihan',
-      description: 'Pengingat tagihan rutin (otomatis tiap Senin pagi). pratinjau=true: tampilkan isinya ke pengirim saja; false: kirim sekarang ke semua sales & keuangan.',
-      parameters: { type: 'object', properties: { pratinjau: { type: 'boolean', description: 'Default true' } } },
+      description:
+        'Pengingat rutin. jenis TAGIHAN (otomatis tiap Senin pagi: invoice belum lunas) atau KONSINYASI (otomatis tanggal 1: toko konsinyasi yang belum lapor penjualan bulan lalu). pratinjau=true: tampilkan isinya ke pengirim saja; false: kirim sekarang.',
+      parameters: {
+        type: 'object',
+        properties: {
+          jenis: { type: 'string', enum: ['TAGIHAN', 'KONSINYASI'], description: 'Default TAGIHAN' },
+          pratinjau: { type: 'boolean', description: 'Default true' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'lapor_konsinyasi',
+      description:
+        'Laporan penjualan toko KONSINYASI untuk satu periode (biasanya bulanan): per produk terjual berapa, rusak berapa, atau sisa di rak berapa. Yang terjual langsung dibuatkan invoice (harga dari DO titipan), yang rusak jadi retur. Produk yang tidak disebut dianggap tidak berubah.',
+      parameters: {
+        type: 'object',
+        properties: {
+          toko: { type: 'string' },
+          periode: { type: 'string', description: 'Bulan penjualan, contoh "november 2026", "2026-11", "bulan lalu". Kosong: sampai tanggal 10 = bulan lalu, sesudahnya bulan ini.' },
+          item: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                produk: { type: 'string' },
+                terjual: { type: 'integer', description: 'Botol terjual. Boleh dikosongkan kalau sisa disebut.' },
+                sisa: { type: 'integer', description: 'Hitungan sisa di rak/gudang toko. "Habis semua" = 0.' },
+                rusak: { type: 'integer', description: 'Botol rusak/kedaluwarsa (diretur). Default 0.' },
+              },
+              required: ['produk'],
+            },
+          },
+          tambahan: { type: 'boolean', description: 'true hanya kalau user bilang ini penjualan tambahan di luar laporan periode yang sama yang sudah ada' },
+          catatan: { type: 'string' },
+        },
+        required: ['toko', 'item'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'batalkan_laporan_konsinyasi',
+      description: 'Batalkan laporan konsinyasi yang salah (invoice-nya ikut batal, retur rusak yang belum sampai gudang ikut batal). Hanya setelah user jelas minta batal.',
+      parameters: {
+        type: 'object',
+        properties: {
+          no: { type: 'string', description: 'Nomor laporan (KNS/...) atau nomor invoice konsinyasinya' },
+          alasan: { type: 'string' },
+        },
+        required: ['no'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'titipan_konsinyasi',
+      description: 'Sisa barang titipan di toko konsinyasi (per produk, nilai, umur titipan, laporan terakhir). Dengan periode: siapa yang sudah/belum lapor penjualan bulan itu.',
+      parameters: {
+        type: 'object',
+        properties: {
+          toko: { type: 'string', description: 'Opsional, satu toko' },
+          periode: { type: 'string', description: 'Opsional, contoh "november" atau "bulan lalu"' },
+          milik_saya: { type: 'boolean' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'catat_retur',
+      description:
+        'Catat barang titipan konsinyasi yang ditarik dari toko (rusak, kedaluwarsa, atau ditarik karena tidak laku). Barang rusak dari laporan penjualan sudah otomatis jadi retur, jangan dicatat dua kali.',
+      parameters: {
+        type: 'object',
+        properties: {
+          toko: { type: 'string' },
+          item: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                produk: { type: 'string' },
+                qty: { type: 'integer' },
+                kondisi: { type: 'string', enum: ['RUSAK', 'LAYAK'], description: 'LAYAK = masih bisa dijual lagi (masuk stok gudang). Default RUSAK.' },
+              },
+              required: ['produk', 'qty'],
+            },
+          },
+          alasan: { type: 'string' },
+          gudang: { type: 'string', description: 'Opsional, gudang tujuan (KODAU/DEPOK). Default gudang asal titipan.' },
+          sudah_di_gudang: { type: 'boolean', description: 'true kalau barangnya sudah sampai gudang (driver/operator/produksi)' },
+        },
+        required: ['toko', 'item'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'terima_retur',
+      description: 'Barang retur sudah sampai gudang (biasanya balasan kartu retur). Barang layak masuk stok gudang lagi.',
+      parameters: {
+        type: 'object',
+        properties: {
+          no_retur: { type: 'string', description: 'Nomor retur RTR/..., dari blok KARTU YANG DIBALAS kalau membalas kartu' },
+          gudang: { type: 'string', description: 'Opsional, kalau beda dari gudang di kartu' },
+        },
+        required: ['no_retur'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'batalkan_retur',
+      description: 'Batalkan retur yang salah catat (belum sampai gudang). Hanya setelah user jelas minta batal.',
+      parameters: {
+        type: 'object',
+        properties: { no_retur: { type: 'string' }, alasan: { type: 'string' } },
+        required: ['no_retur'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_retur',
+      description: 'Daftar retur (default yang belum dibatalkan). status DICATAT = belum sampai gudang.',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: { type: 'string', enum: ['DICATAT', 'DITERIMA', 'DIBATALKAN', 'SEMUA'] },
+          toko: { type: 'string' },
+        },
+      },
     },
   },
   {
@@ -820,8 +969,16 @@ function buatEksekutorErp(deps = {}) {
     }
     const ref = { pengirimanId: tujuan.pengirimanId, invoiceId: tujuan.invoiceId, pembayaranId: tujuan.pembayaranId };
     const ids = [...new Set((tujuan.pesananIds || [pesanan?.id]).filter(Boolean))];
+    // dokumen tanpa PO (retur, laporan konsinyasi, invoice konsinyasi) diingat di kartu_pesan
+    const refsKartu = [
+      ...(tujuan.kartu || []),
+      tujuan.invoiceId ? { jenis: kartuLib.JENIS.INVOICE, id: tujuan.invoiceId } : null,
+      tujuan.pembayaranId ? { jenis: kartuLib.JENIS.PEMBAYARAN, id: tujuan.pembayaranId } : null,
+    ].filter(Boolean);
     const ingat = (jid, pesanId) => {
-      if (pesanId) for (const id of ids) catatPesanPesanan(db, id, jid, [pesanId], ref);
+      if (!pesanId) return;
+      for (const id of ids) catatPesanPesanan(db, id, jid, [pesanId], ref);
+      kartuLib.catatKartu(db, jid, pesanId, refsKartu);
     };
     for (const r of hasil) {
       ingat(r.jid, r.pesanId);
@@ -842,6 +999,18 @@ function buatEksekutorErp(deps = {}) {
     }
     try {
       require('./sheets-tagihan').jadwalkanSinkronTagihan(getDb());
+    } catch {
+      /* opsional */
+    }
+  };
+
+  const sinkronKonsinyasi = () => {
+    if (typeof deps.onKonsinyasiBerubah === 'function') {
+      deps.onKonsinyasiBerubah();
+      return;
+    }
+    try {
+      require('./sheets-konsinyasi').jadwalkanSinkronKonsinyasi(getDb());
     } catch {
       /* opsional */
     }
@@ -1163,13 +1332,18 @@ function buatEksekutorErp(deps = {}) {
           await kabari(db, p, { nomor: p.sales_nomor, file: res.pdf_inv, ...ref }, `${kartuInv}${selisih ? `\n⚠️${selisih}` : ''}\nSetelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).`, ctx);
         }
       }
-      const teksOp = `✅ ${pg.no_sj} (${pg.toko_nama}) diterima toko, dilaporkan ${oleh}.${iv ? ` Invoice ${iv.no_inv} ${rupiahSingkat(iv.subtotal)}.` : ' Tidak ada barang yang diterima.'}${selisih}${sisa}`;
+      if (res.konsinyasi && p.sales_nomor) {
+        await kabari(db, p, { nomor: p.sales_nomor, ...ref }, `📦 ${pg.no_sj} (${pg.toko_nama}) diterima toko dan jadi *titipan konsinyasi* ${rupiahSingkat(pg.subtotal)}.${selisih ? ` ⚠️${selisih}` : ''}\nTiap awal bulan kabari ke sini penjualannya: per produk terjual berapa dan rusak berapa (atau sisa di rak). Yang terjual langsung dibuatkan invoice.`, ctx);
+      }
+      const hasilTeks = iv ? ` Invoice ${iv.no_inv} ${rupiahSingkat(iv.subtotal)}.` : res.konsinyasi ? ` Jadi titipan konsinyasi ${rupiahSingkat(pg.subtotal)}.` : ' Tidak ada barang yang diterima.';
+      const teksOp = `✅ ${pg.no_sj} (${pg.toko_nama}) diterima toko, dilaporkan ${oleh}.${hasilTeks}${selisih}${sisa}`;
       await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor].filter(Boolean), ...ref }, teksOp, ctx);
       if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
       if (iv) {
         sinkronKirim(pg, pg.items);
         sinkronTagihan();
       }
+      if (res.konsinyasi) sinkronKonsinyasi();
       if (res.pesanan) sinkronPesanan(res.pesanan);
       return res;
     }),
@@ -1400,11 +1574,16 @@ function buatEksekutorErp(deps = {}) {
 
     batalkan_pengiriman: jaga('batalkan_pengiriman', async (args, ctx) => {
       const db = getDb();
+      const ivKons = invoiceLib.getInvoice(db, args.no_inv);
+      if (ivKons?.jenis === 'KONSINYASI') {
+        return { ok: false, pesan: `${ivKons.no_inv} adalah invoice konsinyasi dari laporan ${ivKons.no_lap}. Yang dibatalkan laporannya (batalkan_laporan_konsinyasi), setelah dikonfirmasi user.` };
+      }
       const res = kirimLib.batalkanPengiriman(db, args.no_inv, args.alasan || '', ctx);
       if (!res.ok) return res;
       // baris Sheets hanya ada untuk pengiriman yang sudah punya nomor invoice
       if (res.pengiriman.no_inv) sinkronBatal(res.pengiriman);
       if (res.invoice_dibatalkan) sinkronTagihan();
+      if (res.pengiriman.konsinyasi) sinkronKonsinyasi();
       if (res.pengiriman.pesanan_id) {
         const p = pesananLib.getPesanan(db, res.pengiriman.pesanan_id);
         if (p) {
@@ -1423,6 +1602,12 @@ function buatEksekutorErp(deps = {}) {
 
     kirim_ulang_dokumen: jaga('kirim_ulang_dokumen', async (args, ctx) => {
       const db = getDb();
+      const ivKons = invoiceLib.getInvoice(db, args.no_inv);
+      if (ivKons?.jenis === 'KONSINYASI') {
+        const pdf = await konsLib.ambilPdfInvoiceKonsinyasi(db, ivKons.id, getDirDokumen());
+        if (ctx.kirimFile) await ctx.kirimFile(pdf);
+        return { ok: true, invoice: ivKons.no_inv, pdf_inv: pdf, pesan: `PDF invoice konsinyasi ${ivKons.no_inv} (${ivKons.toko_nama}).` };
+      }
       const res = await kirimLib.ambilDokumenPengiriman(db, args.no_inv, getDirDokumen());
       if (res.ok && ctx.kirimFile) {
         if (res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
@@ -1560,6 +1745,20 @@ function buatEksekutorErp(deps = {}) {
     kirim_pengingat_tagihan: jaga('kirim_pengingat_tagihan', async (args, ctx) => {
       const db = getDb();
       const ref = ctx.refDate || new Date();
+      if (args.jenis === 'KONSINYASI') {
+        if (args.pratinjau !== false) {
+          const { periode, pesan } = pengingatLib.susunPengingatKonsinyasi(db, ref);
+          return {
+            ok: true,
+            pratinjau: true,
+            periode: konsLib.labelPeriode(periode),
+            penerima: pesan.map((p) => `${p.peran.toLowerCase()} ${p.nomor} (${p.jumlah} toko)`),
+            contoh: pesan.find((p) => p.peran === 'OPERATOR')?.teks || pesan[0]?.teks || `Semua toko konsinyasi sudah lapor ${konsLib.labelPeriode(periode)}.`,
+          };
+        }
+        const r = await pengingatLib.kirimPengingatKonsinyasi(db, { refDate: ref, paksa: true, notif: getNotif() });
+        return { ok: true, terkirim: r.terkirim.length, pesan: `Pengingat konsinyasi terkirim ke ${r.terkirim.length} orang.` };
+      }
       if (args.pratinjau !== false) {
         const isi = pengingatLib.susunPengingat(db, ref);
         return {
@@ -1571,6 +1770,133 @@ function buatEksekutorErp(deps = {}) {
       }
       const r = await pengingatLib.kirimPengingatTagihan(db, { refDate: ref, paksa: true, notif: getNotif() });
       return { ok: true, terkirim: r.terkirim.length, pesan: `Pengingat terkirim ke ${r.terkirim.length} orang.` };
+    }),
+
+    lapor_konsinyasi: jaga('lapor_konsinyasi', async (args, ctx) => {
+      const db = getDb();
+      const t = cariTokoId(db, args.toko);
+      if (!t.ok) return t;
+      const foto = kirimLib.siapkanFotoBukti(ctx.lampiran, getDirDokumen(), 'KONSINYASI');
+      const res = await konsLib.laporKonsinyasi(db, { ...args, toko_id: t.id }, ctxPesanan(ctx), { dirDokumen: getDirDokumen(), skipPdf: ctx.skipPdf, foto: foto.paths });
+      if (!res.ok) return res;
+      foto.salin();
+      const l = res.laporan;
+      const oleh = namaPengirim(ctx);
+      const kartuLap = { jenis: kartuLib.JENIS.LAPORAN, id: l.id };
+      if (res.invoice) {
+        const iv = invoiceLib.getInvoice(db, res.invoice.id);
+        const kartuInv = invoiceLib.formatKartuInvoice(iv, { judul: `🧾 *INVOICE KONSINYASI TERBIT* (laporan penjualan dari ${oleh})` });
+        await kabari(db, null, { peran: 'KEUANGAN', file: res.pdf_inv, invoiceId: iv.id, kartu: [kartuLap] }, kartuInv, ctx);
+        if (iv.sales_nomor) {
+          await kabari(db, null, { nomor: iv.sales_nomor, file: res.pdf_inv, invoiceId: iv.id, kartu: [kartuLap] }, `${kartuInv}\nSetelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).`, ctx);
+        }
+      } else if (l.sales_nomor) {
+        await kabari(db, null, { nomor: l.sales_nomor, kartu: [kartuLap] }, res.kartu, ctx);
+      }
+      if (res.retur) {
+        const r = await kabari(db, null, { peran: ['DRIVER', 'OPERATOR'], kartu: [{ jenis: kartuLib.JENIS.RETUR, id: res.retur.id }] }, konsLib.formatKartuRetur(res.retur, { judul: `↩️ *RETUR RUSAK* perlu diambil dari toko (laporan ${l.no_lap})`, petunjuk: konsLib.PETUNJUK_RETUR }), ctx);
+        if (!r.length) res.peringatan = 'Belum ada driver/operator terdaftar yang bisa dikabari soal retur.';
+      }
+      await kabari(db, null, { peran: 'OPERATOR', kecuali: [l.sales_nomor].filter(Boolean), kartu: [kartuLap] }, `📊 Laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${konsLib.labelPeriode(l.periode)}) dicatat ${oleh}.${res.invoice ? ` Invoice ${res.invoice.no_inv} ${rupiahSingkat(res.invoice.subtotal)}.` : ' Tidak ada yang terjual.'}`, ctx);
+      if (ctx.kirimFile && res.pdf_inv) await ctx.kirimFile(res.pdf_inv);
+      if (res.invoice) sinkronTagihan();
+      sinkronKonsinyasi();
+      return res;
+    }),
+
+    batalkan_laporan_konsinyasi: jaga('batalkan_laporan_konsinyasi', async (args, ctx) => {
+      const db = getDb();
+      const res = konsLib.batalkanLaporan(db, args.no, args.alasan, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const l = res.laporan;
+      const teks = `🗑️ Laporan konsinyasi ${l.no_lap} (${l.toko_nama}, ${konsLib.labelPeriode(l.periode)}) dibatalkan ${namaPengirim(ctx)}${args.alasan ? `: ${args.alasan}` : ''}.${res.invoice_dibatalkan ? ` Invoice ${res.invoice_dibatalkan.no_inv} ikut batal.` : ''}`;
+      const kartu = [{ jenis: kartuLib.JENIS.LAPORAN, id: l.id }];
+      if (l.sales_nomor) await kabari(db, null, { nomor: l.sales_nomor, kartu }, `${teks} Kalau perlu, lapor ulang angkanya.`, ctx);
+      await kabari(db, null, { peran: ['KEUANGAN', 'OPERATOR'], kecuali: [l.sales_nomor].filter(Boolean), kartu }, teks, ctx);
+      if (res.invoice_dibatalkan) sinkronTagihan();
+      sinkronKonsinyasi();
+      return res;
+    }),
+
+    titipan_konsinyasi: jaga('titipan_konsinyasi', async (args, ctx) => {
+      const db = getDb();
+      const peran = peranDari(ctx);
+      const ref = ctx.refDate || new Date();
+      const filter = {};
+      if (args.toko) {
+        const t = cariTokoId(db, args.toko);
+        if (!t.ok) return t;
+        filter.toko_id = t.id;
+      }
+      if (args.periode) {
+        filter.periode = konsLib.parsePeriode(args.periode, ref);
+        if (!filter.periode) return { ok: false, pesan: `Periode "${args.periode}" tidak terbaca.` };
+      }
+      if (!punyaPeran(peran, 'OPERATOR', 'KEUANGAN', 'DRIVER', 'PRODUKSI') || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      const rows = konsLib.daftarTitipan(db, filter, ref);
+      return { ok: true, jumlah: rows.length, kartu: konsLib.formatTitipan(rows, { periode: filter.periode, tampilSales: !filter.sales_nomor }) };
+    }),
+
+    catat_retur: jaga('catat_retur', async (args, ctx) => {
+      const db = getDb();
+      const t = cariTokoId(db, args.toko);
+      if (!t.ok) return t;
+      const foto = kirimLib.siapkanFotoBukti(ctx.lampiran, getDirDokumen(), 'RETUR');
+      const res = konsLib.catatRetur(db, { ...args, toko_id: t.id }, ctxPesanan(ctx), { foto: foto.paths });
+      if (!res.ok) return res;
+      foto.salin();
+      const r = res.retur;
+      const kartu = [{ jenis: kartuLib.JENIS.RETUR, id: r.id }];
+      const oleh = namaPengirim(ctx);
+      if (res.langsung) {
+        await kabari(db, null, { peran: 'OPERATOR', kartu }, `↩️ Retur ${r.no_retur} (${r.toko_nama}) dicatat dan sudah diterima gudang ${r.gudang} oleh ${oleh}.`, ctx);
+      } else {
+        const terkirim = await kabari(db, null, { peran: ['DRIVER', 'OPERATOR'], kartu }, konsLib.formatKartuRetur(r, { judul: `↩️ *RETUR dari ${oleh}*, perlu diambil dari toko`, petunjuk: konsLib.PETUNJUK_RETUR }), ctx);
+        if (!terkirim.length) res.peringatan = 'Belum ada driver/operator terdaftar yang bisa dikabari untuk mengambil returnya.';
+      }
+      if (r.sales_nomor) await kabari(db, null, { nomor: r.sales_nomor, kartu }, `↩️ Retur ${r.no_retur} dari ${r.toko_nama} dicatat ${oleh}: ${r.items.map((it) => `${it.produk} ${it.qty} (${konsLib.LABEL_KONDISI[it.kondisi]})`).join(', ')}.`, ctx);
+      sinkronKonsinyasi();
+      return res;
+    }),
+
+    terima_retur: jaga('terima_retur', async (args, ctx) => {
+      const db = getDb();
+      const res = konsLib.terimaRetur(db, args.no_retur, args, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const r = res.retur;
+      const kartu = [{ jenis: kartuLib.JENIS.RETUR, id: r.id }];
+      const teks = `✅ Retur ${r.no_retur} (${r.toko_nama}) sudah diterima gudang ${r.gudang} oleh ${namaPengirim(ctx)}.`;
+      await kabari(db, null, { peran: 'OPERATOR', kartu }, teks, ctx);
+      const lain = [r.dicatat_nomor, r.sales_nomor].filter((n, i, a) => n && a.indexOf(n) === i);
+      for (const nomor of lain) await kabari(db, null, { nomor, kartu }, teks, ctx);
+      sinkronKonsinyasi();
+      return res;
+    }),
+
+    batalkan_retur: jaga('batalkan_retur', async (args, ctx) => {
+      const db = getDb();
+      const res = konsLib.batalkanRetur(db, args.no_retur, args.alasan, ctxPesanan(ctx));
+      if (!res.ok) return res;
+      const r = res.retur;
+      await kabari(db, null, { peran: ['DRIVER', 'OPERATOR'], kartu: [{ jenis: kartuLib.JENIS.RETUR, id: r.id }] }, `🗑️ Retur ${r.no_retur} (${r.toko_nama}) dibatalkan ${namaPengirim(ctx)}${args.alasan ? `: ${args.alasan}` : ''}. Tidak perlu diambil.`, ctx);
+      sinkronKonsinyasi();
+      return res;
+    }),
+
+    daftar_retur: jaga('daftar_retur', async (args, ctx) => {
+      const db = getDb();
+      const peran = peranDari(ctx);
+      const filter = { limit: 30 };
+      if (args.status === 'SEMUA') filter.semua = true;
+      else if (args.status) filter.status = args.status;
+      if (args.toko) {
+        const t = cariTokoId(db, args.toko);
+        if (!t.ok) return t;
+        filter.toko_id = t.id;
+      }
+      if (!punyaPeran(peran, 'OPERATOR', 'KEUANGAN', 'DRIVER', 'PRODUKSI')) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      const rows = konsLib.daftarRetur(db, filter);
+      return { ok: true, jumlah: rows.length, hasil: rows.map(konsLib.barisRetur) };
     }),
 
     atur_pengguna: jaga('atur_pengguna', async (args, ctx) => {

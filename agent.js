@@ -8,6 +8,7 @@ const { TOOLS_ERP, buatEksekutorErp, toolsUntukPeran } = require('./erp/tools');
 const { peranPengguna, LABEL_PERAN } = require('./erp/pengguna');
 const pesananLib = require('./erp/pesanan');
 const bayarLib = require('./erp/pembayaran');
+const kartuLib = require('./erp/kartu');
 
 const client = new OpenAI({
   apiKey: process.env.AI_API_KEY,
@@ -204,6 +205,10 @@ const TOOL_KARTU_ERP = [
   'buat_kwitansi',
   'lapor_produksi',
   'daftar_kebutuhan_produksi',
+  'lapor_konsinyasi',
+  'titipan_konsinyasi',
+  'catat_retur',
+  'terima_retur',
 ];
 
 // ========== SYSTEM PROMPT ==========
@@ -243,7 +248,10 @@ ${
 - "Siapa yang belum bayar?", "tagihan Gelael", "tagihan Fikri" -> daftar_tagihan. Riwayat pembayaran -> daftar_pembayaran.
 - Kwitansi per invoice (untuk tukar faktur) -> buat_kwitansi, hanya kalau diminta.
 - Keuangan mengirim file mutasi rekening (CSV/Excel) -> impor_mutasi_bank, lalu tampilkan yang belum cocok. Mutasi yang dipilih dicatat dengan catat_pembayaran + mutasi_id. Mutasi bukan pembayaran invoice -> abaikan_mutasi_bank. Mutasi tidak pernah otomatis jadi pembayaran.
-- Pengingat tagihan terkirim otomatis tiap Senin pagi. Minta lihat isinya -> kirim_pengingat_tagihan (pratinjau); kirim sekarang hanya kalau jelas diminta (pratinjau=false).
+- Pengingat tagihan terkirim otomatis tiap Senin pagi. Minta lihat isinya -> kirim_pengingat_tagihan (pratinjau); kirim sekarang hanya kalau jelas diminta (pratinjau=false). Pengingat laporan konsinyasi (tanggal 1) pakai tool yang sama dengan jenis KONSINYASI.
+- Toko KONSINYASI: barang yang diterima jadi titipan, TIDAK ada invoice saat terima. Sales/BMA melapor penjualan per periode (biasanya awal bulan untuk bulan lalu): "Gelael November: lemon madu 500 laku 40, rusak 3" atau "sisa di rak 7" -> lapor_konsinyasi. Yang terjual otomatis jadi invoice, yang rusak otomatis jadi retur (jangan panggil catat_retur lagi untuk barang itu). Kalau angkanya kurang (tidak ada terjual maupun sisa), tanyakan dulu. Laporan salah -> batalkan_laporan_konsinyasi (setelah dikonfirmasi) lalu lapor ulang.
+- "Titipan di Gelael berapa?", "siapa yang belum lapor konsinyasi bulan lalu?" -> titipan_konsinyasi (isi periode untuk pertanyaan sudah/belum lapor).
+- Barang titipan ditarik dari toko di luar laporan (rusak, kedaluwarsa, tidak laku) -> catat_retur. Driver/gudang membalas kartu retur "sudah diterima"/"sudah sampai gudang" -> terima_retur (nomor dari blok KARTU YANG DIBALAS). Daftar retur -> daftar_retur. Retur hanya untuk barang titipan; barang yang ditolak saat kirim dicatat di lapor_terima.
 - Stok dicek otomatis saat PO di-approve. Kalau kurang, bot sendiri yang mengabari produksi (kekurangan + buffer); PO tetap jalan. Jangan janji tanggal kirim berubah.
 - Orang produksi melapor hasil yang SUDAH masuk gudang ("sudah produksi lemon madu 250 2 karton"): panggil lapor_produksi. Rencana atau produksi yang belum selesai jangan dicatat. "Produksi apa aja yang masih kurang?" pakai daftar_kebutuhan_produksi.
 - Buffer produksi dan isi per karton diatur operator pakai atur_produk.
@@ -251,7 +259,7 @@ ${
 - Jangan mengarang nama toko, produk, harga, nomor PO, atau nomor invoice. Kalau tidak cocok atau ambigu, ajukan satu pertanyaan singkat dengan maksimal 3 kandidat.
 - Pertanyaan stok pakai cek_stok; rekap pengiriman pakai rekap_pengiriman; cari master pakai cari_master; lengkapi alamat/kode/jenis toko pakai lengkapi_master_toko (setelah dikonfirmasi); kirim ulang PDF surat jalan/invoice pakai kirim_ulang_dokumen.
 - Kalau tool menolak karena peran, sampaikan apa adanya.
-- Jangan menjanjikan fitur yang belum ada (tagihan konsinyasi bulanan, retur, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
+- Jangan menjanjikan fitur yang belum ada (PO ke vendor, laporan sell out toko beli putus, retur dari toko beli putus): jawab "belum tersedia, segera menyusul ya".
 
 ATURAN SIMPAN KONTEN NON-PO (DUMP):
 - Untuk konten yang BUKAN PO pengiriman (nota belanja, obrolan penting, catatan lain), pakai alur dump lama (simpan_data, cari_data, ubah_data, hapus_data).
@@ -340,11 +348,20 @@ function buatPesanUser(ctx) {
           return b.length ? ` Kartu ini membahas pembayaran ${b.join('; ')}.` : '';
         })()} Anggap pesan ini tanggapan untuk PO/surat jalan/invoice/pembayaran tersebut (approve, tolak, ubah, batal, lapor diterima, tukar faktur, konfirmasi pembayaran, atau tanya status).`
     : '';
+  // dokumen tanpa PO (retur, laporan/invoice konsinyasi, pembayaran) yang belum tampil di blok PO
+  const sudahTampil = {
+    INVOICE: new Set((ctx.rujukanPesanan || []).map((p) => p.rujukan?.invoice_id).filter(Boolean)),
+    PEMBAYARAN: new Set((ctx.rujukanPesanan || []).map((p) => p.rujukan?.pembayaran_id).filter(Boolean)),
+  };
+  const dokLain = ctx.rujukanKartu?.length ? kartuLib.ringkasKartu(require('./db').db, ctx.rujukanKartu, sudahTampil) : [];
+  const kartuDok = dokLain.length
+    ? `\n\n${kartuPo ? 'KARTU YANG DIBALAS juga membahas' : 'KARTU YANG DIBALAS membahas'}: ${dokLain.join('; ')}. Anggap pesan ini tanggapan untuk dokumen tersebut (retur diterima gudang, laporan konsinyasi, tukar faktur, konfirmasi pembayaran, batal, atau tanya status).`
+    : '';
   const sudah = ctx.sudahAda.length
     ? `\n\nSUDAH TERSIMPAN: sebagian pesan di atas sudah tercatat sebagai ${ctx.sudahAda.map((e) => `${dump.formatId(e.id)} (${e.jenis}: ${e.judul || 'tanpa judul'})`).join('; ')}.`
     : '';
   // "ringkas" masuk riwayat chat (tanpa blok tertunda supaya riwayat tidak berisi duplikat)
-  return { lengkap: `${header}\n${utama}${sudah}${rujukan}${kartuPo}${tertunda}`, ringkas: `${header}\n${utama}` };
+  return { lengkap: `${header}\n${utama}${sudah}${rujukan}${kartuPo}${kartuDok}${tertunda}`, ringkas: `${header}\n${utama}` };
 }
 
 // ========== EKSEKUTOR TOOL ==========
@@ -682,6 +699,7 @@ async function jalankanAgent({ chatKey, chat, pengirim, isOwner, peran, konten, 
     isOwner,
     peran: peranEfektif,
     rujukanPesanan: pesananLib.cariPesananByPesan(db, konten.rujukanPesanIds || []),
+    rujukanKartu: kartuLib.cariKartu(db, konten.rujukanPesanIds || []),
     pesananTerkait: [],
     konten: { ...konten, lampiran: konten.lampiran.map((l, i) => ({ ...l, idx: i + 1 })) },
     pending: getPending(chatKey),

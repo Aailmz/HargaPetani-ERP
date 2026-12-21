@@ -16,7 +16,8 @@ let berjalan = Promise.resolve();
 function barisSheet(db) {
   const rows = db
     .prepare(`
-      SELECT iv.*, t.nama AS toko_nama, p.no_po, p.sales_nama, p.sales_nomor, pg.no_sj,
+      SELECT iv.*, t.nama AS toko_nama, p.no_po, COALESCE(iv.sales_nama, p.sales_nama) AS sales_nama, COALESCE(iv.sales_nomor, p.sales_nomor) AS sales_nomor,
+             COALESCE(pg.no_sj, (SELECT 'Konsinyasi ' || l.periode FROM konsinyasi_laporan l WHERE l.id = iv.laporan_id)) AS no_sj,
              (SELECT no_kwitansi FROM kwitansi k WHERE k.invoice_id = iv.id AND k.status = 'AKTIF' ORDER BY k.id DESC LIMIT 1) AS no_kwitansi
       FROM invoice iv
       JOIN toko t ON t.id = iv.toko_id

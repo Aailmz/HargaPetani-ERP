@@ -2,6 +2,8 @@
 // belum lunas: ke tiap sales untuk tokonya sendiri, ke keuangan untuk semua (plus giro jatuh tempo,
 // pembayaran yang menunggu konfirmasi, dan mutasi bank yang belum dicocokkan).
 // Atur lewat PENGINGAT_TAGIHAN="senin 08:00" (hari Indonesia + jam WIB) atau "off".
+// Tahap 5: pengingat laporan konsinyasi bulanan (bawaan tanggal 1 jam 09:00 WIB, PENGINGAT_KONSINYASI="1 09:00" atau "off"):
+// ke sales untuk toko konsinyasinya yang belum melapor penjualan bulan lalu, ke operator & keuangan ringkasannya.
 
 const { daftarTagihan, formatTagihan, daftarPembayaran, barisPembayaran } = require('./pembayaran');
 const { daftarPengguna, nomorDenganPeran } = require('./pengguna');
@@ -9,6 +11,7 @@ const { hariIniWIB, geserHari } = require('../utils');
 
 const HARI = { minggu: 0, senin: 1, selasa: 2, rabu: 3, kamis: 4, jumat: 5, sabtu: 6 };
 const JENIS = 'TAGIHAN_MINGGUAN';
+const JENIS_KONSINYASI = 'KONSINYASI_BULANAN';
 
 /** "senin 08:00" -> { hari: 1, jam: 8, menit: 0 }; "off" -> null. */
 function bacaJadwal(teks = process.env.PENGINGAT_TAGIHAN) {
@@ -31,12 +34,75 @@ function periodeDari(refDate = new Date()) {
   return hariIniWIB(refDate);
 }
 
-function sudahTerkirim(db, periode, nomor) {
-  return !!db.prepare('SELECT 1 FROM pengingat_log WHERE jenis = ? AND periode = ? AND nomor = ?').get(JENIS, periode, nomor);
+function sudahTerkirim(db, periode, nomor, jenis = JENIS) {
+  return !!db.prepare('SELECT 1 FROM pengingat_log WHERE jenis = ? AND periode = ? AND nomor = ?').get(jenis, periode, nomor);
 }
 
-function tandai(db, periode, nomor) {
-  db.prepare('INSERT OR IGNORE INTO pengingat_log (jenis, periode, nomor) VALUES (?, ?, ?)').run(JENIS, periode, nomor);
+function tandai(db, periode, nomor, jenis = JENIS) {
+  db.prepare('INSERT OR IGNORE INTO pengingat_log (jenis, periode, nomor) VALUES (?, ?, ?)').run(jenis, periode, nomor);
+}
+
+/** "1 09:00" / "tgl 1 09:00" -> { tgl: 1, jam: 9, menit: 0 }; "off" -> null. Tanggal 1-28. */
+function bacaJadwalBulanan(teks = process.env.PENGINGAT_KONSINYASI) {
+  const s = String(teks ?? '1 09:00').trim().toLowerCase();
+  if (!s || ['off', 'mati', 'false', '0'].includes(s)) return null;
+  const m = s.match(/^(?:tgl\.?|tanggal)?\s*(\d{1,2})\s+(\d{1,2})[:.](\d{2})$/);
+  if (!m || Number(m[1]) < 1 || Number(m[1]) > 28) throw new Error(`PENGINGAT_KONSINYASI tidak terbaca: "${teks}" (contoh: "1 09:00" atau "off")`);
+  return { tgl: Number(m[1]), jam: Number(m[2]), menit: Number(m[3]) };
+}
+
+/** Isi pengingat laporan konsinyasi untuk periode bulan lalu (relatif refDate). */
+function susunPengingatKonsinyasi(db, refDate = new Date()) {
+  const kons = require('./konsinyasi');
+  const periode = kons.geserBulan(kons.bulanIni(refDate), -1);
+  const label = kons.labelPeriode(periode);
+  const semua = kons.daftarTitipan(db, { periode }, refDate).filter((r) => r.sisa > 0);
+  const belum = semua.filter((r) => !r.sudah_lapor);
+  const pesan = [];
+  const perSales = new Map();
+  for (const r of belum) {
+    if (!r.sales_nomor) continue;
+    const g = perSales.get(r.sales_nomor) || [];
+    g.push(r);
+    perSales.set(r.sales_nomor, g);
+  }
+  for (const [nomor, list] of perSales) {
+    const baris = list.map((r) => `*${r.toko_nama}* · titipan: ${r.produk.map((p) => `${p.produk} ${p.sisa}`).join(', ')}`);
+    pesan.push({
+      nomor,
+      peran: 'SALES',
+      jumlah: list.length,
+      teks: `⏰ *LAPORAN KONSINYASI ${label.toUpperCase()}* · belum dilaporkan\n${baris.join('\n')}\n\nKabari ke sini per toko: tiap produk terjual berapa dan rusak berapa (atau sisa di rak berapa). Yang terjual langsung dibuatkan invoice.`,
+    });
+  }
+  const retur = kons.daftarRetur(db, { status: kons.STATUS_RETUR.DICATAT, limit: 50 });
+  if (belum.length || retur.length) {
+    const bagian = [kons.formatTitipan(semua, { judul: `⏰ *KONSINYASI ${label.toUpperCase()}*`, periode, tampilSales: true })];
+    if (retur.length) bagian.push(`↩️ *Retur belum sampai gudang:*\n${retur.map((r) => `• ${kons.barisRetur(r)}`).join('\n')}`);
+    const ringkas = bagian.join('\n\n');
+    const tujuan = new Set([...nomorDenganPeran(db, 'OPERATOR'), ...nomorDenganPeran(db, 'KEUANGAN')]);
+    for (const nomor of tujuan) pesan.push({ nomor, peran: 'OPERATOR', jumlah: belum.length, teks: ringkas });
+  }
+  const adaRingkas = new Set(pesan.filter((p) => p.peran === 'OPERATOR').map((p) => p.nomor));
+  return { periode, pesan: pesan.filter((p) => p.peran === 'OPERATOR' || !adaRingkas.has(p.nomor)) };
+}
+
+async function kirimPengingatKonsinyasi(db, { refDate = new Date(), paksa = false, notif = require('./notif') } = {}) {
+  const { periode, pesan } = susunPengingatKonsinyasi(db, refDate);
+  const terkirim = [];
+  const dilewati = [];
+  for (const p of pesan) {
+    if (!paksa && sudahTerkirim(db, periode, p.nomor, JENIS_KONSINYASI)) {
+      dilewati.push(p.nomor);
+      continue;
+    }
+    const r = await notif.kirimKeNomor(p.nomor, p.teks);
+    if (r) {
+      tandai(db, periode, p.nomor, JENIS_KONSINYASI);
+      terkirim.push({ nomor: p.nomor, peran: p.peran, jumlah: p.jumlah });
+    }
+  }
+  return { ok: true, periode, terkirim, dilewati };
 }
 
 /** Susun isi pengingat per penerima. Dipisah dari pengiriman supaya mudah diuji dan dipratinjau. */
@@ -96,34 +162,54 @@ async function kirimPengingatTagihan(db, { refDate = new Date(), paksa = false, 
 
 let timer = null;
 
-/** Cek tiap menit; begitu lewat jadwal di hari yang ditentukan, kirim (sekali per orang per minggu). */
-function jadwalkanPengingat(db, opts = {}) {
-  hentikanPengingat();
-  let jadwal;
+function bacaAman(fn, teks) {
   try {
-    jadwal = bacaJadwal(opts.jadwal);
+    return fn(teks);
   } catch (err) {
     console.error('❌', err.message);
     return null;
   }
-  if (!jadwal) return null;
+}
+
+/**
+ * Cek tiap menit: pengingat tagihan mingguan (sekali per orang per minggu) dan pengingat laporan konsinyasi
+ * bulanan (sekali per orang per bulan). Mengembalikan jadwal tagihan; jadwal konsinyasi ada di .konsinyasi.
+ */
+function jadwalkanPengingat(db, opts = {}) {
+  hentikanPengingat();
+  const jadwal = bacaAman(bacaJadwal, opts.jadwal);
+  const bulanan = bacaAman(bacaJadwalBulanan, opts.jadwalKonsinyasi);
+  if (!jadwal && !bulanan) return null;
   let periodeSelesai = null;
+  let bulanSelesai = null;
+  const lewat = (w, j) => w.jam * 60 + w.menit >= j.jam * 60 + j.menit;
   const cek = async () => {
     const w = waktuWib(new Date());
-    if (w.hari !== jadwal.hari || w.jam * 60 + w.menit < jadwal.jam * 60 + jadwal.menit || periodeSelesai === w.tanggal) return;
-    periodeSelesai = w.tanggal;
-    try {
-      const r = await kirimPengingatTagihan(db, opts);
-      if (r.terkirim.length) console.log(`⏰ Pengingat tagihan terkirim ke ${r.terkirim.length} orang.`);
-    } catch (err) {
-      periodeSelesai = null;
-      console.error('❌ Pengingat tagihan gagal:', err.message);
+    if (jadwal && w.hari === jadwal.hari && lewat(w, jadwal) && periodeSelesai !== w.tanggal) {
+      periodeSelesai = w.tanggal;
+      try {
+        const r = await kirimPengingatTagihan(db, opts);
+        if (r.terkirim.length) console.log(`⏰ Pengingat tagihan terkirim ke ${r.terkirim.length} orang.`);
+      } catch (err) {
+        periodeSelesai = null;
+        console.error('❌ Pengingat tagihan gagal:', err.message);
+      }
+    }
+    if (bulanan && Number(w.tanggal.slice(8, 10)) >= bulanan.tgl && (Number(w.tanggal.slice(8, 10)) > bulanan.tgl || lewat(w, bulanan)) && bulanSelesai !== w.tanggal.slice(0, 7)) {
+      bulanSelesai = w.tanggal.slice(0, 7);
+      try {
+        const r = await kirimPengingatKonsinyasi(db, opts);
+        if (r.terkirim.length) console.log(`⏰ Pengingat konsinyasi terkirim ke ${r.terkirim.length} orang.`);
+      } catch (err) {
+        bulanSelesai = null;
+        console.error('❌ Pengingat konsinyasi gagal:', err.message);
+      }
     }
   };
   timer = setInterval(cek, 60 * 1000);
   if (timer.unref) timer.unref();
   cek();
-  return jadwal;
+  return jadwal ? { ...jadwal, konsinyasi: bulanan } : { konsinyasi: bulanan };
 }
 
 function hentikanPengingat() {
@@ -131,4 +217,14 @@ function hentikanPengingat() {
   timer = null;
 }
 
-module.exports = { bacaJadwal, waktuWib, susunPengingat, kirimPengingatTagihan, jadwalkanPengingat, hentikanPengingat };
+module.exports = {
+  bacaJadwal,
+  bacaJadwalBulanan,
+  waktuWib,
+  susunPengingat,
+  kirimPengingatTagihan,
+  susunPengingatKonsinyasi,
+  kirimPengingatKonsinyasi,
+  jadwalkanPengingat,
+  hentikanPengingat,
+};

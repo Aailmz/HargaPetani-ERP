@@ -84,3 +84,16 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - **Asumsi:** kwitansi dibuat sesuai permintaan untuk tukar faktur (bukan setelah lunas), karena contoh kwitansi memuat instruksi transfer. Potongan tanpa rincian dibebankan ke invoice pertama yang teralokasi.
 - **Belum:** format akhiran nomor kwitansi (contoh `BMA-1` belum diketahui aturannya), adapter API bank nyata, konsinyasi bulanan dan retur (tahap 5).
 
+## Tahap 5: Konsinyasi dan Retur (2026-12-21)
+- **Titipan:** DO ke toko KONSINYASI yang diterima tidak menerbitkan invoice (`pengiriman.konsinyasi = 1`). Titipan dihitung per DO, FIFO (`erp/konsinyasi.js`): diterima − terjual − retur.
+- **Laporan penjualan** (`konsinyasi_laporan` + item): per produk terjual/rusak/sisa per periode (asumsi bulanan). Yang terjual jadi invoice konsinyasi (`invoice.jenis = 'KONSINYASI'`, item di `invoice_item`, harga FIFO per DO), yang rusak jadi retur. Dobel per periode ditolak kecuali `tambahan`.
+- **Retur** (`retur` + `retur_item`): dari laporan atau dicatat terpisah. Status DICATAT → DITERIMA (gudang); barang LAYAK masuk `stok_masuk` sumber RETUR.
+- **Migrasi:** tabel `invoice` dibangun ulang sekali supaya `pengiriman_id` boleh kosong. Kolom baru `jenis`, `laporan_id`, `sales_nomor`, `sales_nama` (diisi dari PO untuk invoice lama). Pemilik invoice untuk filter sales sekarang dibaca dari invoice dulu, baru PO.
+- **Kartu tanpa PO:** tabel `kartu_pesan` (`erp/kartu.js`) mengingat kartu retur, laporan, invoice, dan pembayaran; agent menampilkannya di blok KARTU YANG DIBALAS.
+- **Tool baru:** `lapor_konsinyasi`, `batalkan_laporan_konsinyasi`, `titipan_konsinyasi`, `catat_retur`, `terima_retur`, `batalkan_retur`, `daftar_retur`. `kirim_pengingat_tagihan` punya `jenis: KONSINYASI`. `kirim_ulang_dokumen` bisa invoice konsinyasi.
+- **Pengingat bulanan** tanggal 1 09:00 WIB (`PENGINGAT_KONSINYASI`), sekali per orang per periode.
+- **Sheets:** tab `TITIPAN` dan `RETUR` (`erp/sheets-konsinyasi.js`).
+- **Pengaman:** DO konsinyasi yang titipannya sudah terjual/diretur tidak bisa dibatalkan; membatalkan DO/laporan ikut membatalkan kwitansi invoicenya.
+- **Asumsi:** penagihan bulanan dari laporan sales/BMA; selisih hitungan toko vs sistem hanya ditandai, tidak ditagih; retur hanya untuk toko konsinyasi.
+- **Belum:** sell out toko beli putus, retur/nota kredit toko beli putus, PO ke vendor.
+

@@ -329,6 +329,8 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
   const toko = getTokoById(db, pg.toko_id);
   const tanggal = hariIniWIB(ctx.refDate || new Date());
   const oleh = ctx.pengirimNama || normalNomor(ctx.pengirimJid) || 'user';
+  // Tahap 5: toko konsinyasi tidak ditagih saat terima; barangnya jadi titipan, ditagih dari laporan penjualan.
+  const konsinyasi = String(toko?.jenis || '').toUpperCase() === 'KONSINYASI';
   let hasil = null;
 
   try {
@@ -344,20 +346,20 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
       }
       db.prepare(`
         UPDATE pengiriman SET status_kirim = 'DITERIMA', subtotal = ?, tanggal_terima = ?, diterima_at = CURRENT_TIMESTAMP,
-          dilaporkan_oleh = ?, penerima = ?, foto_terima = ?, catatan_terima = ?
+          dilaporkan_oleh = ?, penerima = ?, foto_terima = ?, catatan_terima = ?, konsinyasi = ?
         WHERE id = ?
-      `).run(subtotal, tanggal, oleh, args.penerima || null, foto.join('\n') || null, args.catatan || null, pg.id);
+      `).run(subtotal, tanggal, oleh, args.penerima || null, foto.join('\n') || null, args.catatan || null, konsinyasi ? 1 : 0, pg.id);
 
       const selisih = pg.items
         .filter((it) => terima.get(it.id) !== (it.qty_kirim ?? it.qty))
         .map((it) => ({ produk: it.produk, kirim: it.qty_kirim ?? it.qty, diterima: terima.get(it.id) }));
 
       let invoice = null;
-      if (subtotal > 0) {
+      if (subtotal > 0 && !konsinyasi) {
         const noInv = buatNomorInvoice(db, toko.kode, tanggal);
         const r = db
-          .prepare('INSERT INTO invoice (no_inv, pengiriman_id, pesanan_id, toko_id, tanggal, subtotal, dibuat_oleh_nama) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(noInv, pg.id, pg.pesanan_id || null, pg.toko_id, tanggal, subtotal, oleh);
+          .prepare('INSERT INTO invoice (no_inv, pengiriman_id, pesanan_id, toko_id, tanggal, subtotal, dibuat_oleh_nama, sales_nomor, sales_nama) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(noInv, pg.id, pg.pesanan_id || null, pg.toko_id, tanggal, subtotal, oleh, pg.sales_nomor || null, pg.sales_nama || null);
         db.prepare('UPDATE pengiriman SET no_inv = ? WHERE id = ?').run(noInv, pg.id);
         invoice = db.prepare('SELECT * FROM invoice WHERE id = ?').get(r.lastInsertRowid);
       }
@@ -367,11 +369,12 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
         const ket = selisih.length ? `, kurang terima: ${selisih.map((s) => `${s.produk} ${s.diterima}/${s.kirim}`).join(', ')}` : '';
         catatEvent(db, pg.pesanan_id, { aksi: 'DITERIMA', ctx, catatan: `${pg.no_sj}${ket}` });
         if (invoice) catatEvent(db, pg.pesanan_id, { aksi: 'INVOICE_TERBIT', ctx, catatan: invoice.no_inv });
+        if (konsinyasi && subtotal > 0) catatEvent(db, pg.pesanan_id, { aksi: 'JADI_TITIPAN', ctx, catatan: `${pg.no_sj} jadi titipan konsinyasi` });
         pesanan = sinkronStatusPesanan(db, pg.pesanan_id, ctx);
       }
       const sesudah = getPengiriman(db, pg.id);
       logPerubahan(db, { oleh, aksi: 'LAPOR_TERIMA', tabel: 'pengiriman', rec_id: pg.id, sebelum: { items: pg.items }, sesudah: { items: sesudah.items, invoice } });
-      hasil = { pengiriman: sesudah, invoice, pesanan, selisih };
+      hasil = { pengiriman: sesudah, invoice, pesanan, selisih, konsinyasi: konsinyasi && subtotal > 0 };
     })();
   } catch (err) {
     if (err.message === 'SUDAH_DIPROSES') return { ok: false, sudah: true, pesan: `${pg.no_sj} barusan sudah dilaporkan orang lain.` };
@@ -392,7 +395,8 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
 
   const lines = [formatKartuDo(hasil.pengiriman, { judul: '✅ *BARANG DITERIMA TOKO*' })];
   if (hasil.selisih.length) lines.push(`⚠️ Tidak diterima (kembali ke gudang): ${hasil.selisih.map((s) => `${s.produk} ${s.kirim - s.diterima}`).join(', ')}`);
-  if (!hasil.invoice) lines.push('Tidak ada barang yang diterima, jadi invoice tidak dibuat.');
+  if (hasil.konsinyasi) lines.push(`📦 Toko konsinyasi: barang jadi *titipan* senilai ${rupiah(hasil.pengiriman.subtotal)}. Invoice dibuat dari laporan penjualan (yang laku saja), bukan sekarang.`);
+  else if (!hasil.invoice) lines.push('Tidak ada barang yang diterima, jadi invoice tidak dibuat.');
   if (hasil.pesanan?.ada_sisa && !hasil.pesanan.sisa_ditutup) {
     lines.push(`Sisa PO ${hasil.pesanan.no_po} belum terkirim: ${hasil.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}`);
   }
@@ -442,10 +446,17 @@ function batalkanPengiriman(db, noDok, alasan = '', ctx = {}) {
       return { ok: false, pesan: `Invoice ${invoice.no_inv} sudah punya pembayaran (${bayar.join(', ')}). Batalkan pembayarannya dulu kalau memang salah.` };
     }
   }
+  if (sebelum.konsinyasi && sebelum.status_kirim === STATUS_KIRIM.DITERIMA) {
+    const masalah = require('./konsinyasi').cekBatalDoKonsinyasi(db, sebelum);
+    if (masalah) return { ok: false, pesan: masalah };
+  }
   const catatanBaru = [sebelum.catatan, alasan ? `Batal: ${alasan}` : 'Dibatalkan'].filter(Boolean).join(' | ');
   db.transaction(() => {
     db.prepare("UPDATE pengiriman SET status = 'DIBATALKAN', catatan = ? WHERE id = ?").run(catatanBaru, sebelum.id);
-    if (invoice) db.prepare("UPDATE invoice SET status = 'DIBATALKAN', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
+    if (invoice) {
+      db.prepare("UPDATE invoice SET status = 'DIBATALKAN', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(invoice.id);
+      db.prepare("UPDATE kwitansi SET status = 'DIBATALKAN' WHERE invoice_id = ? AND status = 'AKTIF'").run(invoice.id);
+    }
     if (sebelum.pesanan_id) {
       const ket = [label, invoice && invoice.no_inv !== label ? `invoice ${invoice.no_inv}` : null, alasan].filter(Boolean).join(', ');
       const lama = db.prepare('SELECT status FROM pesanan WHERE id = ?').get(sebelum.pesanan_id).status;

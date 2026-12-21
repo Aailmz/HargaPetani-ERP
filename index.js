@@ -807,9 +807,11 @@ async function startBot() {
       console.log(`Grup diabaikan: ${[...GRUP_DIABAIKAN].join(', ') || '(tidak ada)'}\n`);
       // siapkan tab Sheets sekarang (buat/rapikan/isi ulang bila perlu), tanpa menunggu dump pertama
       Promise.resolve(sync.siapkanSheetsAwal()).catch((err) => console.error('❌ Persiapan Sheets gagal:', err.message));
-      // pengingat tagihan rutin (bawaan Senin 08:00 WIB); dijadwalkan ulang aman saat reconnect
+      // pengingat tagihan (bawaan Senin 08:00 WIB) dan laporan konsinyasi (tanggal 1 09:00 WIB); aman dijadwalkan ulang saat reconnect
       const jadwal = pengingat.jadwalkanPengingat(db);
-      console.log(`Pengingat tagihan: ${jadwal ? `hari ke-${jadwal.hari} jam ${String(jadwal.jam).padStart(2, '0')}:${String(jadwal.menit).padStart(2, '0')} WIB` : 'mati'}`);
+      const jam = (j) => `${String(j.jam).padStart(2, '0')}:${String(j.menit).padStart(2, '0')} WIB`;
+      console.log(`Pengingat tagihan: ${jadwal?.hari != null ? `hari ke-${jadwal.hari} jam ${jam(jadwal)}` : 'mati'}`);
+      console.log(`Pengingat konsinyasi: ${jadwal?.konsinyasi ? `tanggal ${jadwal.konsinyasi.tgl} jam ${jam(jadwal.konsinyasi)}` : 'mati'}`);
     }
   });
 

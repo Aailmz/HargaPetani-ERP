@@ -8,6 +8,14 @@ const { rupiah, tglDMY, hariIniWIB, parseTanggalIndo } = require('../utils');
 
 const TF = { BELUM: 'BELUM', DIAJUKAN: 'DIAJUKAN', DIKONFIRMASI: 'DIKONFIRMASI' };
 
+const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+/** "2026-11" -> "November 2026" */
+function labelPeriode(periode) {
+  const m = String(periode || '').match(/^(\d{4})-(\d{2})$/);
+  return m ? `${BULAN[Number(m[2]) - 1]} ${m[1]}` : periode || '-';
+}
+
 function normalNoInv(input) {
   return String(input || '').trim().toUpperCase().replace(/^(NO\.?|NOMOR|INVOICE|INV)\s+/, '').replace(/\s+/g, '');
 }
@@ -16,16 +24,19 @@ function lengkapiInvoice(db, row) {
   if (!row) return null;
   const toko = getTokoById(db, row.toko_id);
   const p = row.pesanan_id ? db.prepare('SELECT no_po, sales_nomor, sales_nama FROM pesanan WHERE id = ?').get(row.pesanan_id) : null;
-  const pg = db.prepare('SELECT no_sj, tanggal FROM pengiriman WHERE id = ?').get(row.pengiriman_id);
+  const pg = row.pengiriman_id ? db.prepare('SELECT no_sj, tanggal FROM pengiriman WHERE id = ?').get(row.pengiriman_id) : null;
+  const lap = row.laporan_id ? db.prepare('SELECT no_lap, periode FROM konsinyasi_laporan WHERE id = ?').get(row.laporan_id) : null;
   return {
     ...row,
     toko_nama: toko?.nama || '?',
     toko_jenis: toko?.jenis || null,
     no_po: p?.no_po || null,
-    sales_nomor: p?.sales_nomor || null,
-    sales_nama: p?.sales_nama || null,
+    sales_nomor: row.sales_nomor || p?.sales_nomor || null,
+    sales_nama: row.sales_nama || p?.sales_nama || null,
     no_sj: pg?.no_sj || null,
     tanggal_kirim: pg?.tanggal || null,
+    no_lap: lap?.no_lap || null,
+    periode: lap?.periode || null,
   };
 }
 
@@ -38,6 +49,11 @@ function getInvoice(db, input) {
   if (!row) {
     row = db
       .prepare("SELECT iv.* FROM invoice iv JOIN pengiriman pg ON pg.id = iv.pengiriman_id WHERE pg.no_sj = ? AND iv.status = 'TERBIT' ORDER BY iv.id DESC LIMIT 1")
+      .get(no);
+  }
+  if (!row) {
+    row = db
+      .prepare("SELECT iv.* FROM invoice iv JOIN konsinyasi_laporan l ON l.id = iv.laporan_id WHERE l.no_lap = ? ORDER BY (iv.status = 'TERBIT') DESC, iv.id DESC LIMIT 1")
       .get(no);
   }
   if (!row) {
@@ -57,6 +73,7 @@ function formatKartuInvoice(iv, opts = {}) {
   if (opts.judul) lines.push(opts.judul);
   lines.push(`🧾 *${iv.no_inv}* · ${iv.status === 'DIBATALKAN' ? 'Dibatalkan' : LABEL_TUKAR_FAKTUR[iv.tukar_faktur]}`);
   lines.push(`Toko: *${iv.toko_nama}*${iv.no_po ? ` · PO ${iv.no_po}` : ''}${iv.sales_nama ? ` · Sales: ${iv.sales_nama}` : ''}`);
+  if (iv.jenis === 'KONSINYASI') lines.push(`Konsinyasi ${labelPeriode(iv.periode)}${iv.no_lap ? ` · laporan ${iv.no_lap}` : ''}`);
   lines.push(`Tanggal: ${tglDMY(iv.tanggal)}${iv.no_sj ? ` · ${iv.no_sj}` : ''} · Total: *${rupiah(iv.subtotal)}*`);
   if (iv.tukar_faktur !== TF.BELUM && iv.tf_tanggal) {
     lines.push(`Tukar faktur ${tglDMY(iv.tf_tanggal)}${iv.tf_diajukan_nama ? ` oleh ${iv.tf_diajukan_nama}` : ''}${iv.tf_dikonfirmasi_nama ? ` · dikonfirmasi ${iv.tf_dikonfirmasi_nama}` : ''}`);
@@ -175,7 +192,7 @@ function daftarInvoice(db, filter = {}) {
     val.push(filter.toko_id);
   }
   if (filter.sales_nomor) {
-    where.push('p.sales_nomor = ?');
+    where.push('COALESCE(iv.sales_nomor, p.sales_nomor) = ?');
     val.push(filter.sales_nomor);
   }
   const limit = Math.min(Number(filter.limit) || 30, 100);
@@ -190,6 +207,8 @@ function barisInvoice(iv) {
 }
 
 module.exports = {
+  BULAN,
+  labelPeriode,
   TF,
   PETUNJUK_KEUANGAN,
   normalNoInv,

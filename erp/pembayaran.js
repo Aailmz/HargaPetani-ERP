@@ -92,7 +92,7 @@ function getPembayaran(db, input) {
   const alokasi = db
     .prepare(`
       SELECT a.*, iv.no_inv, iv.subtotal AS invoice_total, iv.status_bayar, iv.pesanan_id, iv.toko_id, t.nama AS toko_nama,
-             p.no_po, p.sales_nomor, p.sales_nama
+             p.no_po, COALESCE(iv.sales_nomor, p.sales_nomor) AS sales_nomor, COALESCE(iv.sales_nama, p.sales_nama) AS sales_nama
       FROM pembayaran_alokasi a
       JOIN invoice iv ON iv.id = a.invoice_id
       JOIN toko t ON t.id = iv.toko_id
@@ -135,7 +135,7 @@ function invoiceTerbuka(db, filter = {}) {
     val.push(filter.toko_id);
   }
   if (filter.sales_nomor) {
-    where.push('p.sales_nomor = ?');
+    where.push('COALESCE(iv.sales_nomor, p.sales_nomor) = ?');
     val.push(filter.sales_nomor);
   }
   return db
@@ -421,7 +421,7 @@ function daftarPembayaran(db, filter = {}) {
     val.push(filter.toko_id);
   }
   if (filter.sales_nomor) {
-    where.push('(b.dicatat_nomor = ? OR EXISTS (SELECT 1 FROM pembayaran_alokasi a JOIN invoice iv ON iv.id = a.invoice_id JOIN pesanan p ON p.id = iv.pesanan_id WHERE a.pembayaran_id = b.id AND p.sales_nomor = ?))');
+    where.push('(b.dicatat_nomor = ? OR EXISTS (SELECT 1 FROM pembayaran_alokasi a JOIN invoice iv ON iv.id = a.invoice_id LEFT JOIN pesanan p ON p.id = iv.pesanan_id WHERE a.pembayaran_id = b.id AND COALESCE(iv.sales_nomor, p.sales_nomor) = ?))');
     val.push(filter.sales_nomor, filter.sales_nomor);
   }
   if (filter.jatuh_tempo_sampai) {

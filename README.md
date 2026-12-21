@@ -111,6 +111,7 @@ ERP_USERS=                               # lama, opsional: nomor yang otomatis d
 GUDANG_DEFAULT=DEPOK
 STOK_CUTOFF=2026-08-08
 PENGINGAT_TAGIHAN=senin 08:00            # hari + jam WIB pengingat tagihan mingguan, atau off
+PENGINGAT_KONSINYASI=1 09:00             # tanggal (1-28) + jam WIB pengingat laporan konsinyasi bulanan, atau off
 KWITANSI_SUFIKS=                         # akhiran nomor kwitansi {NNN}/{DDMM}/{SUFIKS}; kosong = kode toko
 KWITANSI_PENANDATANGAN=                  # nama di bawah tanda tangan kwitansi
 KWITANSI_KOTA=Depok
@@ -144,6 +145,11 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 | Konfirmasi pembayaran, giro cair, tolak pembayaran; impor & cocokkan mutasi bank; kirim pengingat | keuangan, operator |
 | Kwitansi per invoice | keuangan, operator, sales (invoice miliknya) |
 | Daftar tagihan & riwayat pembayaran | semua peran (sales hanya miliknya) |
+| Laporan penjualan konsinyasi | sales (toko miliknya), operator, keuangan |
+| Batalkan laporan konsinyasi | operator, keuangan |
+| Catat retur | sales (toko miliknya), driver, operator, keuangan |
+| Retur diterima gudang | driver, produksi, operator |
+| Lihat titipan & retur | semua peran (sales hanya tokonya) |
 | Status dan daftar PO, kirim ulang PDF | semua peran (sales hanya melihat PO miliknya) |
 | Cek stok, rekap pengiriman, cari master | siapa saja |
 | Atur pengguna, atur buffer produksi & isi per karton | operator |
@@ -179,7 +185,7 @@ Stok KODAU belum bisa dihitung (tidak ada data barang masuk), jadi PO dari KODAU
 1. **Surat jalan** dibuat dari PO yang sudah di-approve (operator/keuangan): `buat surat jalan PO FR001 pakai Joko`. Nomor `DO/{DDMM}/{KODE_TOKO}/{YYYY}` (contoh `DO/2211/GELAELMT/2026`), tanggal = tanggal kirim PO (atau hari ini kalau sudah lewat). Barang dianggap keluar gudang dan stok terpotong. PO jadi *dalam pengiriman*. Invoice **belum** dibuat.
 2. **Kirim sebagian**: `kirim sebagian PO FR001: lemon madu 500 12`. Sisanya tetap tercatat di PO (dan tetap dihitung "dipesan" di stok) sampai dikirim dengan surat jalan berikutnya atau ditutup operator (`tutup sisa PO FR001, toko cukup segini`).
 3. **Driver** dapat kartu antar barang + PDF surat jalan lewat chat pribadi. Kalau driver tidak disebut, semua driver dikabari. Setelah barang diterima, driver *membalas kartu itu* dengan foto surat jalan bertanda tangan (wajib foto untuk driver/sales, operator boleh tanpa foto). Barang yang ditolak toko ditulis qty diterimanya: `pure lemon 250 diterima 10, 2 penyok`.
-4. **Invoice terbit otomatis** saat barang diterima, dari qty yang diterima. Nomor `{DDMM}/{KODE_TOKO}/INV{YYYY}` dari tanggal terima. Barang yang ditolak dianggap kembali ke gudang (stok bertambah lagi) dan jadi sisa PO. Keuangan dan sales dapat kartu invoice + PDF. PO *selesai* kalau semua surat jalan diterima dan tidak ada sisa.
+4. **Invoice terbit otomatis** saat barang diterima, dari qty yang diterima (kecuali toko konsinyasi, lihat 4e). Nomor `{DDMM}/{KODE_TOKO}/INV{YYYY}` dari tanggal terima. Barang yang ditolak dianggap kembali ke gudang (stok bertambah lagi) dan jadi sisa PO. Keuangan dan sales dapat kartu invoice + PDF. PO *selesai* kalau semua surat jalan diterima dan tidak ada sisa.
 5. **Tukar faktur**: sales/BMA melapor `invoice 2211/GELAELMT/INV2026 dan INV2026-1 sudah tukar faktur` (boleh dengan foto tanda terima). Keuangan dapat kartu per invoice dan cukup *membalas*: `ok` untuk konfirmasi, atau `tolak belum distempel` untuk mengembalikan ke sales. Tanya: `invoice yang belum tukar faktur`, `tukar faktur yang menunggu konfirmasi`, `DO yang masih di jalan`.
 6. **Batal**: `batalkan DO/2211/GELAELMT/2026` membatalkan surat jalan beserta invoicenya kalau sudah terbit. Stok kembali, nomor tidak dipakai ulang, driver dan keuangan dikabari, dan PO bisa dikirim ulang.
 
@@ -194,6 +200,21 @@ Foto bukti terima dan tukar faktur disimpan di `DIR_DOKUMEN/bukti`.
 5. **Mutasi bank**: bank dan API-nya belum ada, jadi keuangan mengirim file mutasi (CSV/Excel dari internet banking) ke bot. Hanya uang masuk yang dicatat; impor ulang tidak menggandakan. Bot menyarankan invoice dengan sisa yang sama (atau total sisa satu toko), tapi tidak pernah mencatat pembayaran sendiri; keuangan yang memilih. Adapter API bank nanti cukup didaftarkan di `erp/bank.js` (`daftarkanAdapter`, `BANK_ADAPTER`).
 6. Tab **TAGIHAN** di Google Sheets ditulis ulang otomatis: invoice, terbayar, sisa, status bayar, tukar faktur, kwitansi. Data lama (impor Excel dan invoice tahap 1) tetap dianggap invoice + surat jalan satu nomor.
 
+### 4e. Konsinyasi dan retur
+
+1. **Titipan**: DO ke toko berjenis KONSINYASI yang sudah diterima *tidak* menerbitkan invoice. Barangnya jadi titipan di toko, dengan harga dari PO masing-masing DO. Sales dikabari untuk melapor penjualannya. Toko BELI_PUTUS/LAINNYA tetap ditagih saat terima.
+2. **Laporan penjualan** (asumsi: bulanan): `Raden Sanim 3 November: lemon madu 250 laku 15, rusak 2` atau `sisa di rak 3`. Per produk cukup terjual *atau* sisa; produk yang tidak disebut dianggap tidak berubah. Periode kosong = bulan lalu kalau masih tanggal 1-10, selain itu bulan berjalan. Nomor laporan `KNS/{KODE_TOKO}/{YYYYMM}`.
+   - Yang terjual langsung jadi **invoice konsinyasi** (nomor invoice biasa, `{DDMM}/{KODE}/INV{YYYY}`). Harganya diambil FIFO: titipan dari DO paling lama habis dulu, jadi satu invoice bisa punya dua harga kalau harga PO-nya beda.
+   - Yang rusak otomatis jadi **retur** dan driver/operator dapat kartu untuk mengambilnya.
+   - Keuangan dan sales dapat kartu invoice + PDF; setelah itu alurnya sama: tukar faktur, kwitansi, pembayaran, pengingat tagihan.
+   - Laporan kedua untuk periode yang sama ditolak kecuali disebut *tambahan*. Laporan yang salah dibatalkan operator/keuangan (invoice ikut batal; ditolak kalau sudah ada pembayaran), lalu lapor ulang.
+   - Kartu laporan menyebut DO mana yang titipannya sudah habis (terjual/rusak semua).
+3. **Retur di luar laporan** (kedaluwarsa, ditarik karena tidak laku): `retur dari Raden Sanim 3 lemon madu 250 5 botol, masih bagus`. Nomor `RTR/{YYMMDD}/{NNN}`. Titipan langsung berkurang. Driver *membalas kartu retur* `sudah sampai gudang`; barang **layak** masuk stok gudang lagi, barang **rusak** hanya tercatat. Retur hanya untuk barang titipan.
+4. **Tanya**: `titipan di Raden Sanim 3`, `siapa yang belum lapor konsinyasi November`, `retur yang belum sampai gudang`.
+5. **Pengingat bulanan** tanggal 1 jam 09:00 WIB (`PENGINGAT_KONSINYASI`): tiap sales dapat daftar toko konsinyasinya yang belum lapor bulan lalu beserta sisa titipannya. Operator dan keuangan dapat ringkasan semua toko dan retur yang belum sampai gudang. Kalau bot mati di tanggal itu, pengingat menyusul saat bot nyala lagi di bulan yang sama.
+6. **Pengaman**: DO konsinyasi yang titipannya sudah terjual/diretur tidak bisa dibatalkan sebelum laporan/returnya dibatalkan.
+7. Tab **TITIPAN** (per toko & produk: diterima, terjual, retur, sisa, nilai, umur) dan **RETUR** di Google Sheets ditulis ulang otomatis.
+
 Riwayat status tersimpan di tabel `pesanan_event`, isi PO di `pesanan` dan `pesanan_item`, dan kartu WA yang membahas PO di `pesanan_pesan`. Tab **PESANAN** di Google Sheets ditulis ulang otomatis (500 PO terbaru) setiap ada perubahan.
 
 ### 5. Uji Tanpa WhatsApp & Tanpa Kunci AI (`scripts/simulate.js`)
@@ -207,6 +228,8 @@ node scripts/simulate.js buat_do '{"no_po":"<nomor PO dari langkah sebelumnya>"}
 node scripts/simulate.js lapor_terima '{"no_do":"<nomor DO dari langkah sebelumnya>"}'
 node scripts/simulate.js catat_pembayaran '{"jumlah":420000,"invoice":[{"no_inv":"<nomor invoice>"}]}'
 node scripts/simulate.js daftar_tagihan '{}'
+node scripts/simulate.js titipan_konsinyasi '{}'
+node scripts/simulate.js lapor_konsinyasi '{"toko":"pm raden sanim 3","periode":"november","item":[{"produk":"lemon madu 250","terjual":15,"rusak":2}]}'
 node scripts/simulate.js cek_stok '{"produk":"lemon madu 250"}'
 node scripts/simulate.js rekap_pengiriman '{"toko":"gelael mt haryono"}'
 node scripts/simulate.js batalkan_pengiriman '{"no_inv":"<nomor DO atau invoice>","alasan":"uji demo"}'

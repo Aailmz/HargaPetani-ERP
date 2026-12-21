@@ -110,6 +110,7 @@ Hasil impor dan laporan validasi tersimpan di `data/import-report.md`.
 ERP_USERS=                               # lama, opsional: nomor yang otomatis dianggap operator
 GUDANG_DEFAULT=DEPOK
 STOK_CUTOFF=2026-08-08
+GUDANG_PRODUKSI=                         # opsional: gudang tujuan hasil produksi kalau tidak ada permintaan yang menunggu (default GUDANG_DEFAULT)
 EXCEL_SUMBER=./data-source/RINCIAN_STOCK_PENGIRIMAN___PROFIT.xlsx
 DIR_DOKUMEN=./data/dokumen
 DRAFT_MENIT=30
@@ -131,7 +132,8 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 | Buat / batalkan invoice & surat jalan | operator, keuangan |
 | Status dan daftar PO, kirim ulang PDF | semua peran (sales hanya melihat PO miliknya) |
 | Cek stok, rekap pengiriman, cari master | siapa saja |
-| Atur pengguna | operator |
+| Atur pengguna, atur buffer produksi & isi per karton | operator |
+| Lapor hasil produksi, lihat kebutuhan produksi | produksi, operator |
 
 ### 4. Alur PO di WhatsApp
 
@@ -145,6 +147,18 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 7. Tanya kapan saja: `PO FR001 sampai mana?` (status + riwayat siapa melakukan apa), `PO yang menunggu approval`, `PO Fikri minggu ini`, `stok lemon madu 250 berapa?`, `rekap september per toko`.
 
 Membalas kartu bot (kartu PO baru, kartu approve, kartu status) selalu dianggap membahas PO di kartu itu, jadi nomor PO tidak perlu diketik ulang. Di grup, draft PO dipisah per pengirim, jadi dua sales bisa membuat draft bersamaan. Bot tetap membaca dan membalas di grup seperti biasa (lewat tag atau balasan ke pesan bot).
+
+### 4b. Stok dan produksi
+
+Produksi tidak 1:1 dengan PO. Bot hanya mengabari produksi kalau stok gudang tidak cukup.
+
+1. Saat PO di-approve (termasuk PO operator yang langsung disetujui), bot menghitung stok tersedia di gudang PO: stok teoritis dikurangi qty PO lain yang sudah di-approve tapi belum dibuat invoicenya, ditambah produksi yang masih berjalan.
+2. Kalau kurang, bot membuat **permintaan produksi** = kekurangan + buffer produk, lalu mengirimnya ke semua orang berperan **produksi**, contoh: `RTD Lemon Madu 500 · kurang 28 + buffer 24 = 52 botol (4 karton + 4)`. PO tetap jalan; kartu approve diberi catatan `⚠️ Stok DEPOK kurang ...`.
+3. PO yang sudah di-approve lalu diubah hanya menambah permintaan sebesar kekurangan tambahan (buffer tidak dihitung dua kali). Produk yang dihapus, gudang yang diganti, atau PO yang dibatalkan membuat permintaan lamanya dibatalkan, dan produksi dikabari.
+4. Produksi melapor hasil yang sudah masuk gudang: `sudah produksi lemon madu 500 4 karton`. Stok bertambah (`stok_masuk`, sumber `PRODUKSI`) dan permintaan ditutup urut dari yang paling lama. Operator dikabari stok terbarunya; sales dikabari kalau stok untuk PO-nya sudah siap.
+5. Atur per produk: `buffer lemon madu 500 jadi 24`, `isi karton lemon madu 500 12 botol` (operator). Buffer bawaan 0. Tanya: `produksi apa aja yang masih kurang?`, `stok lemon madu 500 berapa?` (menampilkan teoritis, sudah dipesan, sedang diproduksi, dan sisa bebas).
+
+Stok KODAU belum bisa dihitung (tidak ada data barang masuk), jadi PO dari KODAU belum dicek otomatis dan kartunya memberi tahu hal itu.
 
 Riwayat status tersimpan di tabel `pesanan_event`, isi PO di `pesanan` dan `pesanan_item`, dan kartu WA yang membahas PO di `pesanan_pesan`. Tab **PESANAN** di Google Sheets ditulis ulang otomatis (500 PO terbaru) setiap ada perubahan.
 

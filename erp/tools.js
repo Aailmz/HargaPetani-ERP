@@ -1,5 +1,5 @@
 // Definisi tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js.
-// Akses per peran (tahap 0) dan alur PO dengan approval operator (tahap 1).
+// Akses per peran (tahap 0), alur PO dengan approval operator (tahap 1), stok vs PO dan produksi (tahap 2).
 
 const { susunDraft, ubahDraft, hapusDraft } = require('./po');
 const { buatDokumenPesanan, batalkanPengiriman, ambilDokumenPengiriman } = require('./pengiriman');
@@ -8,6 +8,7 @@ const { rekapPengiriman } = require('./laporan');
 const { cocokkanToko, cocokkanProduk, cariKandidatMaster } = require('./match');
 const { lengkapiToko, buatTokoBaru, getTokoById } = require('./master');
 const pesananLib = require('./pesanan');
+const produksiLib = require('./produksi');
 const { PERAN, LABEL_PERAN, peranPengguna, punyaPeran, normalNomor, aturPengguna, daftarPengguna, formatPengguna } = require('./pengguna');
 const { nomorDariJid, parseTanggalIndo } = require('../utils');
 
@@ -34,6 +35,9 @@ const AKSES_TOOL = {
   kirim_ulang_dokumen: SEMUA_PERAN,
   atur_pengguna: ['OPERATOR'],
   daftar_pengguna: ['OPERATOR'],
+  lapor_produksi: ['PRODUKSI', 'OPERATOR'],
+  daftar_kebutuhan_produksi: ['PRODUKSI', 'OPERATOR'],
+  atur_produk: ['OPERATOR'],
   cek_stok: null,
   rekap_pengiriman: null,
   cari_master: null,
@@ -205,7 +209,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'cek_stok',
-      description: 'Cek stok teoritis (belum opname) per gudang (DEPOK/KODAU) dan opsional per produk.',
+      description: 'Cek stok teoritis (belum opname) per gudang (DEPOK/KODAU) dan opsional per produk, termasuk qty yang sudah dipesan PO yang di-approve dan yang sedang diproduksi.',
       parameters: {
         type: 'object',
         properties: {
@@ -411,6 +415,61 @@ const TOOLS_ERP = [
   {
     type: 'function',
     function: {
+      name: 'lapor_produksi',
+      description:
+        'Catat hasil produksi yang SUDAH masuk gudang ("sudah produksi lemon madu 250 2 karton", "RTD 500 jadi 48 botol"). Menambah stok dan menutup permintaan produksi. Jangan panggil untuk rencana produksi yang belum jadi.',
+      parameters: {
+        type: 'object',
+        properties: {
+          item: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                produk: { type: 'string' },
+                qty: { type: 'integer' },
+                satuan: { type: 'string', enum: ['botol', 'karton'], description: 'Default botol' },
+              },
+              required: ['produk', 'qty'],
+            },
+          },
+          gudang: { type: 'string', enum: ['DEPOK', 'KODAU'], description: 'Opsional; default gudang yang meminta produksi' },
+          catatan: { type: 'string' },
+        },
+        required: ['item'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'daftar_kebutuhan_produksi',
+      description: 'Daftar permintaan produksi yang belum terpenuhi, digabung per produk ("produksi apa aja yang masih kurang?").',
+      parameters: {
+        type: 'object',
+        properties: { gudang: { type: 'string', enum: ['DEPOK', 'KODAU'] } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'atur_produk',
+      description: 'Atur buffer produksi (botol tambahan di atas kekurangan PO) dan isi per karton satu produk (khusus operator).',
+      parameters: {
+        type: 'object',
+        properties: {
+          produk: { type: 'string' },
+          buffer: { type: 'integer', description: 'Jumlah botol buffer' },
+          isi_per_karton: { type: 'integer', description: 'Jumlah botol per karton' },
+        },
+        required: ['produk'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'daftar_pengguna',
       description: 'Daftar orang yang terdaftar beserta perannya (khusus operator).',
       parameters: {
@@ -504,6 +563,36 @@ function buatEksekutorErp(deps = {}) {
 
   const ctxPesanan = (ctx) => ({ ...ctx, peran: peranDari(ctx) });
 
+  /**
+   * Tahap 2: setelah PO di-approve (atau PO yang sudah di-approve diubah), cek stok gudangnya.
+   * Kalau kurang, kabari produksi. Mengembalikan baris ringkas untuk kartu.
+   */
+  const prosesStok = async (db, p, ctx) => {
+    let hasil;
+    try {
+      hasil = produksiLib.cekKebutuhanProduksi(db, p, ctx);
+    } catch (err) {
+      console.error('❌ Cek stok PO gagal:', err.message);
+      return { ringkas: null, peringatan: null, hasil: null };
+    }
+    let peringatan = null;
+    if (hasil.permintaan_dibatalkan?.length) {
+      await kabari(db, p, { peran: 'PRODUKSI' }, produksiLib.formatPesanBatalProduksi(p, hasil.permintaan_dibatalkan, 'PO diubah'), ctx);
+    }
+    if (hasil.permintaan_baru?.length) {
+      const terkirim = await kabari(db, p, { peran: 'PRODUKSI' }, produksiLib.formatPesanProduksi(p, hasil), ctx);
+      const pengirimProduksi = punyaPeran(peranDari(ctx), 'PRODUKSI');
+      if (!terkirim.length && !pengirimProduksi) peringatan = 'Belum ada orang produksi terdaftar yang bisa dikabari. Daftarkan dulu pakai peran produksi.';
+    }
+    return { ringkas: produksiLib.ringkasStok(hasil), peringatan, hasil };
+  };
+
+  const tempelStok = (res, stok) => {
+    if (stok.ringkas && res.kartu) res.kartu = `${res.kartu}\n${stok.ringkas}`;
+    if (stok.hasil) res.stok = stok.hasil;
+    if (stok.peringatan) res.peringatan = [res.peringatan, stok.peringatan].filter(Boolean).join(' ');
+  };
+
   const jaga = (namaTool, fn) => async (args = {}, ctx = {}) => {
     if (!bolehPakai(namaTool, peranDari(ctx))) return tolakAkses(namaTool);
     return fn(args || {}, ctx);
@@ -548,7 +637,10 @@ function buatEksekutorErp(deps = {}) {
 
       const p = res.pesanan;
       if (res.otomatis) {
-        await kabari(db, p, { peran: 'OPERATOR' }, formatKartuPesanan(p, { judul: `🆕 *PO BARU* dibuat & disetujui oleh ${namaPengirim(ctx)}` }), ctx);
+        const stok = await prosesStok(db, p, ctx);
+        tempelStok(res, stok);
+        const kartuOp = formatKartuPesanan(p, { judul: `🆕 *PO BARU* dibuat & disetujui oleh ${namaPengirim(ctx)}` });
+        await kabari(db, p, { peran: 'OPERATOR' }, stok.ringkas ? `${kartuOp}\n${stok.ringkas}` : kartuOp, ctx);
       } else {
         const terkirim = await kabari(
           db,
@@ -580,8 +672,11 @@ function buatEksekutorErp(deps = {}) {
       const res = pesananLib.setujuiPesanan(db, args.no_po, ctxPesanan(ctx));
       if (!res.ok) return res;
       const p = res.pesanan;
-      await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `✅ *PO kamu di-approve* oleh ${namaPengirim(ctx)}` }), ctx);
-      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `✅ PO ${p.no_po} (${p.toko_nama}) sudah di-approve oleh ${namaPengirim(ctx)}.`, ctx);
+      const stok = await prosesStok(db, p, ctx);
+      tempelStok(res, stok);
+      const ekor = stok.ringkas ? `\n${stok.ringkas}` : '';
+      await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `✅ *PO kamu di-approve* oleh ${namaPengirim(ctx)}` }) + ekor, ctx);
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `✅ PO ${p.no_po} (${p.toko_nama}) sudah di-approve oleh ${namaPengirim(ctx)}.${ekor}`, ctx);
       sinkronPesanan(p);
       return res;
     }),
@@ -607,6 +702,7 @@ function buatEksekutorErp(deps = {}) {
       const p = res.pesanan;
       const oleh = namaPengirim(ctx);
       const operator = punyaPeran(c.peran, 'OPERATOR');
+      if (p.status === STATUS.DISETUJUI) tempelStok(res, await prosesStok(db, p, ctx));
       if (p.sales_nomor) {
         await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `✏️ *PO kamu diubah* oleh ${oleh}`, perubahan: res.perubahan }), ctx);
       }
@@ -628,6 +724,12 @@ function buatEksekutorErp(deps = {}) {
       const teks = `🚫 PO ${p.no_po} (${p.toko_nama}) dibatalkan oleh ${namaPengirim(ctx)}${res.alasan ? `: ${res.alasan}` : ''}.`;
       await kabari(db, p, { nomor: p.sales_nomor }, teks, ctx);
       await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, teks, ctx);
+      const dibatalkan = produksiLib.batalkanPermintaanPesanan(db, p.id, 'PO dibatalkan');
+      if (dibatalkan.length) {
+        pesananLib.catatEvent(db, p.id, { aksi: 'PRODUKSI_DIBATALKAN', ctx, catatan: dibatalkan.map((r) => `${r.produk} ${r.sisa}`).join(', ') });
+        await kabari(db, p, { peran: 'PRODUKSI' }, produksiLib.formatPesanBatalProduksi(p, dibatalkan, 'PO dibatalkan'), ctx);
+        res.produksi_dibatalkan = dibatalkan.map((r) => ({ produk: r.produk, qty: r.sisa }));
+      }
       sinkronPesanan(p);
       return res;
     }),
@@ -712,10 +814,39 @@ function buatEksekutorErp(deps = {}) {
           };
         }
       }
-      return {
-        ok: true,
-        ...hitungStok(db, { gudang: args.gudang, produkId }),
-      };
+      const stok = hitungStok(db, { gudang: args.gudang, produkId });
+      if (stok.bisa_dihitung) {
+        stok.items = stok.items.map((it) => {
+          const k = produksiLib.infoKomitmen(db, stok.gudang, it.produk_id);
+          return { ...it, ...k, bebas: it.teoritis - k.dipesan_po };
+        });
+        stok.keterangan = 'bebas = teoritis dikurangi qty PO yang sudah di-approve tapi belum dibuat dokumennya';
+      }
+      return { ok: true, ...stok };
+    }),
+
+    lapor_produksi: jaga('lapor_produksi', async (args, ctx) => {
+      const db = getDb();
+      const res = produksiLib.laporProduksi(db, args, ctx);
+      if (!res.ok) return res;
+      const oleh = namaPengirim(ctx);
+      await getNotif().kirimKePeran(db, 'OPERATOR', res.kartu, { kecuali: [ctx.pengirimJid] });
+      for (const p of res.pesanan_siap) {
+        await kabari(db, p, { nomor: p.sales_nomor }, `📦 Stok untuk PO ${p.no_po} (${p.toko_nama}) sudah siap di gudang ${res.gudang} (lapor produksi ${oleh}).`, ctx);
+        sinkronPesanan(p);
+      }
+      return res;
+    }),
+
+    daftar_kebutuhan_produksi: jaga('daftar_kebutuhan_produksi', async (args) => {
+      const db = getDb();
+      const rows = produksiLib.daftarKebutuhan(db, { gudang: args.gudang });
+      return { ok: true, jumlah: rows.length, hasil: rows, kartu: produksiLib.formatDaftarKebutuhan(rows) };
+    }),
+
+    atur_produk: jaga('atur_produk', async (args, ctx) => {
+      const db = getDb();
+      return produksiLib.aturProduk(db, args, { oleh: namaPengirim(ctx) });
     }),
 
     rekap_pengiriman: jaga('rekap_pengiriman', async (args) => {

@@ -31,6 +31,9 @@ const LABEL_AKSI = {
   DIBATALKAN: 'dibatalkan',
   DOKUMEN_DIBUAT: 'invoice & surat jalan dibuat',
   DOKUMEN_DIBATALKAN: 'invoice & surat jalan dibatalkan',
+  PERLU_PRODUKSI: 'stok kurang, dikabari ke produksi',
+  STOK_SIAP: 'stok dari produksi siap',
+  PRODUKSI_DIBATALKAN: 'permintaan produksi dibatalkan',
 };
 
 // ========== NOMOR PO ==========

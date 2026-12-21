@@ -51,3 +51,12 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - **Grup:** draft PO dipisah per pengirim.
 - **Asumsi:** cukup satu operator yang approve; operator lain dikabari. Invoice & SJ masih bernomor sama (`{DDMM}/{KODE}/INV{YYYY}`) sampai tahap 3 memisahkan DO dan invoice.
 - **Belum:** cek stok saat approval + kabar ke produksi (tahap 2), laporan barang diterima driver + invoice otomatis + tukar faktur (tahap 3), pembayaran, kwitansi, pengingat (tahap 4), ringkasan pagi untuk operator.
+
+## Tahap 2: Stok vs PO dan Kabar ke Produksi (2026-12-21)
+- **Permintaan produksi (`erp/produksi.js`):** tabel baru `permintaan_produksi` (kurang, buffer, diminta, terpenuhi, status `OPEN/SELESAI/DIBATALKAN`); kolom baru `produk.buffer` (bawaan 0) dan `produk.isi_per_karton`.
+- **Cek stok saat approve:** `setujui_pesanan`, PO operator yang otomatis disetujui, dan `ubah_pesanan` pada PO yang disetujui menghitung stok tersedia = teoritis − PO lain yang disetujui + produksi berjalan. Kalau kurang, permintaan (kekurangan + buffer) dikirim ke peran produksi dan dicatat di riwayat PO (`PERLU_PRODUKSI`). PO tetap jalan.
+- **Tool baru:** `lapor_produksi` (produksi/operator; botol atau karton, menambah `stok_masuk` sumber `PRODUKSI`, menutup permintaan FIFO, kabar ke operator dan sales saat stok PO siap), `daftar_kebutuhan_produksi`, `atur_produk` (operator: buffer, isi per karton).
+- **Pembatalan:** PO batal, produk dihapus, atau gudang diganti membatalkan permintaan yang masih berjalan dan mengabari produksi.
+- **`cek_stok`:** menambah `dipesan_po`, `sedang_diproduksi`, `bebas` per produk.
+- **Asumsi:** hasil produksi masuk ke gudang permintaan tertua untuk produk itu, atau `GUDANG_PRODUKSI`/`GUDANG_DEFAULT`. Permintaan tidak dikurangi saat qty PO turun (produksi mungkin sudah jalan). Stok KODAU tidak dicek otomatis.
+- **Belum:** nilai buffer per produk (menunggu info), koreksi/batal laporan produksi yang salah input, tab Sheets untuk produksi.

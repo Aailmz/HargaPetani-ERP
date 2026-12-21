@@ -193,6 +193,8 @@ const TOOL_KARTU_ERP = [
   'batalkan_pesanan',
   'status_pesanan',
   'buat_dokumen_pesanan',
+  'lapor_produksi',
+  'daftar_kebutuhan_produksi',
 ];
 
 // ========== SYSTEM PROMPT ==========
@@ -224,11 +226,14 @@ ${
 - Operator yang membalas kartu PO dengan "ok", "approve", "acc", "setuju", atau "gas" artinya approve: panggil setujui_pesanan. "Tolak" + alasan: panggil tolak_pesanan. Approve sekaligus koreksi ("ok tapi qty jadi 10"): panggil ubah_pesanan dulu, lalu setujui_pesanan.
 - Pertanyaan status satu PO ("PO FR001 sampai mana?") pakai status_pesanan; daftar PO (menunggu approval, PO toko X, PO sales Y) pakai daftar_pesanan.
 - Invoice dan surat jalan dibuat dengan buat_dokumen_pesanan, hanya kalau diminta dan PO-nya sudah di-approve.
+- Stok dicek otomatis saat PO di-approve. Kalau kurang, bot sendiri yang mengabari produksi (kekurangan + buffer); PO tetap jalan. Jangan janji tanggal kirim berubah.
+- Orang produksi melapor hasil yang SUDAH masuk gudang ("sudah produksi lemon madu 250 2 karton"): panggil lapor_produksi. Rencana atau produksi yang belum selesai jangan dicatat. "Produksi apa aja yang masih kurang?" pakai daftar_kebutuhan_produksi.
+- Buffer produksi dan isi per karton diatur operator pakai atur_produk.
 - Daftarkan orang atau ubah perannya pakai atur_pengguna (wajib nomor WA, tanyakan dulu kalau belum ada). Peran: operator, sales, produksi, driver, keuangan; satu orang boleh lebih dari satu. Kode sales (2-4 huruf, contoh FR) dipakai di nomor PO.
 - Jangan mengarang nama toko, produk, harga, nomor PO, atau nomor invoice. Kalau tidak cocok atau ambigu, ajukan satu pertanyaan singkat dengan maksimal 3 kandidat.
 - Pertanyaan stok pakai cek_stok; rekap pengiriman pakai rekap_pengiriman; cari master pakai cari_master; lengkapi alamat/kode/jenis toko pakai lengkapi_master_toko (setelah dikonfirmasi); batal invoice pakai batalkan_pengiriman (setelah dikonfirmasi); kirim ulang PDF pakai kirim_ulang_dokumen.
 - Kalau tool menolak karena peran, sampaikan apa adanya.
-- Jangan menjanjikan fitur yang belum ada (cek stok otomatis dan kabar ke produksi, laporan barang diterima, tukar faktur, pembayaran, kwitansi, pengingat tagihan, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
+- Jangan menjanjikan fitur yang belum ada (laporan barang diterima, tukar faktur, pembayaran, kwitansi, pengingat tagihan, PO ke vendor, sell out): jawab "belum tersedia, segera menyusul ya".
 
 ATURAN SIMPAN KONTEN NON-PO (DUMP):
 - Untuk konten yang BUKAN PO pengiriman (nota belanja, obrolan penting, catatan lain), pakai alur dump lama (simpan_data, cari_data, ubah_data, hapus_data).

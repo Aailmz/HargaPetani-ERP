@@ -196,6 +196,23 @@ CREATE TABLE IF NOT EXISTS pesanan_pesan (
 );
 CREATE INDEX IF NOT EXISTS idx_pesanan_pesan ON pesanan_pesan(pesan_id);
 
+-- Tahap 2: permintaan produksi saat stok gudang tidak cukup untuk PO yang di-approve.
+CREATE TABLE IF NOT EXISTS permintaan_produksi (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pesanan_id INTEGER REFERENCES pesanan(id),
+  produk_id INTEGER NOT NULL REFERENCES produk(id),
+  gudang TEXT NOT NULL,
+  qty_kurang INTEGER NOT NULL,
+  buffer INTEGER NOT NULL DEFAULT 0,
+  qty_diminta INTEGER NOT NULL,
+  qty_terpenuhi INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'OPEN',
+  catatan TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_permintaan_produksi ON permintaan_produksi(status, produk_id);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -230,6 +247,9 @@ function init(db) {
   db.exec(DDL);
   // Migrasi: dokumen pengiriman sekarang lahir dari pesanan yang sudah di-approve
   tambahKolomBilaBelum(db, 'pengiriman', 'pesanan_id', 'INTEGER REFERENCES pesanan(id)');
+  // Tahap 2: buffer produksi dan isi per karton per produk
+  tambahKolomBilaBelum(db, 'produk', 'buffer', 'INTEGER NOT NULL DEFAULT 0');
+  tambahKolomBilaBelum(db, 'produk', 'isi_per_karton', 'INTEGER');
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

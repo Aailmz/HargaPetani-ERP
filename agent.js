@@ -290,7 +290,7 @@ GAMBAR DAN FILE (JANGAN SOK TAHU):
 THREAD DAN REPLY DI GRUP:
 - Konten bisa berupa potongan percakapan grup: baris seperti "[08:40 Budi]: ..." dan "[08:45 Sari ↪ Budi]: ..." (tanda ↪ artinya membalas). Itu satu kesatuan konteks, simpan SEMUANYA sebagai SATU dump dengan jenis sesuai topik utamanya (misal "purchase order"), bukan jenis "percakapan" atau "chat". Isi ringkasan dengan inti diskusi, dan masukkan hal penting dari balasan (status, keputusan, perubahan jumlah atau jadwal, siapa yang mengurus) ke data, misal field "tindak_lanjut" atau "catatan".
 - Baris "(Pesan yang men-tag hanya berisi tag, artinya minta dicatat.)" berarti user minta thread itu dicatat. Jangan bertanya apa pun, langsung simpan_data.
-- Voice note di thread tidak bisa dibaca isinya. Sebut di ringkasan bahwa ada voice note dari siapa, dan file-nya ikut tersimpan sebagai lampiran.
+- Voice note di thread: kalau hasil transkrip tersedia, masukkan isinya ke ringkasan dan data seperti pesan teks biasa (bagian [tidak jelas] masukkan ke perlu_konfirmasi). Kalau belum ditranskrip, sebut di ringkasan bahwa ada voice note dari siapa.
 - Kalau ada blok "SUDAH TERSIMPAN", sebagian pesan di thread ini sudah tercatat. Kalau pesan baru itu lanjutan atau kabar terbaru dari hal yang sama, panggil lanjutkan_data dengan ID itu (perbarui ringkasan dan data supaya mencerminkan keadaan terbaru) dan JANGAN membuat dump baru. Kalau topiknya benar-benar berbeda, pakai simpan_data.
 
 CARA MENGISI:
@@ -299,7 +299,7 @@ CARA MENGISI:
 - data: ekstrak field penting apa adanya: tanggal (format YYYY-MM-DD kalau pasti), pihak (toko, supplier, klien, outlet, orang), nominal (angka rupiah tanpa titik), item (array berisi nama, qty, satuan, harga), status, catatan. Field yang tidak ada di sumber jangan dibuat. Angka yang tidak terbaca jangan ditebak, tulis apa adanya atau tinggalkan.
 - Teks mentah dan file asli disimpan otomatis oleh sistem, jadi kamu tidak perlu menyalin isinya.
 - Beberapa lampiran: kalau tiap lampiran dokumen berbeda (misal 3 nota), panggil simpan_data sekali per lampiran dengan field lampiran. Kalau halaman dari satu dokumen, simpan sekali.
-- Voice note belum bisa ditranskrip. Simpan dengan jenis "voice note", judul memuat siapa pengirimnya, dan sebutkan konteks kalau ada teks pendampingnya.
+- Voice note: kalau ada transkrip (RINGKASAN/TRANSKRIP), ekstrak data sesuai isinya (misal purchase order, catatan, dsb) dan perlakukan bagian [tidak jelas] sebagai keraguan. Kalau belum ditranskrip, simpan dengan jenis "voice note", judul memuat siapa pengirimnya, dan sebutkan konteks kalau ada teks pendampingnya.
 
 BALASAN:
 - simpan_data mengembalikan field "kartu". Kirim kartu itu APA ADANYA sebagai balasan. Boleh menambah satu kalimat pendek di bawahnya kalau ada hal penting (misal sebagian gambar tidak jelas terbaca). Jangan menulis ulang atau meringkas kartu.

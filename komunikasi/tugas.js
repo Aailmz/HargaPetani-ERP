@@ -90,7 +90,7 @@ function cariOrang(kandidat, teks) {
     if (hasil.length === 1) return { orang: hasil[0] };
     if (hasil.length > 1) return { error: `Ada beberapa orang bernama "${teks}": ${hasil.map((p) => `${p.nama} (${p.nomor})`).join(', ')}. Tanyakan yang mana.` };
   }
-  return { error: `"${teks}" tidak ada di daftar orang yang bisa diberi tugas oleh pengirim ini. Yang bisa: ${kandidat.map((p) => p.nama || p.nomor).join(', ') || '(tidak ada)'}. Kalau orangnya belum terdaftar, minta operator mendaftarkan.` };
+  return { error: `"${teks}" tidak ada di daftar orang yang bisa dihubungi pengirim ini lewat bot. Yang bisa: ${kandidat.map((p) => p.nama || p.nomor).join(', ') || '(tidak ada)'}. Kalau orangnya belum terdaftar, minta operator mendaftarkan.` };
 }
 
 // ========== DATA ==========

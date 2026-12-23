@@ -113,3 +113,9 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - Tag nama memakai ID anggota dari metadata grup karena grup model baru memakai LID.
 - Tenggat wajib dan harus disetujui yang ditugasi: kolom `persetujuan` (SETUJU, MENUNGGU, NEGO), `usul_tenggat`, `alasan_tenggat`, `pesan_tanya`. Tugas yang dibuat sebelum aturan ini dianggap SETUJU dan boleh tanpa tenggat.
 - Belum ada: tugas berulang dan pengenalan libur nasional.
+
+## Mode Komunikasi: siaran owner (2026-12-23)
+
+- `siaran.js` (data dan tampilan), `siaran-tools.js` (tool agent), `kirimSiaran` dan `tarikSiaran` di `pengirim.js`.
+- Tool pembuat siaran hanya ditawarkan kalau pengirimnya owner di chat pribadi. `balas_siaran` hanya untuk orang yang menerima siaran lewat chat pribadi dalam 3 hari terakhir.
+- `kirim_siaran` ditolak di giliran yang sama dengan pembuatan atau perubahan drafnya, sama seperti `kirim_laporan`.

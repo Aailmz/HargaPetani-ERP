@@ -478,6 +478,29 @@ CREATE TABLE IF NOT EXISTS tugas_pesan (
   PRIMARY KEY (pesan_id, chat_jid, tugas_id)
 );
 
+-- Siaran dari owner ke grup atau orang. status: DRAF (termasuk terkirim sebagian), TERKIRIM, BATAL, DITARIK
+CREATE TABLE IF NOT EXISTS siaran (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dari_nomor TEXT NOT NULL,
+  dari_nama TEXT,
+  pesan_json TEXT NOT NULL, -- [{ isi, grup: [kode grup], orang: [nomor] }]
+  file_json TEXT NOT NULL DEFAULT '[]',
+  atas_nama TEXT, -- ditulis di pengumuman hanya kalau owner memintanya
+  status TEXT NOT NULL DEFAULT 'DRAF',
+  pratinjau_id TEXT, -- pesan pratinjau terakhir, supaya "ok" jelas maksudnya
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  dikirim_at TEXT
+);
+CREATE TABLE IF NOT EXISTS siaran_pesan (
+  siaran_id INTEGER NOT NULL REFERENCES siaran(id),
+  sasaran TEXT NOT NULL, -- kode grup atau nomor
+  chat_jid TEXT NOT NULL,
+  pesan_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (siaran_id, sasaran, pesan_id)
+);
+CREATE INDEX IF NOT EXISTS idx_siaran_pesan_sasaran ON siaran_pesan(sasaran);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

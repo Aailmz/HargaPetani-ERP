@@ -18,6 +18,8 @@ const TIM = {
   GROWTH: { peran: 'GROWTH', nama: 'Growth' },
 };
 const BELUM_JELAS = 'BELUM_JELAS';
+// Grup tujuan siaran: kode -> nama (STOK dan PRODUKSI memakai grup yang sama)
+const GRUP = Object.fromEntries(Object.values(JENIS).filter((j) => j.env).map((j) => [j.env.replace('GRUP_', ''), j.tujuan]));
 
 // Laporan orang lain yang boleh dilihat tiap peran (laporan sendiri selalu boleh, OPERATOR boleh semua)
 const BOLEH_LIHAT = {
@@ -50,6 +52,8 @@ function grupUntuk(jenis) {
   return grupUji() || bacaGrup(j.env);
 }
 
+const jidGrup = (kode) => grupUji() || bacaGrup(`GRUP_${kode}`);
+
 /** Jenis laporan yang masuk ke grup ini. Kosong = grup ini tidak dilayani bot sama sekali. */
 function jenisDiGrup(jid) {
   return Object.keys(JENIS).filter((k) => grupUntuk(k) === jid);
@@ -78,4 +82,4 @@ function statusGrup() {
   return env.map((e) => `${e}: ${bacaGrup(e) || '(belum diisi, laporan jenis ini tidak bisa dikirim)'}`);
 }
 
-module.exports = { JENIS, TIM, BELUM_JELAS, timDiGrup, modeKomunikasi, grupUji, grupUntuk, jenisDiGrup, jenisBolehDilihat, labelTujuan, statusGrup };
+module.exports = { JENIS, TIM, GRUP, jidGrup, BELUM_JELAS, timDiGrup, modeKomunikasi, grupUji, grupUntuk, jenisDiGrup, jenisBolehDilihat, labelTujuan, statusGrup };

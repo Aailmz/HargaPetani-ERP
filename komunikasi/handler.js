@@ -6,7 +6,9 @@ const fs = require('fs');
 const lapLib = require('./laporan');
 const agent = require('./agent');
 const T = require('./tugas');
+const SR = require('./siaran');
 const { selesaikan, jawabTenggat } = require('./tugas-tools');
+const { kabarSiaran, batalkan } = require('./siaran-tools');
 const { buatJadwal } = require('./jadwal');
 const { kabarTerkirim, kabarBatal } = require('./tools');
 const { buatPengirim } = require('./pengirim');
@@ -96,6 +98,27 @@ function buatHandler(dep) {
     return true;
   }
 
+  /** Kirim ke owner dan ingat pesannya sebagai yang dijawab "ok" untuk siaran ini. */
+  async function tampilkanSiaran(jid, nomor, id, teks) {
+    const r = await wa.kirimPribadi(nomor, teks, { jid });
+    SR.perbarui(db, id, { pratinjau_id: r?.key?.id || null });
+  }
+
+  /** "ok" / "batal" yang jelas menunjuk pratinjau siaran terakhir. true kalau tertangani. */
+  async function siaranCepat({ teks, dikutip, jid, nomor }) {
+    const batal = BATAL.test(teks);
+    if (!batal && !SETUJU.test(teks) && !SETUJU_LONGGAR.test(teks)) return false;
+    const s = SR.drafTerbuka(db, nomor);
+    if (!s?.pratinjau_id || s.pratinjau_id !== (dikutip || wa.terakhir.get(nomor))) return false;
+    // ada draf laporan yang juga menunggu "ok": biar model yang memastikan maksudnya
+    if (!dikutip && lapLib.drafTerbuka(db, nomor).length) return false;
+    const kabar = batal ? batalkan(db, s) : kabarSiaran(db, await wa.kirimSiaran(s.id));
+    await tampilkanSiaran(jid, nomor, s.id, kabar);
+    riwayat.simpan(`lap:${nomor}`, 'user', teks);
+    riwayat.simpan(`lap:${nomor}`, 'assistant', kabar);
+    return true;
+  }
+
   /** "selesai" sebagai jawaban atas pesan tentang satu tugas miliknya. true kalau tertangani. */
   async function tugasSelesai({ teks, dikutip, jid, nomor, nama }) {
     if (!SELESAI.test(teks)) return false;
@@ -142,7 +165,7 @@ function buatHandler(dep) {
     const nama = getPengguna(db, nomor)?.nama || akhir.nama || nomor;
     const dikutip = akhir.ci?.quotedMessage ? akhir.ci.stanzaId : null;
     const satu = items.length === 1 && !items[0].info ? items[0].teks.trim() : null;
-    if (satu && ((await jalanPintas({ teks: satu, dikutip, jid, nomor })) || (await tugasSelesai({ teks: satu, dikutip, jid, nomor, nama })) || (await tenggatSetuju({ teks: satu, dikutip, jid, nomor, nama })))) return;
+    if (satu && ((await jalanPintas({ teks: satu, dikutip, jid, nomor })) || (owner && (await siaranCepat({ teks: satu, dikutip, jid, nomor }))) || (await tugasSelesai({ teks: satu, dikutip, jid, nomor, nama })) || (await tenggatSetuju({ teks: satu, dikutip, jid, nomor, nama })))) return;
 
     if (kenaLimit(senderJid)) {
       await wa.kirimPribadi(nomor, 'Pesan dari kamu sudah banyak sekali dalam sejam terakhir. Coba lagi sebentar lagi ya.', { jid });
@@ -191,11 +214,12 @@ function buatHandler(dep) {
     const catatan = konten.lampiran.filter((l) => !l.path && l.gagal).map((l) => `⚠️ ${l.namaAsli || l.tipe} tidak ikut: ${l.gagal}.`);
     if (jumlahFile > MAKS_LAMPIRAN) catatan.push(`⚠️ Sekali kirim maksimal ${MAKS_LAMPIRAN} file, jadi ${jumlahFile - MAKS_LAMPIRAN} file pertama tidak ikut. Kirim lagi sisanya ya.`);
     if (hasil.error) console.error('❌ Agent komunikasi error:', hasil.error);
-    const gagalTotal = hasil.error && !hasil.kabar.length && !hasil.pratinjau.size && !hasil.teks;
+    const gagalTotal = hasil.error && !hasil.kabar.length && !hasil.pratinjau.size && !hasil.siaran.size && !hasil.teks;
     const teks = [...hasil.kabar, ...catatan, gagalTotal ? 'Ada kendala teknis, boleh coba kirim ulang sebentar lagi?' : hasil.teks].filter(Boolean).join('\n\n');
     if (teks) await wa.kirimPribadi(nomor, teks, { jid });
-    else if (!hasil.pratinjau.size) await wa.kirimPribadi(nomor, 'Maaf, aku belum nangkep maksudnya. Boleh diulang?', { jid });
+    else if (!hasil.pratinjau.size && !hasil.siaran.size) await wa.kirimPribadi(nomor, 'Maaf, aku belum nangkep maksudnya. Boleh diulang?', { jid });
     await tampilkanPratinjau(jid, nomor, hasil.pratinjau);
+    for (const id of hasil.siaran) await tampilkanSiaran(jid, nomor, id, SR.kartuPratinjau(db, SR.getSiaran(db, id)));
 
     for (const f of hasil.fileDiminta) {
       try {
@@ -209,7 +233,7 @@ function buatHandler(dep) {
     if (gagalTotal) return;
     const kartu = [...hasil.pratinjau.keys()].map((id) => lapLib.getLaporan(db, id)).map((l) => `[Pratinjau ${lapLib.formatId(l.id)} ditampilkan: ${l.judul}${l.pertanyaan.length ? `; ditanyakan: ${l.pertanyaan.join(' / ')}` : ''}]`);
     riwayat.simpan(`lap:${nomor}`, 'user', hasil.teksUser);
-    riwayat.simpan(`lap:${nomor}`, 'assistant', [teks, ...kartu].filter(Boolean).join('\n') || '(diam)');
+    riwayat.simpan(`lap:${nomor}`, 'assistant', [teks, ...kartu, ...[...hasil.siaran].map((id) => `[Pratinjau siaran ${SR.formatId(id)} ditampilkan]`)].filter(Boolean).join('\n') || '(diam)');
   }
 
   function selesaiMenunggu(kunci) {

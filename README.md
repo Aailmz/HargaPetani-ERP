@@ -42,6 +42,18 @@ Anggota tim = orang dengan peran sales (Canvassing) atau growth (Growth). Perint
 
 Datanya di tabel `tugas` dan `tugas_pesan`. Jam diatur lewat `JAM_TUGAS_PAGI` dan `JAM_TUGAS_SORE`.
 
+### Siaran (khusus owner)
+
+Hanya nomor `OWNER_JID`, lewat chat pribadi. Contoh: "broadcast ke semua grup besok libur", "umumin ke grup PO ...", "bilangin Budi suruh telpon aku".
+
+- **Tujuan:** semua grup di tabel atas (yang ID-nya sudah diisi), grup tertentu, orang tertentu, satu peran, atau semua orang terdaftar. Isinya boleh beda per grup. Lampiran di pesan yang sama ikut ke semua tujuan.
+- **Nama pengirim:** pengumuman tidak menyebut dari siapa, kecuali diminta ("tulis dari Mirza"). Titipan pesan untuk satu orang selalu menyebut nama owner.
+- **Persetujuan:** pratinjau tampil persis seperti yang akan diterima, dan baru terkirim setelah *ok*. Kalau ada yang gagal, *ok* berikutnya cuma mengirim ke yang gagal.
+- **Salah kirim:** "hapus siaran tadi" menghapusnya dari semua tujuan, maksimal 48 jam setelah dikirim.
+- **Balasan:** jawaban lewat chat pribadi diteruskan ke owner. Balasan di grup tidak diteruskan.
+
+Datanya di tabel `siaran` dan `siaran_pesan`.
+
 ---
 
 # Mode ERP dan dump (`MODE_BOT=erp`)

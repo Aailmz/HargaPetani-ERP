@@ -7,6 +7,7 @@ const { nomorDenganPeran, normalNomor, getPengguna } = require('../erp/pengguna'
 const { jidDariNomor } = require('../erp/notif');
 const { grupUntuk, JENIS } = require('./konfig');
 const tugasLib = require('./tugas');
+const siaranLib = require('./siaran');
 const { nomorDariJid } = require('../utils');
 
 const MAKS_CAPTION = 1000;
@@ -191,6 +192,53 @@ function buatPengirim({ db, getSock, riwayat }) {
     }
   }
 
+  /** Kirim siaran ke tujuan yang belum menerimanya. Kalau ada yang gagal, statusnya tetap DRAF supaya bisa dicoba lagi ke situ saja. */
+  async function kirimSiaran(id) {
+    const s = siaranLib.getSiaran(db, id);
+    const sudah = new Set(siaranLib.pesanTerkirim(db, id).map((x) => x.sasaran));
+    const berhasil = [];
+    const gagal = [];
+    const fileGagal = new Set();
+    for (const k of s.pesan.flatMap((p) => siaranLib.kiriman(db, s, p))) {
+      if (k.sasaran.every((x) => sudah.has(x))) continue;
+      if (berhasil.length || gagal.length) await tunggu(JEDA_MS * 4); // jangan membanjiri WhatsApp
+      try {
+        if (!k.jid) throw new Error('ID grup belum diisi');
+        const r = await kirimPaket(k.jid, k.teks, s.files, undefined, (terkirim) => siaranLib.catatPesan(db, id, k.sasaran, k.jid, terkirim?.key?.id));
+        if (k.nomor) masukKe(k.nomor, k.teks);
+        r.gagal.forEach((f) => fileGagal.add(f));
+        berhasil.push(...k.sasaran);
+      } catch (err) {
+        console.error(`❌ Siaran ${siaranLib.formatId(id)} ke ${k.jid || k.sasaran} gagal:`, err.message);
+        gagal.push(...k.sasaran);
+      }
+    }
+    console.log(`📢 Siaran ${siaranLib.formatId(id)}: ${berhasil.length} tujuan terkirim, ${gagal.length} gagal`);
+    if (!gagal.length) db.prepare("UPDATE siaran SET status = 'TERKIRIM', dikirim_at = CURRENT_TIMESTAMP WHERE id = ?").run(id);
+    return { siaran: siaranLib.getSiaran(db, id), berhasil, gagal, fileGagal: [...fileGagal] };
+  }
+
+  async function tarikSiaran(id) {
+    const rows = siaranLib.pesanTerkirim(db, id);
+    const nama = siaranLib.formatId(id);
+    if (!rows.length || siaranLib.getSiaran(db, id).status === siaranLib.STATUS.DITARIK) return { error: `${nama} tidak sedang terkirim, jadi tidak ada yang ditarik.` };
+    const batas = Date.now() - TARIK_MAKS_JAM * 3600000;
+    if (rows.some((x) => Date.parse(`${x.created_at.replace(' ', 'T')}Z`) < batas)) return { error: `${nama} sudah lebih dari ${TARIK_MAKS_JAM} jam, WhatsApp tidak bisa menghapusnya lagi. Tawarkan mengirim siaran ralat.` };
+    const gagal = new Set();
+    // di mode percobaan satu pesan mewakili beberapa grup, cukup dihapus sekali
+    for (const x of new Map(rows.map((r) => [`${r.chat_jid} ${r.pesan_id}`, r])).values()) {
+      try {
+        await getSock().sendMessage(x.chat_jid, { delete: { remoteJid: x.chat_jid, fromMe: true, id: x.pesan_id } });
+        await tunggu(JEDA_MS);
+      } catch (err) {
+        console.error('❌ Tarik siaran gagal:', err.message);
+        gagal.add(x.sasaran);
+      }
+    }
+    db.prepare("UPDATE siaran SET status = 'DITARIK' WHERE id = ?").run(id);
+    return { gagal: [...gagal] };
+  }
+
   /** Nomor -> JID untuk men-tag di grup ini. Grup model baru memakai LID, jadi diambil dari daftar anggotanya. */
   async function anggotaGrup(grupJid) {
     try {
@@ -207,7 +255,7 @@ function buatPengirim({ db, getSock, riwayat }) {
     tugasLib.catatPesan(db, grupJid, r?.key?.id, ids);
   }
 
-  return { terakhir, kirimTugas, anggotaGrup, kirimDaftarTugas, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
+  return { terakhir, kirimTugas, kirimSiaran, tarikSiaran, anggotaGrup, kirimDaftarTugas, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
 }
 
 module.exports = { buatPengirim };

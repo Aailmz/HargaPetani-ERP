@@ -86,6 +86,18 @@ describe('Siaran', () => {
     assert.doesNotMatch(teksKe(G.PO), /Dari:/);
   });
 
+  it('teks panjang yang terpotong tepat di tengah emoji tidak merusak permintaan ke AI', async () => {
+    const utuh = () => S.permintaan.every((p) => JSON.stringify(p.messages) === JSON.stringify(JSON.parse(JSON.stringify(p.messages), (k, v) => (typeof v === 'string' ? v.toWellFormed() : v))));
+    // dua panjang berselisih satu huruf, jadi salah satunya pasti jatuh di tengah emoji di setiap titik potong
+    for (const awal of ['', 'a']) {
+      await siap([{ grup: ['PO'], isi: awal + '🙏'.repeat(2000) }], { teks: awal + '🙏'.repeat(2000) });
+      await chat({ dari: OWNER, teks: 'halo' }, 'Halo.');
+      await chat({ dari: OWNER, teks: 'kirim yang tadi' }, [['kirim_siaran', { id: id() }]], '[SELESAI]');
+      await chat({ dari: OWNER, teks: 'halo' }, 'Halo.');
+      assert.ok(utuh());
+    }
+  });
+
   it('gagal sebagian: "ok" berikutnya cuma ke yang gagal', async () => {
     await siap([{ grup: ['SEMUA'], isi: 'Halo' }]);
     S.gagalKe = G.DELIVERY;
@@ -105,6 +117,18 @@ describe('Siaran', () => {
       assert.equal(ke(g)[0].isi.fileName, 'poster.zip');
       assert.match(ke(g)[0].isi.caption, /Poster baru/);
     }
+  });
+
+  it('file yang dikirim duluan bisa dipakai, dan penerima bisa membalas dengan file', async () => {
+    await chat({ dari: OWNER, isi: dokumen('poster.zip') }, 'Ini mau diapakan?');
+    const lap = db.prepare('SELECT * FROM laporan ORDER BY id DESC LIMIT 1').get();
+    await chat({ dari: OWNER, teks: 'kirim ke fikri' }, [['siapkan_siaran', { pesan: [{ orang: ['Fikri'], isi: 'Pasang ini ya' }], lampiran_dari: `LAP-${lap.id}` }]], '[SELESAI]');
+    await chat({ dari: OWNER, teks: 'ok' });
+    assert.equal(ke(FIKRI)[0].isi.fileName, 'poster.zip');
+    await chat({ dari: FIKRI, isi: dokumen('bukti.zip') }, [['balas_siaran', { id: id(), teks: '' }]], '[SELESAI]');
+    const balasan = ke(OWNER).at(-1).isi;
+    assert.equal(balasan.fileName, 'bukti.zip');
+    assert.match(balasan.caption, /\*Fikri\* membalas/);
   });
 
   it('batal, dan tarik yang sudah terkirim', async () => {

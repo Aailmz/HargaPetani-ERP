@@ -31,7 +31,7 @@ function buatJadwal({ db, wa }) {
     const kini = T.sekarang(refDate);
     const rows = db.prepare(`SELECT * FROM tugas WHERE status IN ('BELUM', 'KENDALA') AND ingatkan_at <= ? AND diingatkan_at IS NULL AND gagal_ingat < ? ORDER BY ingatkan_at, id`).all(kini, MAKS_GAGAL);
     for (const t of rows) {
-      if (await wa.kirimTugas(t.untuk_nomor, T.kartuTugas(db, t, '⏰ *Pengingat*'), [t.id], { tanya: t.persetujuan === T.SEPAKAT.MENUNGGU ? [t.id] : [] })) {
+      if (await wa.kirimTugas(t.untuk_nomor, T.kartuTugas(db, t, '⏰ *Pengingat*'), [t.id], { tanya: t.persetujuan === T.SEPAKAT.MENUNGGU ? [t.id] : [], files: T.fileTugas(db, t.id) })) {
         T.perbarui(db, t.id, { diingatkan_at: kini });
         continue;
       }
@@ -43,12 +43,15 @@ function buatJadwal({ db, wa }) {
     return rows.length;
   }
 
-  /** Tugas yang sudah tertulis di pesan pagi tidak diingatkan lagi pada jam yang sama. Yang gagal terkirim tetap ditangani kirimPengingat. */
+  /**
+   * Tugas yang sudah tertulis di pesan pagi tidak diingatkan lagi pada jam yang sama. Yang gagal terkirim, dan yang punya
+   * file (pesan pagi cuma teks), tetap ditangani kirimPengingat.
+   */
   async function kirimPagiPribadi(refDate) {
     const kini = T.sekarang(refDate);
     for (const p of susunPagiPribadi(db, refDate)) {
       if (!(await wa.kirimTugas(p.nomor, p.teks, p.ids, { tanya: p.tanya }))) continue;
-      for (const id of p.ids) db.prepare('UPDATE tugas SET diingatkan_at = ? WHERE id = ? AND untuk_nomor = ? AND ingatkan_at <= ? AND diingatkan_at IS NULL').run(kini, id, p.nomor, kini);
+      for (const id of p.ids) db.prepare('UPDATE tugas SET diingatkan_at = ? WHERE id = ? AND untuk_nomor = ? AND ingatkan_at <= ? AND diingatkan_at IS NULL AND NOT EXISTS (SELECT 1 FROM tugas_file WHERE tugas_id = tugas.id)').run(kini, id, p.nomor, kini);
     }
   }
 

@@ -1,9 +1,8 @@
 // Siaran: pengumuman atau pesan dari owner ke grup dan/atau orang. Isinya boleh beda per tujuan.
 // Sasaran disimpan sebagai kode grup ("PO") atau nomor WA ("628...").
 
-const fs = require('fs');
-const path = require('path');
 const lapLib = require('./laporan');
+const { salinFile } = require('./berkas');
 const { namaDari } = require('./tugas');
 const { GRUP, jidGrup, grupUji } = require('./konfig');
 const { jidDariNomor } = require('../erp/notif');
@@ -32,18 +31,8 @@ function perbarui(db, id, kolom) {
   return getSiaran(db, id);
 }
 
-/** Pindahkan lampiran pesan ini ke folder data, menggantikan lampiran siaran yang lama. */
-function gantiFile(db, id, lampiran, dir) {
-  fs.mkdirSync(dir, { recursive: true });
-  const files = lampiran.map((lp, i) => {
-    const tujuan = path.join(dir, `${formatId(id)}-${i + 1}-${Date.now().toString(36)}${path.extname(lp.path)}`);
-    fs.copyFileSync(lp.path, tujuan);
-    fs.unlinkSync(lp.path);
-    lp.dipakai = true;
-    return { path: tujuan, nama_asli: lp.namaAsli || null, mimetype: lp.mimetype || null, tipe: lp.tipe, ukuran: lp.ukuran || 0 };
-  });
-  return perbarui(db, id, { file_json: JSON.stringify(files) });
-}
+/** Lampiran baru menggantikan lampiran siaran yang lama. */
+const gantiFile = (db, id, files, dir) => perbarui(db, id, { file_json: JSON.stringify(salinFile(files, dir, formatId(id))) });
 
 /** Draf siaran terakhir milik nomor ini (maksimal 2 hari), termasuk yang baru terkirim sebagian. */
 function drafTerbuka(db, nomor) {

@@ -64,9 +64,9 @@ function buatPengirim({ db, getSock, riwayat }) {
     for (const f of urut.slice(mulai)) {
       await tunggu(JEDA_MS);
       try {
-        saatTerkirim(await getSock().sendMessage(jid, muatanFile(f)), f.nama_asli || `[${f.tipe}]`);
+        saatTerkirim(await getSock().sendMessage(jid, muatanFile(f)), f.nama_asli || f.namaAsli || `[${f.tipe}]`);
       } catch (err) {
-        gagal.push(f.nama_asli || f.tipe);
+        gagal.push(f.nama_asli || f.namaAsli || f.tipe);
         console.error('❌ Kirim file laporan gagal:', err.message);
       }
     }
@@ -175,17 +175,26 @@ function buatPengirim({ db, getSock, riwayat }) {
     return { ok: true, tujuan: lapLib.namaPengirim(db, lap) };
   }
 
-  /** Pesan pribadi soal tugas. Diingat di riwayat dan ditautkan ke tugasnya, jadi "selesai" langsung nyambung. false kalau gagal.
-   * `tanya`: ID tugas yang persetujuan tenggatnya ditanyakan di pesan ini, supaya "setuju" juga nyambung. */
-  async function kirimTugas(nomor, teks, ids, { tanya = [] } = {}) {
+  /**
+   * Pesan pribadi soal tugas. Diingat di riwayat dan ditautkan ke tugasnya, jadi "selesai" langsung nyambung.
+   * `tanya`: ID tugas yang persetujuan tenggatnya ditanyakan di pesan ini, supaya "setuju" juga nyambung.
+   * Mengembalikan { gagal: [nama file yang tidak terkirim] }, atau false kalau pesannya sendiri gagal.
+   */
+  async function kirimTugas(nomor, teks, ids, { tanya = [], files = [] } = {}) {
+    const jid = jidDariNomor(nomor);
+    let r = null;
     try {
-      const r = await kirimPribadi(nomor, teks);
-      tugasLib.catatPesan(db, jidDariNomor(nomor), r?.key?.id, ids);
-      riwayat?.simpan(`lap:${normalNomor(nomor)}`, 'assistant', teks);
+      const { gagal } = await kirimPaket(jid, teks, files, undefined, (terkirim) => {
+        r = r || terkirim;
+        tugasLib.catatPesan(db, jid, terkirim?.key?.id, ids);
+      });
+      for (const f of files) f.ikut = true;
+      terakhir.set(normalNomor(nomor), r?.key?.id || null);
+      riwayat?.simpan(`lap:${normalNomor(nomor)}`, 'assistant', files.length ? `${teks}\n[lampiran: ${lapLib.ringkasFile(files)}]` : teks);
       for (const id of ids) db.prepare('UPDATE tugas SET dikabari = 1 WHERE id = ? AND untuk_nomor = ?').run(id, normalNomor(nomor));
       for (const id of tanya) db.prepare('UPDATE tugas SET pesan_tanya = ? WHERE id = ?').run(r?.key?.id || null, id);
       await tunggu(JEDA_MS);
-      return true;
+      return { gagal };
     } catch (err) {
       console.error(`❌ Pesan tugas ke ${nomor} gagal:`, err.message);
       return false;

@@ -19,6 +19,7 @@ const { nomorDariJid, potong } = require('../utils');
 const JEDA_MS = Number(process.env.JEDA_CHAT_DETIK ?? 5) * 1000; // tunggu pengirim selesai, supaya beberapa foto jadi satu laporan
 const JEDA_MAKS_MS = 60 * 1000;
 const MAKS_LAMPIRAN = 10;
+const SIMPAN_FILE_GRUP_MS = 3600 * 1000;
 const JEDA_TOLAK_MS = 6 * 3600 * 1000; // orang yang belum terdaftar cukup diberi tahu sekali per 6 jam
 
 const PENUTUP = '(?:[\\s,]+(?:ya|yaa|aja|saja|kirim|kirimin|dong|deh|lah|pak|bu|mas|mbak|kak|gan|bos|bot|sudah|udah|bener|benar))*[\\s.!👍🙏✅]*$';
@@ -37,6 +38,7 @@ function buatHandler(dep) {
   const jadwal = buatJadwal({ db, wa });
   const tunggu = new Map(); // chat pribadi -> { items, timer, mulai, terakhir }
   const ditolak = new Map();
+  const fileGrup = new Map(); // pertanyaan bot di grup -> file yang menunggu jawabannya
   lapLib.pulihkanMengirim(db);
 
   /** WhatsApp kadang hanya memberi LID (ID samaran); cari nomor aslinya supaya pendaftaran bisa dicocokkan. */
@@ -203,11 +205,12 @@ function buatHandler(dep) {
     });
 
     // File yang belum masuk laporan mana pun tidak boleh hilang hanya karena model lupa atau bertanya dulu
-    const nganggur = konten.lampiran.filter((l) => l.path && !l.dipakai);
-    if (nganggur.length && !hasil.adaTool) {
+    const nganggur = konten.lampiran.filter((l) => l.path && !l.dipakai && !l.ikut);
+    if (nganggur.length && nganggur.length === konten.lampiran.filter((l) => l.path).length) {
       const lap = lapLib.buatLaporan(db, { jenis: BELUM_JELAS, judul: 'Kiriman belum diberi judul', isi: potong(konten.teks, 1500) || '(tanpa keterangan)', teksAsli: konten.teks, pertanyaan: [], pengirim: { nomor, nama } });
       lapLib.simpanFile(db, lap.id, nganggur, dirLaporan);
-      hasil.pratinjau.set(lap.id, []);
+      // bot sedang bertanya ("tenggatnya kapan?"): filenya cukup disimpan diam-diam sampai dijawab
+      if (!hasil.teks.includes('?')) hasil.pratinjau.set(lap.id, []);
     }
     hapusSementara(konten.lampiran);
 
@@ -306,31 +309,55 @@ function buatHandler(dep) {
     return hasil;
   }
 
+  /** File untuk tugas dari grup: yang menempel di pesannya, atau di pesan orang yang dia balas. Tidak dibaca isinya. */
+  async function lampiranGrup(p, kutipan) {
+    const sumber = [p.info ? { waMsg: p.m, info: p.info } : null, kutipan?.info && !p.balasBot ? kutipan : null].filter(Boolean);
+    const hasil = [];
+    for (const x of sumber) hasil.push({ ...(await media.ambilLampiran(x.waMsg, x.info, getSock(), { baca: false })), idx: hasil.length + 1 });
+    return hasil;
+  }
+
   async function prosesTagGrup(p, jenis, tim) {
     const senderJid = await nomorAsli(p.senderJid);
     if (kenaLimit(senderJid)) return;
     const namaG = await namaGrup(p.chatJid);
     const nomor = normalNomor(senderJid);
     const dikutip = p.ci?.quotedMessage ? p.ci.stanzaId : null;
-    const kutipan = dikutip ? itemDariKutipan(p.ci, p.chatJid).teks : null;
+    const itemKutipan = dikutip ? itemDariKutipan(p.ci, p.chatJid) : null;
+    const kutipan = itemKutipan?.teks ?? null;
+    const peran = peranPengguna(db, senderJid, { isOwner: isOwner(senderJid) });
+    let lampiran = tim.length && peran.length ? await lampiranGrup(p, itemKutipan) : [];
+    // jawaban atas pertanyaan bot ("kapan?"): pakai file dari pesan yang tadi
+    if (!lampiran.length && dikutip && fileGrup.get(dikutip)?.nomor === nomor) {
+      lampiran = fileGrup.get(dikutip).lampiran;
+      fileGrup.delete(dikutip);
+    }
     const hasil = await agent.jalankan({
       db,
       wa,
       dirLaporan,
       isOwner: false,
-      peran: peranPengguna(db, senderJid, { isOwner: isOwner(senderJid) }),
+      peran,
       grup: { jid: p.chatJid, nama: namaG, jenis, tim },
       pengirim: { nomor, nama: getPengguna(db, nomor)?.nama || p.nama, jid: senderJid },
-      konten: { teks: (await namaiSebutan(p.teks, p.ci)) || '(cuma men-tag)', lampiran: [] },
+      konten: { teks: (await namaiSebutan(p.teks, p.ci)) || '(cuma men-tag)', lampiran },
       riwayat: [],
       kutipan,
       rujukanTugas: T.cariByPesan(db, dikutip),
     });
     if (hasil.error) console.error('❌ Agent grup error:', hasil.error);
     const teks = [...hasil.kabar, hasil.teks].filter(Boolean).join('\n\n');
+    const bertanya = lampiran.some((l) => l.path) && !lampiran.some((l) => l.ikut) && hasil.teks.includes('?');
+    if (!bertanya) hapusSementara(lampiran);
     if (!teks && !hasil.error && !p.ditag) return; // basa-basi di bawah daftar tugas tidak perlu ditanggapi
     const r = await getSock().sendMessage(p.chatJid, { text: teks || 'Maaf, aku belum nangkep. Untuk kirim laporan, chat pribadi ke nomor ini ya.' }, { quoted: p.m });
     T.catatPesan(db, p.chatJid, r?.key?.id, hasil.tugas);
+    if (bertanya && r?.key?.id) {
+      fileGrup.set(r.key.id, { nomor, lampiran });
+      setTimeout(() => {
+        if (fileGrup.delete(r.key.id)) hapusSementara(lampiran);
+      }, SIMPAN_FILE_GRUP_MS).unref();
+    }
   }
 
   function terimaGrup(p) {

@@ -478,6 +478,18 @@ CREATE TABLE IF NOT EXISTS tugas_pesan (
   PRIMARY KEY (pesan_id, chat_jid, tugas_id)
 );
 
+-- File yang ikut di tugas, dikirim lagi saat pengingat. Satu file bisa dipakai beberapa tugas (tugas untuk semua tim).
+CREATE TABLE IF NOT EXISTS tugas_file (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tugas_id INTEGER NOT NULL REFERENCES tugas(id),
+  path TEXT NOT NULL,
+  nama_asli TEXT,
+  mimetype TEXT,
+  tipe TEXT,
+  ukuran INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_tugas_file ON tugas_file(tugas_id);
+
 -- Siaran dari owner ke grup atau orang. status: DRAF (termasuk terkirim sebagian), TERKIRIM, BATAL, DITARIK
 CREATE TABLE IF NOT EXISTS siaran (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

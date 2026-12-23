@@ -85,6 +85,7 @@ function simpanFile(db, id, lampiran, dir) {
     fs.copyFileSync(lp.path, tujuan);
     fs.unlinkSync(lp.path);
     lp.dipakai = true;
+    lp.path = tujuan; // masih bisa ikut ke pemberi tugas di giliran yang sama
     db.prepare('INSERT INTO laporan_file (laporan_id, path, nama_asli, mimetype, tipe, ukuran) VALUES (?, ?, ?, ?, ?, ?)').run(id, tujuan, lp.namaAsli || null, lp.mimetype || null, lp.tipe, lp.ukuran || 0);
   }
 }

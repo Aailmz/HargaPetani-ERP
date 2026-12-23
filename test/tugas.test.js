@@ -1,7 +1,9 @@
 // Tugas di mode komunikasi, dari ujung ke ujung (lihat bantu-wa.js).
-const { S, G, FIKRI, SUGENG, ADMIN, OWNER, jid, db, index, aturPengguna, kutip, chat, ke, teksKe, siapkan, bereskan } = require('./bantu-wa');
+const { S, DIR, G, FIKRI, SUGENG, ADMIN, OWNER, jid, db, index, aturPengguna, dokumen, kutip, chat, ke, teksKe, siapkan, bereskan } = require('./bantu-wa');
 const { describe, it, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const T = require('../komunikasi/tugas');
 const { hariIniWIB, geserHari } = require('../utils');
 
@@ -254,6 +256,105 @@ describe('Perkembangan tugas', () => {
     assert.equal(tugas().status, 'BELUM');
     await chat({ dari: RANI, teks: 'batalin' }, [['batalkan_tugas', { id }]], '[SELESAI]');
     assert.equal(tugas().status, 'BATAL');
+  });
+});
+
+describe('File', () => {
+  const nama = (n) => ke(n).filter((k) => k.isi.document).map((k) => k.isi.fileName);
+  /** Dokumen yang bisa sekaligus men-tag bot atau membalas pesan. */
+  const berkas = (n, caption = '') => (contextInfo) => ({ documentMessage: { ...dokumen(n, caption)().documentMessage, contextInfo } });
+  const tmpKosong = () => assert.deepEqual(fs.readdirSync(path.join(DIR, 'tmp')), []);
+  const draf = () => db.prepare('SELECT * FROM laporan ORDER BY id DESC LIMIT 1').get();
+
+  it('ikut di tugas baru dan di pengingatnya, juga untuk pengingat jam 08:00 yang digabung ke pesan pagi', async () => {
+    await buat({ untuk: ['SEMUA'], tugas: 'Cetak brosur', tenggat: '2027-01-04' }, RANI, { isi: berkas('brosur.zip', 'semua tim cetak ini') });
+    assert.deepEqual(nama(BUDI), ['brosur.zip']);
+    assert.match(ke(BUDI)[0].isi.caption, /Tugas baru[\s\S]*Cetak brosur/);
+    assert.match(teksKe(RANI), /Lampiran: 1 file/);
+    tmpKosong();
+    await chat({ dari: BUDI, teks: 'setuju' }); // tetap nyambung walau pesannya berupa file
+    assert.equal(tugas().persetujuan, 'SETUJU');
+
+    S.kiriman = [];
+    await jadwal.cek(wib('2027-01-04', '08:00'));
+    await jadwal.cek(wib('2027-01-04', '08:01'));
+    assert.match(teksKe(BUDI), /Tugasmu hari ini[\s\S]*Cetak brosur[^\n]*📎 ada file/);
+    assert.deepEqual(nama(BUDI), ['brosur.zip']);
+    assert.match(ke(BUDI).at(-1).isi.caption, /Pengingat/);
+  });
+
+  it('dikirim sebelum tenggatnya jelas: file ditahan, lalu ikut setelah dijawab', async () => {
+    await chat({ dari: RANI, isi: berkas('foto.zip', 'suruh budi beresin ini') }, [['buat_tugas', { untuk: ['Budi'], tugas: 'Beresin' }]], 'Harus selesai kapan?');
+    assert.equal(teksKe(RANI), 'Harus selesai kapan?');
+    const lap = `LAP-${draf().id}`;
+    await chat({ dari: BUDI, teks: 'x' }, [['balas_tugas', { id: 'T1', teks: 'x', lampiran_dari: lap }]], 'x');
+    await buat({ untuk: ['Budi'], tugas: 'Beresin', tenggat: BESOK, lampiran_dari: lap });
+    assert.match(S.permintaan.at(-2).messages.at(-1).content, /DRAF YANG BELUM TERKIRIM/);
+    assert.deepEqual(nama(BUDI), ['foto.zip']);
+    assert.equal(draf().status, 'BATAL');
+  });
+
+  it('draf laporan orang lain tidak bisa diambil filenya', async () => {
+    await chat({ dari: FIKRI, isi: berkas('rahasia.zip') }, 'Oke.');
+    await buat({ untuk: ['Budi'], tugas: 'x', tenggat: BESOK, lampiran_dari: `LAP-${draf().id}` });
+    assert.match(hasilTool(), /tidak ditemukan/);
+    assert.equal(ke(BUDI).length, 0);
+  });
+
+  it('obrolan dua arah, kendala, dan bukti selesai; teks boleh kosong', async () => {
+    const id = `T${langsung({ isi: 'Kunjungi toko' }).id}`;
+    await chat({ dari: BUDI, isi: berkas('a.zip') }, [['balas_tugas', { id, teks: '' }]], '[SELESAI]');
+    assert.match(ke(RANI)[0].isi.caption, /\*Budi Santoso\* soal T\d+\nKunjungi toko$/);
+    await chat({ dari: RANI, isi: berkas('b.zip', 'yang ini'), }, [['balas_tugas', { id, teks: 'Yang ini.' }]], '[SELESAI]');
+    await chat({ dari: BUDI, isi: berkas('c.zip', 'tutup') }, [['kendala_tugas', { id, kendala: 'Toko tutup' }]], '[SELESAI]');
+    await chat({ dari: BUDI, isi: berkas('d.zip', 'selesai') }, [['selesaikan_tugas', { id }]], '[SELESAI]');
+    assert.deepEqual(nama(RANI), ['a.zip', 'c.zip', 'd.zip']);
+    assert.deepEqual(nama(BUDI), ['b.zip']);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM laporan').get().n, 0);
+    tmpKosong();
+  });
+
+  it('bukti selesai yang sekaligus laporan: sampai ke pemberi tugas dan ke grup, apa pun urutan toolnya', async () => {
+    const lapor = ['siapkan_laporan', { jenis: 'GROWTH', judul: 'Kunjungan', isi: 'Beres.' }];
+    for (const balik of [false, true]) {
+      const id = `T${langsung({ isi: 'Kunjungi toko' }).id}`;
+      const alat = [['selesaikan_tugas', { id }], lapor];
+      await chat({ dari: BUDI, isi: berkas('hasil.zip', 'beres') }, balik ? alat.reverse() : alat, '[SELESAI]');
+      await chat({ dari: BUDI, teks: 'ok' });
+    }
+    assert.deepEqual(nama(RANI), ['hasil.zip', 'hasil.zip']);
+    assert.deepEqual(nama(G.GROWTH), ['hasil.zip', 'hasil.zip']);
+    tmpKosong();
+  });
+
+  it('pemberi tugas menambah file belakangan, yang ditugasi bisa memintanya lagi', async () => {
+    const id = `T${langsung({ isi: 'Cetak brosur', tenggat: BESOK }).id}`;
+    await chat({ dari: BUDI, isi: berkas('x.zip') }, [['ubah_tugas', { id, tambah_lampiran: true }]], 'Tidak bisa.');
+    assert.equal(T.fileTugas(db, tugas().id).length, 0);
+    await chat({ dari: RANI, isi: berkas('desain.zip', 'ini desainnya') }, [['ubah_tugas', { id, tambah_lampiran: true }]], '[SELESAI]');
+    assert.match(ke(BUDI).at(-1).isi.caption, /File tambahan/);
+    await chat({ dari: BUDI, teks: 'mana desainnya' }, [['file_tugas', { id }]], 'Ini ya.');
+    assert.deepEqual(nama(BUDI), ['desain.zip', 'desain.zip']);
+  });
+
+  it('file gagal ikut: pesannya tetap sampai dan pengirim diberi tahu', async () => {
+    const id = `T${langsung({ isi: 'Cetak brosur' }).id}`;
+    S.gagalFile = true;
+    await chat({ dari: RANI, isi: berkas('a.zip', 'ini') }, [['balas_tugas', { id, teks: 'Ini.' }]], '[SELESAI]');
+    assert.match(teksKe(BUDI), /Ini\./);
+    assert.match(teksKe(RANI), /File ini gagal ikut: a\.zip/);
+  });
+
+  it('dari grup: menempel di pesan, membalas file orang lain, atau dikirim sebelum bot bertanya tenggat', async () => {
+    const args = { untuk: ['Budi'], tugas: 'Cetak', tenggat: BESOK };
+    await buat(args, RANI, { grup: G.GROWTH, tag: true, isi: berkas('satu.zip', 'suruh budi cetak besok') });
+    const fotoOrang = { stanzaId: 'ASLI', participant: jid(BUDI), quotedMessage: dokumen('dua.zip')() };
+    await buat(args, RANI, { grup: G.GROWTH, tag: true, teks: 'suruh budi cetak ini besok', balas: fotoOrang });
+    await chat({ dari: RANI, grup: G.GROWTH, tag: true, isi: berkas('tiga.zip', 'suruh budi cetak') }, 'Cetak untuk Budi, tenggatnya kapan? Balas pesan ini ya.');
+    const tanya = ke(G.GROWTH).at(-1);
+    await buat(args, RANI, { grup: G.GROWTH, teks: 'besok', balas: kutip(tanya) });
+    assert.deepEqual(nama(BUDI), ['satu.zip', 'dua.zip', 'tiga.zip']);
+    tmpKosong();
   });
 });
 

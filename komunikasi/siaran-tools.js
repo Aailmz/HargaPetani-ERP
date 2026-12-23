@@ -2,6 +2,7 @@
 
 const SR = require('./siaran');
 const T = require('./tugas');
+const { ambilFile, kirim, FILE_DARI } = require('./tugas-tools');
 const { GRUP, jidGrup } = require('./konfig');
 const { daftarPengguna, normalPeran } = require('../erp/pengguna');
 const { potong } = require('../utils');
@@ -28,6 +29,7 @@ const TOOLS_SIARAN = [
           required: ['isi'],
         },
       },
+      lampiran_dari: FILE_DARI,
       atas_nama: { type: 'string', description: 'Isi HANYA kalau owner minta ditulis dari siapa, contoh "Mirza" atau "Manajemen". Biasanya kosong. "" untuk menghapusnya dari draf.' },
     },
     ['pesan'],
@@ -36,7 +38,7 @@ const TOOLS_SIARAN = [
   tool('batal_siaran', 'Buang draf siaran yang belum terkirim.', { id: ID }, ['id']),
   tool('tarik_siaran', 'Hapus siaran yang SUDAH terkirim dari semua tujuannya, misalnya salah kirim.', { id: ID }, ['id']),
 ];
-const TOOLS_BALAS_SIARAN = [tool('balas_siaran', 'Teruskan jawaban atau pertanyaan pengirim ini soal siaran atau pesan dari owner ke owner.', { id: ID, teks: { type: 'string', description: 'Isi balasan, dirapikan tanpa mengubah maksud.' } }, ['id', 'teks'])];
+const TOOLS_BALAS_SIARAN = [tool('balas_siaran', 'Teruskan jawaban, pertanyaan, atau file dari pengirim ini soal siaran atau pesan dari owner ke owner. Lampiran di pesan ini otomatis ikut.', { id: ID, teks: { type: 'string', description: 'Isi balasan, dirapikan tanpa mengubah maksud. Boleh "" kalau cuma mengirim file.' }, lampiran_dari: FILE_DARI }, ['id', 'teks'])];
 
 /** Ubah tujuan dari model jadi kode grup dan nomor. Tiap tujuan cuma dapat satu versi. Mengembalikan { pesan } atau { error }. */
 function bacaPesan(db, saya, daftar) {
@@ -91,7 +93,7 @@ function buatEksekutorSiaran(ctx) {
   const tampil = { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
 
   return {
-    async siapkan_siaran({ id, pesan, atas_nama }) {
+    async siapkan_siaran({ id, pesan, atas_nama, lampiran_dari }) {
       let lama = null;
       if (id) {
         const a = milik(id);
@@ -101,7 +103,8 @@ function buatEksekutorSiaran(ctx) {
       }
       const b = bacaPesan(db, pengirim.nomor, pesan);
       if (b.error) return b;
-      const lampiran = ctx.konten.lampiran.filter((l) => l.path && !l.dipakai);
+      const { files: lampiran, error } = ambilFile(ctx, lampiran_dari);
+      if (error) return { error };
       if (b.pesan.some((p) => !p.isi) && !lampiran.length && !lama?.files.length) return { error: 'Isi pesannya kosong. Tanyakan mau menyampaikan apa.' };
       const s = lama ? SR.perbarui(db, lama.id, { pesan_json: JSON.stringify(b.pesan) }) : SR.buatSiaran(db, { dari: pengirim, pesan: b.pesan });
       if (atas_nama !== undefined) SR.perbarui(db, s.id, { atas_nama: String(atas_nama || '').trim() || null });
@@ -138,15 +141,17 @@ function buatEksekutorSiaran(ctx) {
       return tampil;
     },
 
-    async balas_siaran({ id, teks }) {
+    async balas_siaran({ id, teks, lampiran_dari }) {
       const s = ctx.siaranMasuk.find((x) => x.id === SR.parseId(id));
       if (!s) return { error: `Siaran ${id} tidak ditemukan.` };
-      if (!String(teks || '').trim()) return { error: 'Pesannya kosong.' };
+      const { files, error } = ambilFile(ctx, lampiran_dari);
+      if (error) return { error };
+      if (!String(teks || '').trim() && !files.length) return { error: 'Pesannya kosong.' };
       const milikku = s.pesan.find((p) => p.orang.includes(pengirim.nomor));
       const nama = SR.namaTampil(db, s);
-      const sampai = await wa.kirimTugas(s.dari_nomor, `💬 *${T.namaDari(db, pengirim.nomor, pengirim.nama)}* membalas ${SR.formatId(s.id)}\n_${potong(milikku?.isi || '[lampiran]', 100)}_\n\n${String(teks).trim()}`, []);
+      const sampai = await kirim(ctx, s.dari_nomor, `💬 *${T.namaDari(db, pengirim.nomor, pengirim.nama)}* membalas ${SR.formatId(s.id)}\n_${potong(milikku?.isi || '[lampiran]', 100)}_\n\n${String(teks || '').trim()}`.trim(), [], { files });
       ctx.kabar.push(sampai ? `✅ Sudah kusampaikan${nama ? ` ke ${nama}` : ''}.` : 'Gagal menyampaikannya, coba lagi sebentar lagi ya.');
-      return { ...tampil, ok: sampai };
+      return { ...tampil, ok: !!sampai };
     },
   };
 }

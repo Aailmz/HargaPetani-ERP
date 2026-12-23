@@ -124,6 +124,14 @@ function daftarTugas(db, { untuk, dari, tim, terbuka = true, selesaiSejak, sampa
   return db.prepare(`SELECT * FROM tugas ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY tenggat IS NULL, tenggat, id LIMIT ?`).all(...val, limit);
 }
 
+const fileTugas = (db, id) => db.prepare('SELECT * FROM tugas_file WHERE tugas_id = ? ORDER BY id').all(id);
+
+/** files dari salinFile(). */
+function catatFile(db, id, files) {
+  const ins = db.prepare('INSERT INTO tugas_file (tugas_id, path, nama_asli, mimetype, tipe, ukuran) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const f of files) ins.run(id, f.path, f.nama_asli, f.mimetype, f.tipe, f.ukuran);
+}
+
 function catatPesan(db, chatJid, pesanId, ids) {
   if (!pesanId) return;
   const ins = db.prepare('INSERT OR IGNORE INTO tugas_pesan (chat_jid, pesan_id, tugas_id) VALUES (?, ?, ?)');
@@ -156,6 +164,7 @@ function barisTugas(db, t, { untukSiapa = false, refDate } = {}) {
   if (terbuka(t) && t.persetujuan === SEPAKAT.NEGO) info.push(t.usul_tenggat ? `minta tenggat ${tampilWaktu(t.usul_tenggat)}` : `keberatan dengan tenggatnya: ${t.alasan_tenggat}`);
   if (t.status === STATUS.KENDALA) info.push(`kendala: ${t.kendala}`);
   if (t.status === STATUS.SELESAI && t.catatan) info.push(t.catatan);
+  if (terbuka(t) && fileTugas(db, t.id).length) info.push('📎 ada file');
   const tanda = t.status === STATUS.SELESAI ? '✅' : t.status === STATUS.KENDALA ? '⚠️' : t.status === STATUS.BATAL ? '🚫' : telat(t, refDate) ? '🔴' : '▫️';
   return `${tanda} *${formatId(t.id)}* ${t.isi}${info.length ? ` (${info.join(' · ')})` : ''}`;
 }
@@ -195,6 +204,8 @@ module.exports = {
   buatTugas,
   perbarui,
   daftarTugas,
+  fileTugas,
+  catatFile,
   catatPesan,
   cariByPesan,
   terbuka,

@@ -32,6 +32,7 @@ const S = {
   naskah: [], // jawaban model berikutnya: teks, atau [[tool, argumen], ...]
   permintaan: [],
   gagalKe: null,
+  gagalFile: false,
   lidKeNomor: {},
   anggota: {}, // grup -> participants dari groupMetadata
 };
@@ -40,6 +41,7 @@ const sock = {
   user: { id: '6289999999999:1@s.whatsapp.net', lid: '777:1@lid' },
   async sendMessage(ke, isi, opsi) {
     if (S.gagalKe === ke && !isi.react) throw new Error('putus');
+    if (S.gagalFile && isi.document) throw new Error('file ditolak');
     const key = { id: `BOT${++urut}`, remoteJid: ke, fromMe: true };
     S.kiriman.push({ ke, isi, opsi, id: key.id });
     return { key };
@@ -97,11 +99,11 @@ const chat = async (p, ...langkah) => {
 const ke = (x) => S.kiriman.filter((k) => k.ke === (x.includes('@') ? x : jid(x)));
 const teksKe = (x) => ke(x).map((k) => k.isi.text || k.isi.caption || '').join('\n~~\n');
 function siapkan() {
-  for (const t of ['siaran_pesan', 'siaran', 'tugas_pesan', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['siaran_pesan', 'siaran', 'tugas_file', 'tugas_pesan', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
   aturPengguna(db, { nomor: FIKRI, nama: 'Fikri', tambah_peran: ['SALES'] });
   aturPengguna(db, { nomor: SUGENG, nama: 'Sugeng', tambah_peran: ['PRODUKSI'] });
   aturPengguna(db, { nomor: ADMIN, nama: 'Megan', tambah_peran: ['OPERATOR'] });
-  Object.assign(S, { kiriman: [], naskah: [], permintaan: [], gagalKe: null, anggota: {} });
+  Object.assign(S, { kiriman: [], naskah: [], permintaan: [], gagalKe: null, gagalFile: false, anggota: {} });
   process.env.GRUP_UJI = '';
 }
 function bereskan() {

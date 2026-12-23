@@ -17,7 +17,8 @@ function formatWaktuDb(str) {
 
 function potong(teks, maks) {
   const s = String(teks ?? '');
-  return s.length > maks ? s.slice(0, maks - 1) + '…' : s;
+  // emoji terdiri dari dua kode; kalau terpotong di tengahnya, API AI menolak seluruh permintaan
+  return s.length > maks ? s.slice(0, maks - 1).replace(/[\uD800-\uDBFF]$/, '') + '…' : s;
 }
 
 /** Ambil bagian nomor dari jid ("62812xxx:5@s.whatsapp.net" -> "62812xxx"). */

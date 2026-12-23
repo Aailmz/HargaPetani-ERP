@@ -619,6 +619,9 @@ function selesaikanKonten(ctx) {
 
 // ========== LOOP TOOL (dipakai percakapan biasa dan mode diskusi) ==========
 
+/** Buang sisa emoji yang terpotong dari mana pun asalnya (riwayat, isi file), karena satu saja membuat API menolak semuanya. */
+const teksUtuh = (messages) => JSON.parse(JSON.stringify(messages), (_, v) => (typeof v === 'string' ? v.toWellFormed() : v));
+
 async function loopTool(messages, ctx, tools, maksIterasi, eksekutor = EKSEKUTOR) {
   const kartu = [];
   let jawabanFinal = null;
@@ -629,7 +632,7 @@ async function loopTool(messages, ctx, tools, maksIterasi, eksekutor = EKSEKUTOR
     try {
       completion = await client.chat.completions.create({
         model: MODEL,
-        messages,
+        messages: teksUtuh(messages),
         tools,
         tool_choice: 'auto',
         temperature: 0.2,

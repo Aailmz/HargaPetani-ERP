@@ -124,8 +124,14 @@ describe('File', () => {
     assert.equal(fs.readdirSync(path.join(DIR, 'tmp')).length, 0);
   });
 
-  it('model lupa memakai file: disimpan sebagai draf, dan "ok" tidak mengirimnya ke mana pun', async () => {
+  it('bot bertanya dulu soal file: filenya disimpan tanpa pratinjau yang membingungkan', async () => {
     await chat({ dari: FIKRI, isi: dokumen('x.zip') }, 'Ini file apa ya?');
+    assert.equal(lapTerakhir().files.length, 1);
+    assert.equal(teksKe(FIKRI), 'Ini file apa ya?');
+  });
+
+  it('model lupa memakai file: disimpan sebagai draf, dan "ok" tidak mengirimnya ke mana pun', async () => {
+    await chat({ dari: FIKRI, isi: dokumen('x.zip') }, 'Oke.');
     const lap = lapTerakhir();
     assert.equal(lap.jenis, 'BELUM_JELAS');
     assert.equal(lap.files.length, 1);

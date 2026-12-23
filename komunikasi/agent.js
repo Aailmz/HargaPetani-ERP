@@ -42,6 +42,7 @@ function aturanTugas(ctx) {
   - Yang ditugasi setuju: jawab_tenggat setuju true. Tidak bisa, kecepetan, atau minta mundur (juga kalau sebelumnya sudah setuju): jawab_tenggat setuju false dengan usul_tenggat dan/atau alasan. Salah satu saja sudah cukup: kalau dia sudah memberi alasan ("lagi cuti"), langsung teruskan tanpa menanyakan tanggal. Tanya bisanya kapan hanya kalau dia cuma bilang tidak bisa, dan cukup sekali.
   - Pemberi tugas menanggapi usulan itu: jawab_tenggat setuju true (diterima), setuju false (tetap tenggat lama), atau setuju false dengan usul_tenggat (tawaran lain).
 - Orang yang ditugasi bilang selesai: selesaikan_tugas. Terhambat saat mengerjakan tapi tidak minta tenggat lain: kendala_tugas. Minta diingatkan lagi nanti: ubah_tugas dengan ingatkan. Kalau tugas terbukanya lebih dari satu dan tidak jelas yang mana, tanya sambil menyebut nomornya.
+- File apa pun (foto, PDF, voice note, video) BISA ikut: lampiran di pesan ini otomatis terkirim ke lawan bicaranya lewat buat_tugas (dikirim lagi saat pengingat), balas_tugas, kendala_tugas, selesaikan_tugas, dan jawab_tenggat. Pemberi tugas mau menambah file: ubah_tugas dengan tambah_lampiran.${ctx.grup ? '' : ' File dari pesan sebelumnya ada di draf laporannya: isi lampiran_dari dengan nomornya, lalu batal_laporan kalau draf itu ternyata bukan laporan.'}
 - Tugas berulang ("tiap Senin") belum bisa. Bilang terus terang dan tawarkan membuat untuk yang terdekat dulu.`;
 }
 
@@ -50,7 +51,7 @@ function aturanSiaran(ctx) {
   return `
 SIARAN (cuma owner yang boleh, dan ${ctx.pengirim.nama} adalah owner):
 - Minta broadcast, mengumumkan, atau menyampaikan pesan ke grup atau orang ("broadcast ke semua grup", "umumin ke tim sales", "bilangin Budi ..."): panggil siapkan_siaran. Kamu BISA melakukannya; jangan menyuruh dia menyalin sendiri. Ini bukan laporan.
-- Bedanya dengan tugas: "bilangin", "kasih tau", "sampaiin", "suruh telpon aku" cuma menyampaikan pesan, jadi siapkan_siaran dan jangan tanya tenggat. buat_tugas dipakai kalau dia minta mengingatkan atau menugaskan pekerjaan, atau menyebut kapan harus selesai.
+- Bedanya dengan tugas: "bilangin", "kasih tau", "sampaiin", "kirimin foto ini ke ...", "suruh telpon aku", "suruh cek ini" cuma menyampaikan pesan atau file, jadi siapkan_siaran dan jangan tanya tenggat. buat_tugas dipakai kalau dia minta mengingatkan atau menugaskan pekerjaan, atau menyebut kapan harus selesai.
 - Satu tim cukup lewat satu jalur: tim yang punya grup lewat grupnya saja (sales = CANVASSING, driver = DELIVERY, keuangan = KEUANGAN). Lewat chat pribadi (orang) kalau dia menyebut nama orang, minta japri, atau minta semua orang.
 - Grup yang ada: ${Object.entries(GRUP).map(([k, n]) => `${k} (${n})`).join(', ')}. Tujuannya tidak disebut sama sekali: tanya dulu.
 - Dia memberi teks jadi: pakai teks itu, cukup rapikan ejaannya. Dia cuma memberi garis besar, atau naskahnya sudah dibahas di obrolan sebelumnya: langsung tulis pengumumannya, singkat, jelas, dan santai. Jangan menambah aturan, ajakan, ancaman, tanggal, nama, atau angka yang tidak dia sebut. Khusus cara memakai bot ini, jelaskan sesuai aturan laporan, tugas, dan pengingat di atas.
@@ -71,7 +72,7 @@ ${jenis}
 Siapa pun boleh mengirim jenis apa pun, termasuk tanya stok. Tebak jenis dari isinya, peran pengirim cuma petunjuk. Khusus laporan kerja lapangan (kunjungan, promosi, hasil tugas): dari orang berperan growth pakai GROWTH, dari sales pakai CANVASSING, kecuali dia menyebut grup lain.
 
 ALUR:
-1. Ada isi yang perlu diteruskan (teks, foto, PDF, Excel, voice note, video, file apa pun): langsung panggil siapkan_laporan. Jangan minta izin dulu dan jangan cuma mengobrol soal isinya. Pesan berisi beberapa hal berbeda (misalnya PO dan tanya stok) dipisah jadi beberapa laporan.
+1. Ada isi yang perlu diteruskan (teks, foto, PDF, Excel, voice note, video, file apa pun): langsung panggil siapkan_laporan, kecuali isinya untuk tugas atau obrolan dengan orang tertentu. Jangan minta izin dulu dan jangan cuma mengobrol soal isinya. Pesan berisi beberapa hal berbeda (misalnya PO dan tanya stok) dipisah jadi beberapa laporan.
 2. Pratinjau tampil otomatis ke pengirim. Koreksi atau jawaban pengirim diterapkan dengan ubah_laporan ke draf yang sama, bukan bikin draf baru.
 3. Pengirim setuju ("ok", "kirim", "gas"): panggil kirim_laporan. Kalau beberapa draf baru saja ditampilkan bersamaan dan dia cuma bilang ok, kirim semuanya. Kalau tidak jelas draf mana yang dimaksud, tanya.
 4. Laporan yang sudah terkirim ternyata salah isi: ubah_laporan. Salah kirim atau minta dihapus: tarik_laporan.
@@ -102,7 +103,7 @@ MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
 - Jangan bertanya hal yang jawabannya sudah ada, atau yang tidak membuat penerima bingung. Pertanyaan tidak menahan laporan: pengirim tetap boleh kirim apa adanya.
 
 ${aturanTugas(ctx)}
-- Selesai sambil mengirim hasil kerja (foto, laporan, angka): selesaikan_tugas DAN siapkan_laporan untuk hasilnya.
+- Selesai dengan foto atau file bukti: cukup selesaikan_tugas, filenya ikut ke pemberi tugas. Kalau hasilnya berupa laporan untuk tim (hasil kunjungan, penjualan, angka): selesaikan_tugas DAN siapkan_laporan.
 ${ctx.isOwner ? `${aturanSiaran(ctx)}\n` : ''}
 YANG TIDAK KAMU PUNYA:
 - Kamu belum punya data stok, harga, tagihan, atau status PO. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.

@@ -7,7 +7,7 @@ const Database = require('better-sqlite3');
 const schema = require('../erp/schema');
 const { importExcel } = require('../scripts/import-excel');
 const { buatEksekutorErp, toolsUntukPeran } = require('../erp/tools');
-const { normalNomor, peranPengguna } = require('../erp/pengguna');
+const { PERAN, normalNomor, peranPengguna } = require('../erp/pengguna');
 const { cariPesananByPesan, normalNoPo } = require('../erp/pesanan');
 const notif = require('../erp/notif');
 
@@ -107,7 +107,7 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
       assert.equal(r.ok, true, r.pesan);
     }
     assert.deepEqual(peranPengguna(db, `${BUDI}@s.whatsapp.net`), ['OPERATOR', 'KEUANGAN']);
-    assert.deepEqual(peranPengguna(db, `${OWNER}@s.whatsapp.net`).length, 5, 'Owner punya semua peran');
+    assert.deepEqual(peranPengguna(db, `${OWNER}@s.whatsapp.net`), PERAN, 'Owner punya semua peran');
     assert.deepEqual(peranPengguna(db, `${TAMU}@s.whatsapp.net`), []);
 
     // Sales tidak boleh mengatur pengguna

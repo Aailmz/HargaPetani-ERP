@@ -10,7 +10,7 @@ const pesananLib = require('./erp/pesanan');
 const bayarLib = require('./erp/pembayaran');
 const kartuLib = require('./erp/kartu');
 
-const client = new OpenAI({
+let client = new OpenAI({
   apiKey: process.env.AI_API_KEY,
   baseURL: process.env.AI_BASE_URL,
   timeout: 60 * 1000,
@@ -619,7 +619,7 @@ function selesaikanKonten(ctx) {
 
 // ========== LOOP TOOL (dipakai percakapan biasa dan mode diskusi) ==========
 
-async function loopTool(messages, ctx, tools, maksIterasi) {
+async function loopTool(messages, ctx, tools, maksIterasi, eksekutor = EKSEKUTOR) {
   const kartu = [];
   let jawabanFinal = null;
   let error = null;
@@ -662,7 +662,7 @@ async function loopTool(messages, ctx, tools, maksIterasi) {
       let hasil;
       try {
         // hanya tool yang memang ditawarkan di mode ini (mode otomatis/diskusi tidak boleh menghapus dsb)
-        const fn = tools.some((t) => t.function.name === nama) ? EKSEKUTOR[nama] : null;
+        const fn = tools.some((t) => t.function.name === nama) ? eksekutor[nama] : null;
         hasil = fn ? await fn(argumen, ctx) : { error: `Tool ${nama} tidak dikenali.` };
       } catch (err) {
         console.error(`❌ Error tool ${nama}:`, err.message);
@@ -881,4 +881,14 @@ async function jalankanDiskusi({ chat, dumps, pesan }) {
   return { balasan: balasan || null, tanya: false, error, entriDiubah: ctx.entriDiubah, teksUser: ringkasPesanBaru };
 }
 
-module.exports = { jalankanAgent, jalankanOtomatis, jalankanDiskusi };
+module.exports = {
+  jalankanAgent,
+  jalankanOtomatis,
+  jalankanDiskusi,
+  loopTool,
+  renderKonten,
+  // dipakai test: ganti klien AI dengan tiruan
+  _setClient(c) {
+    client = c;
+  },
+};

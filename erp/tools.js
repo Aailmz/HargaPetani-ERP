@@ -26,7 +26,7 @@ const { STATUS, LABEL_STATUS, PETUNJUK_APPROVAL, formatKartuPesanan, catatPesanP
 /**
  * Peran yang boleh memakai tiap tool ERP. null = semua orang (baca saja), SEMUA_PERAN = siapa pun yang terdaftar.
  */
-const SEMUA_PERAN = PERAN;
+const SEMUA_PERAN = PERAN.filter((p) => p !== 'GROWTH'); // growth hanya memakai laporan dan tugas
 const AKSES_TOOL = {
   buat_draft_po: ['SALES', 'OPERATOR'],
   ubah_draft: ['SALES', 'OPERATOR'],
@@ -806,7 +806,7 @@ const TOOLS_ERP = [
     function: {
       name: 'atur_pengguna',
       description:
-        'Daftarkan orang atau ubah perannya (khusus operator). Peran: operator, sales, produksi, driver, keuangan; satu nomor boleh beberapa peran. Wajib nomor WA; kalau belum disebut, tanyakan dulu.',
+        'Daftarkan orang atau ubah perannya (khusus operator). Peran: operator, sales, produksi, driver, keuangan, growth; satu nomor boleh beberapa peran. Wajib nomor WA; kalau belum disebut, tanyakan dulu.',
       parameters: {
         type: 'object',
         properties: {

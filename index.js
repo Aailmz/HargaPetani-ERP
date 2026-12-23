@@ -24,6 +24,7 @@ const notif = require('./erp/notif');
 const pengingat = require('./erp/pengingat');
 const { peranPengguna } = require('./erp/pengguna');
 const { catatPesanPesanan } = require('./erp/pesanan');
+const { modeKomunikasi } = require('./komunikasi/konfig');
 const { nomorDariJid, potong } = require('./utils');
 
 // ========== KONFIGURASI ==========
@@ -58,6 +59,10 @@ let botNomor = new Set();
 function ambilTeks(content) {
   if (!content) return '';
   const lokasi = content.locationMessage || content.liveLocationMessage;
+  const kontak = content.contactMessage ? [content.contactMessage] : content.contactsArrayMessage?.contacts;
+  if (kontak?.length) {
+    return kontak.map((k) => `Kontak ${k.displayName || ''}: ${[...String(k.vcard || '').matchAll(/^(?:item\d+\.)?TEL[^:]*:(.+)$/gim)].map((x) => x[1].trim()).join(', ') || '(tanpa nomor)'}`).join('\n');
+  }
   if (lokasi) {
     const nama = lokasi.name || lokasi.address || '';
     return `Lokasi${nama ? ` ${nama}` : ''}: https://maps.google.com/?q=${lokasi.degreesLatitude},${lokasi.degreesLongitude}`;
@@ -284,8 +289,8 @@ function itemDariKutipan(ci, chatJid) {
  * Unduh lampiran dan rangkai teks dari daftar pesan. Satu pesan saja (`tunggal`) tampil apa adanya,
  * lebih dari satu tampil sebagai percakapan berurutan.
  */
-async function rangkaiPesan(items, tunggal) {
-  const dipakai = items.filter((x) => x.info).slice(-MAX_LAMPIRAN_PER_DUMP);
+async function rangkaiPesan(items, tunggal, maksLampiran = MAX_LAMPIRAN_PER_DUMP) {
+  const dipakai = items.filter((x) => x.info).slice(-maksLampiran);
   dipakai.forEach((x, i) => {
     x.lampiranIdx = i + 1;
   });
@@ -750,6 +755,23 @@ function infoReply(ci) {
   return { replyToId: ci.stanzaId, replyKeNomor: nomorDariJid(ci.participant) };
 }
 
+// Mode komunikasi (bawaan): semua pesan diserahkan ke komunikasi/handler.js, alur dump dan ERP di atas tidak dipakai
+const komunikasi = modeKomunikasi()
+  ? require('./komunikasi/handler').buatHandler({
+      db,
+      getSock: () => sock,
+      media,
+      dirLaporan: path.join(DATA_DIR, 'laporan'),
+      rangkaiPesan,
+      itemDariKutipan,
+      enqueue,
+      kenaLimit,
+      isOwner: sync.isOwner,
+      namaGrup,
+      riwayat: { simpan: simpanChatHistory, ambil: getChatHistory },
+    })
+  : null;
+
 function tanganiPesan(m) {
   const chatJid = m.key.remoteJid;
   if (!m.message || m.key.fromMe || !chatJid) return;
@@ -771,6 +793,11 @@ function tanganiPesan(m) {
 
   const ditag = !!ci?.mentionedJid?.some((j) => botNomor.has(nomorDariJid(j)));
   const balasBot = !!ci?.quotedMessage && botNomor.has(nomorDariJid(ci.participant));
+
+  if (komunikasi) {
+    komunikasi.terima({ m, chatJid, isGrup, senderJid, nama: pengirimNama, teks: isGrup ? hapusMentionBot(teks) : teks, info, ci, ditag, balasBot });
+    return;
+  }
 
   // Grup tanpa tag: diingat di memori, dan disimpan otomatis kalau isinya data. Membalas obrolan hanya kalau di-tag.
   if (isGrup && !ditag && !balasBot) {
@@ -838,8 +865,14 @@ async function startBot() {
       if (shouldReconnect) startBot();
     } else if (connection === 'open') {
       perbaruiIdentitasBot();
-      console.log('\n✅ Bot dump data terkoneksi!');
+      console.log('\n✅ Bot terkoneksi!');
       console.log(`Identitas bot: ${[...botNomor].join(', ')}`);
+      if (komunikasi) {
+        komunikasi.saatTersambung();
+        console.log(`Transkrip voice note: ${media.audioAktif() ? process.env.AI_AUDIO_MODEL : 'mati (set AI_AUDIO_MODEL)'}`);
+        simpanDaftarGrup().catch((err) => console.error('❌ Ambil daftar grup gagal:', err.message));
+        return;
+      }
       console.log(`Salinan file dikirim ke owner: ${sync.ownerJid() || '(OWNER_JID belum diisi)'}`);
       console.log(`Google Sheets: ${sync.statusSheets()}`);
       console.log(`Simpan otomatis di grup (tanpa tag): ${AUTO_SIMPAN ? 'aktif, pesanan saja' : 'mati'}`);
@@ -904,4 +937,5 @@ module.exports = {
     perbaruiIdentitasBot();
   },
   _selesai: () => Promise.all([...antrian.values()]),
+  _komunikasi: komunikasi,
 };

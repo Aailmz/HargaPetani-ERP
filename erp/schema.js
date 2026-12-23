@@ -395,6 +395,57 @@ CREATE TABLE IF NOT EXISTS kartu_pesan (
 );
 CREATE INDEX IF NOT EXISTS idx_kartu_pesan ON kartu_pesan(pesan_id);
 
+-- Mode komunikasi: laporan yang dirapikan bot lalu diteruskan ke grup (atau ke operator untuk KENDALA).
+-- status: DRAF -> MENGIRIM -> TERKIRIM; KOREKSI = laporan terkirim yang sedang dikoreksi; BATAL; DITARIK
+CREATE TABLE IF NOT EXISTS laporan (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  jenis TEXT NOT NULL,
+  judul TEXT NOT NULL,
+  isi TEXT NOT NULL,
+  teks_asli TEXT NOT NULL DEFAULT '',
+  pertanyaan_json TEXT,
+  status TEXT NOT NULL DEFAULT 'DRAF',
+  pengirim_nomor TEXT NOT NULL,
+  pengirim_nama TEXT,
+  grup_jid TEXT,
+  versi INTEGER NOT NULL DEFAULT 1,
+  isi_lama_json TEXT,
+  dikirim_at TEXT,
+  dibalas_at TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_laporan_pengirim ON laporan(pengirim_nomor, status);
+CREATE INDEX IF NOT EXISTS idx_laporan_dikirim ON laporan(dikirim_at);
+
+CREATE TABLE IF NOT EXISTS laporan_file (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  laporan_id INTEGER NOT NULL REFERENCES laporan(id),
+  path TEXT NOT NULL,
+  nama_asli TEXT,
+  mimetype TEXT,
+  tipe TEXT,
+  ukuran INTEGER,
+  versi_kirim INTEGER -- versi laporan saat file ini diteruskan; NULL = belum
+);
+CREATE INDEX IF NOT EXISTS idx_laporan_file ON laporan_file(laporan_id);
+
+-- Pesan WA yang membahas laporan mana. peran: LAPORAN (kiriman bot ke grup/operator), BALASAN, PRATINJAU
+CREATE TABLE IF NOT EXISTS laporan_pesan (
+  chat_jid TEXT NOT NULL,
+  pesan_id TEXT NOT NULL,
+  laporan_id INTEGER NOT NULL REFERENCES laporan(id),
+  peran TEXT NOT NULL,
+  dari_bot INTEGER NOT NULL DEFAULT 1,
+  penulis_jid TEXT,
+  teks TEXT,
+  balas_ke TEXT, -- pesan grup yang diteruskan oleh pesan pribadi ini
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (chat_jid, pesan_id)
+);
+CREATE INDEX IF NOT EXISTS idx_laporan_pesan ON laporan_pesan(pesan_id);
+CREATE INDEX IF NOT EXISTS idx_laporan_pesan_lap ON laporan_pesan(laporan_id);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

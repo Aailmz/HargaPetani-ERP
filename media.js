@@ -218,8 +218,9 @@ async function ekstrakTeks(info, buffer) {
 /**
  * Download lampiran dari satu pesan WA ({ key, message }), simpan sementara di data/tmp,
  * lalu ekstrak teksnya. Tidak pernah melempar error: kegagalan dicatat di hasil.
+ * `baca: false` = unduh saja tanpa membaca isinya (untuk file yang cuma diteruskan).
  */
-async function ambilLampiran(waMsg, info, sock) {
+async function ambilLampiran(waMsg, info, sock, { baca = true } = {}) {
   const dasar = { tipe: info.tipe, namaAsli: info.namaAsli, mimetype: info.mimetype, caption: info.caption, path: null, ukuran: 0, teksHasil: '', gagal: null };
 
   if (info.ukuran && info.ukuran > MAX_BYTES) {
@@ -243,6 +244,8 @@ async function ambilLampiran(waMsg, info, sock) {
 
   const tmpPath = path.join(DIR_TMP, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ekstensiTmp(info)}`);
   fs.writeFileSync(tmpPath, buffer);
+
+  if (!baca) return { ...dasar, path: tmpPath, ukuran: buffer.length };
 
   let teksHasil;
   let gagal = null;

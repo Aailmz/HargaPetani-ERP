@@ -98,3 +98,11 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - **Koreksi:** versi pertama tahap 5 (commit 4a01466) salah menunda invoice konsinyasi sampai laporan penjualan; sudah diganti dengan alur di atas.
 - **Asumsi:** laporan bulanan dari sales/BMA; selisih hitungan toko vs sistem hanya ditandai; retur dibebankan ke DO paling lama yang masih punya titipan; retur hanya untuk toko konsinyasi; retur setelah invoice lunas tidak membuat saldo kredit.
 - **Belum:** sell out toko beli putus, retur/nota kredit toko beli putus, PO ke vendor.
+
+## Mode Komunikasi, tahap 1: laporan ke grup (2026-12-23)
+
+- Data master (Jurnal) belum bisa diambil, jadi bot dipakai dulu sebagai perantara antar grup. Kode ada di `komunikasi/`, bawaan `MODE_BOT=komunikasi`; alur ERP dan dump tetap ada di `MODE_BOT=erp`.
+- `konfig.js` (jenis dan grup), `laporan.js` (draf, koreksi, riwayat), `pengirim.js` (semua kiriman WA), `tools.js` + `agent.js` (perapian), `handler.js` (pintu masuk), `ringkasan.js`, `angka.js`.
+- Peran baru GROWTH. Peran ini tidak mendapat tool dokumen ERP.
+- `kirim_laporan` ditolak kalau draf baru dibuat atau diubah di giliran yang sama, jadi model tidak bisa mengirim sebelum pengirim melihat pratinjaunya.
+- Belum ada: tugas, pengingat pagi, dan rekap sore untuk Canvassing dan Growth (tahap 2).

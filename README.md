@@ -1,4 +1,34 @@
-# Bot Dump Data (Harga Petani)
+# Bot WhatsApp Aljabar (Harga Petani)
+
+## Mode komunikasi (bawaan)
+
+Dipakai selama data master belum ada. Orang chat bot secara pribadi, bot merapikan isinya, menanyakan yang janggal (tidak pernah soal harga), lalu meneruskannya ke grup. Simpan otomatis (dump) dan dokumen ERP mati di mode ini. `MODE_BOT=erp` menyalakan lagi alur di bagian-bagian bawah.
+
+**Alur:** kirim teks, foto, voice note, PDF, Excel, video, kontak, atau file apa pun ke chat pribadi bot → pratinjau tampil dengan nomor `LAP-0012` → balas *ok*, atau tulis yang perlu dibetulkan, atau *batal*. Beberapa file beruntun jadi satu laporan (maksimal 10). Kalau dikirim walau masih ada pertanyaan, pertanyaannya ikut tertulis di grup sebagai "Belum dipastikan".
+
+| Jenis | Tujuan | `.env` |
+|---|---|---|
+| PO | grup PO | `GRUP_PO` |
+| Produksi, tanya stok (siapa pun boleh) | grup Produksi | `GRUP_PRODUKSI` |
+| Pengiriman | grup Delivery | `GRUP_DELIVERY` |
+| Pembayaran, invoice, tukar faktur | grup Payment & Invoice | `GRUP_KEUANGAN` |
+| Canvassing | grup Canvassing | `GRUP_CANVASSING` |
+| Growth | grup Growth | `GRUP_GROWTH` |
+| Kendala | chat pribadi semua operator | - |
+
+- **Balasan dua arah:** balas (reply) laporan bot di grup, isinya diteruskan ke pengirim laporan (ditandai reaksi 📨). Pengirim bisa membalas lagi dari chat pribadi. Pesan grup yang tidak membalas laporan bot tidak dibaca.
+- **Salah isi:** bilang ke bot, koreksinya dikirim ulang dengan tanda KOREKSI. **Salah kirim:** "hapus LAP-0012". Lewat 48 jam pesan tidak bisa dihapus, jadi bot mengirim pemberitahuan batal. Yang boleh: pengirimnya atau operator.
+- **Riwayat:** "PO hari ini apa aja?", "detail LAP-0012". Tiap orang melihat laporannya sendiri dan jenis yang sesuai perannya (pembayaran hanya keuangan dan operator). Di grup, tag bot untuk melihat laporan grup itu.
+- **Angka:** angka di hasil rapi dibandingkan dengan pesan asli; yang berbeda diperingatkan di pratinjau.
+- **Ringkasan operator:** Senin sampai Jumat 17:00 WIB ke chat pribadi, termasuk tanya stok dan kendala yang belum dibalas (`RINGKASAN_OPERATOR`).
+- **Pendaftaran:** hanya nomor terdaftar yang dilayani. Owner atau operator cukup chat "daftarkan 0812xxxx Rani sebagai growth". Peran: operator, sales, produksi, driver, keuangan, growth. Orangnya tidak dikabari otomatis, minta dia chat bot duluan.
+- **Uji coba:** isi `GRUP_UJI` dengan ID satu grup percobaan, semua laporan masuk ke sana. Kosongkan untuk pindah ke grup asli.
+
+File laporan ada di `data/laporan/`, isinya di tabel `laporan`, `laporan_file`, dan `laporan_pesan`. Batas ukuran file mengikuti `MAX_FILE_MB` (bawaan 10).
+
+---
+
+# Mode ERP dan dump (`MODE_BOT=erp`)
 
 Bot WhatsApp tempat menaruh data apa saja (teks, forward chat, foto nota, PDF, Excel, voice note). Bot menyimpannya rapi di SQLite dalam bentuk teks terstruktur. Tujuannya mengumpulkan contoh nyata alur kerja dan bentuk data tim supaya bisa dipelajari.
 

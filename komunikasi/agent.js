@@ -10,6 +10,7 @@ const { formatWaktu, formatWaktuDb, potong, hariIniWIB, geserHari } = require('.
 
 const MAKS_ITERASI = 8;
 const SELESAI = '[SELESAI]';
+const POLA_SELESAI = /[*_`]*\[\s*selesai\s*\][*_`]*\.?/gi; // model kadang menulisnya "[ SELESAI ]" atau "*[Selesai]*"
 
 function namaProduk(db) {
   return db.prepare('SELECT nama FROM produk ORDER BY nama LIMIT 80').all().map((r) => r.nama);
@@ -166,7 +167,7 @@ async function jalankan(p) {
   ];
   const { jawabanFinal, error } = await loopTool(messages, ctx, toolsUntuk(ctx), MAKS_ITERASI, buatEksekutor(ctx));
   periksaHilang(ctx);
-  const teks = String(jawabanFinal || '').replaceAll(SELESAI, '').trim();
+  const teks = String(jawabanFinal || '').replace(POLA_SELESAI, '').trim();
   return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
 }
 

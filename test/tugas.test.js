@@ -42,6 +42,12 @@ describe('Memberi tugas', () => {
     assert.match(pengingat()[0], /Pengingat[\s\S]*Kirim laporan[\s\S]*Dari: Rani[\s\S]*Balas \*selesai\*/);
   });
 
+  it('kode internal [SELESAI] tidak pernah terkirim, apa pun cara model menulisnya', async () => {
+    for (const kode of ['[ SELESAI ]', '*[Selesai]*', '[SELESAI].']) await chat({ dari: RANI, teks: 'x' }, [['buat_tugas', { untuk: ['Budi'], tugas: 'x', tenggat: BESOK }]], kode);
+    assert.doesNotMatch(teksKe(RANI), /\[\s*selesai/i);
+    assert.doesNotMatch(teksKe(RANI), /\*\*|\n\.$/);
+  });
+
   it('tenggat wajib: tanpa tenggat tidak ada yang tercatat atau terkirim', async () => {
     for (const lain of [{}, { grup: G.GROWTH, tag: true }]) {
       await chat({ dari: RANI, teks: 'suruh budi rapikan rak', ...lain }, [['buat_tugas', { untuk: ['Budi'], tugas: 'Rapikan rak' }]], 'Kapan?');

@@ -5,10 +5,12 @@
 const fs = require('fs');
 const lapLib = require('./laporan');
 const agent = require('./agent');
-const ringkasan = require('./ringkasan');
+const T = require('./tugas');
+const { selesaikan } = require('./tugas-tools');
+const { buatJadwal } = require('./jadwal');
 const { kabarTerkirim, kabarBatal } = require('./tools');
 const { buatPengirim } = require('./pengirim');
-const { BELUM_JELAS, jenisDiGrup, statusGrup, JENIS } = require('./konfig');
+const { BELUM_JELAS, jenisDiGrup, timDiGrup, statusGrup, JENIS } = require('./konfig');
 const { peranPengguna, normalNomor, getPengguna } = require('../erp/pengguna');
 const { nomorDariJid, potong } = require('../utils');
 
@@ -22,10 +24,12 @@ const SETUJU = new RegExp(`^(?:ok|oke+|okey|okay|kirim|kirimin|kirimkan|gas+|gas
 // "ya" dan "betul" bisa jadi jawaban atas pertanyaan di pratinjau, jadi hanya berlaku kalau tidak ada pertanyaan
 const SETUJU_LONGGAR = new RegExp(`^(?:iya+|ya+|yes|yup|sip+|siap|betul|benar|bener|boleh|sudah benar|udah bener)${PENUTUP}`, 'iu');
 const BATAL = /^(?:batal|batalin|batalkan|cancel|gak jadi|ga jadi|gajadi|nggak jadi|tidak jadi)(?:[\s,]+(?:ya|aja|saja|deh|dong|pak|bu|mas|mbak|kak))*[\s.!]*$/iu;
+const SELESAI = new RegExp(`^(?:t\\d+\\s+)?(?:selesai|done|beres|kelar|(?:sudah|udah|dah)(?:\\s+(?:selesai|beres|kelar))?)${PENUTUP}`, 'iu');
 
 function buatHandler(dep) {
   const { db, getSock, media, dirLaporan, rangkaiPesan, itemDariKutipan, enqueue, kenaLimit, isOwner, namaGrup, riwayat } = dep;
   const wa = buatPengirim({ db, getSock, riwayat });
+  const jadwal = buatJadwal({ db, wa });
   const tunggu = new Map(); // chat pribadi -> { items, timer, mulai, terakhir }
   const ditolak = new Map();
   lapLib.pulihkanMengirim(db);
@@ -89,6 +93,19 @@ function buatHandler(dep) {
     return true;
   }
 
+  /** "selesai" sebagai jawaban atas pesan tentang satu tugas miliknya. true kalau tertangani. */
+  async function tugasSelesai({ teks, dikutip, jid, nomor, nama }) {
+    if (!SELESAI.test(teks)) return false;
+    const acuan = T.cariByPesan(db, dikutip || wa.terakhir.get(nomor)).filter((t) => T.terbuka(t) && t.untuk_nomor === nomor);
+    const disebut = teks.match(/^t(\d+)/i);
+    if (acuan.length !== 1 || (disebut && Number(disebut[1]) !== acuan[0].id)) return false;
+    const balasan = await selesaikan({ db, wa, pengirim: { nomor, nama } }, acuan[0]);
+    await wa.kirimPribadi(nomor, balasan, { jid });
+    riwayat.simpan(`lap:${nomor}`, 'user', teks);
+    riwayat.simpan(`lap:${nomor}`, 'assistant', balasan);
+    return true;
+  }
+
   async function prosesPribadi({ items, akhir }) {
     const jid = akhir.m.key.remoteJid;
     const senderJid = await nomorAsli(akhir.senderJid);
@@ -104,8 +121,10 @@ function buatHandler(dep) {
       return;
     }
 
-    const satu = items.length === 1 && !items[0].info ? items[0].teks : null;
-    if (satu && (await jalanPintas({ teks: satu.trim(), dikutip: akhir.ci?.quotedMessage ? akhir.ci.stanzaId : null, jid, nomor }))) return;
+    const nama = getPengguna(db, nomor)?.nama || akhir.nama || nomor;
+    const dikutip = akhir.ci?.quotedMessage ? akhir.ci.stanzaId : null;
+    const satu = items.length === 1 && !items[0].info ? items[0].teks.trim() : null;
+    if (satu && ((await jalanPintas({ teks: satu, dikutip, jid, nomor })) || (await tugasSelesai({ teks: satu, dikutip, jid, nomor, nama })))) return;
 
     if (kenaLimit(senderJid)) {
       await wa.kirimPribadi(nomor, 'Pesan dari kamu sudah banyak sekali dalam sejam terakhir. Coba lagi sebentar lagi ya.', { jid });
@@ -113,8 +132,7 @@ function buatHandler(dep) {
     }
     getSock().sendPresenceUpdate?.('composing', jid)?.catch?.(() => {});
 
-    const nama = getPengguna(db, nomor)?.nama || akhir.nama || nomor;
-    const rujukanPesan = lapLib.cariPesan(db, akhir.ci?.quotedMessage ? akhir.ci.stanzaId : null);
+    const rujukanPesan = lapLib.cariPesan(db, dikutip);
     const daftar = items.map((x) => ({ ...x, nama }));
     let kutipan = null;
     if (akhir.ci?.quotedMessage && !rujukanPesan) {
@@ -139,6 +157,7 @@ function buatHandler(dep) {
       riwayat: riwayat.ambil(`lap:${nomor}`),
       rujukanPesan,
       rujukan: rujukanPesan ? lapLib.getLaporan(db, rujukanPesan.laporan_id) : null,
+      rujukanTugas: T.cariByPesan(db, dikutip),
       kutipan,
     });
 
@@ -202,7 +221,7 @@ function buatHandler(dep) {
     t.akhir = !reply && t.akhir?.ci?.quotedMessage ? { ...p, ci: t.akhir.ci, balasBot: t.akhir.balasBot } : p;
     tunggu.set(kunci, t);
     clearTimeout(t.timer);
-    const singkat = t.items.length === 1 && !p.info && (SETUJU.test(p.teks) || SETUJU_LONGGAR.test(p.teks) || BATAL.test(p.teks));
+    const singkat = t.items.length === 1 && !p.info && (SETUJU.test(p.teks) || SETUJU_LONGGAR.test(p.teks) || BATAL.test(p.teks) || SELESAI.test(p.teks));
     if (!JEDA_MS || singkat || (reply && !p.info) || Date.now() - t.mulai > JEDA_MAKS_MS) selesaiMenunggu(kunci);
     else t.timer = setTimeout(() => selesaiMenunggu(kunci), JEDA_MS);
   }
@@ -235,29 +254,49 @@ function buatHandler(dep) {
     }
   }
 
-  async function prosesTagGrup(p, jenis) {
-    if (kenaLimit(p.senderJid)) return;
-    const nama = await namaGrup(p.chatJid);
+  /** "@628123" di teks diganti nama orangnya, supaya "ingatin @Budi ..." terbaca. */
+  async function namaiSebutan(teks, ci) {
+    let hasil = teks;
+    for (const j of ci?.mentionedJid || []) {
+      const nomor = normalNomor(await nomorAsli(j));
+      hasil = hasil.replaceAll(`@${nomorDariJid(j)}`, getPengguna(db, nomor)?.nama || `orang yang belum terdaftar (${nomor})`);
+    }
+    return hasil;
+  }
+
+  async function prosesTagGrup(p, jenis, tim) {
+    const senderJid = await nomorAsli(p.senderJid);
+    if (kenaLimit(senderJid)) return;
+    const namaG = await namaGrup(p.chatJid);
+    const nomor = normalNomor(senderJid);
+    const dikutip = p.ci?.quotedMessage ? p.ci.stanzaId : null;
+    const kutipan = dikutip ? itemDariKutipan(p.ci, p.chatJid).teks : null;
     const hasil = await agent.jalankan({
       db,
       wa,
       dirLaporan,
       isOwner: false,
-      peran: [],
-      grup: { jid: p.chatJid, nama, jenis },
-      pengirim: { nomor: normalNomor(await nomorAsli(p.senderJid)), nama: p.nama, jid: p.senderJid },
-      konten: { teks: p.teks || '(cuma men-tag)', lampiran: [] },
+      peran: peranPengguna(db, senderJid, { isOwner: isOwner(senderJid) }),
+      grup: { jid: p.chatJid, nama: namaG, jenis, tim },
+      pengirim: { nomor, nama: getPengguna(db, nomor)?.nama || p.nama, jid: senderJid },
+      konten: { teks: (await namaiSebutan(p.teks, p.ci)) || '(cuma men-tag)', lampiran: [] },
       riwayat: [],
+      kutipan,
+      rujukanTugas: T.cariByPesan(db, dikutip),
     });
     if (hasil.error) console.error('❌ Agent grup error:', hasil.error);
-    await getSock().sendMessage(p.chatJid, { text: hasil.teks || 'Maaf, aku belum nangkep. Untuk kirim laporan, chat pribadi ke nomor ini ya.' }, { quoted: p.m });
+    const teks = [...hasil.kabar, hasil.teks].filter(Boolean).join('\n\n');
+    if (!teks && !hasil.error && !p.ditag) return; // basa-basi di bawah daftar tugas tidak perlu ditanggapi
+    const r = await getSock().sendMessage(p.chatJid, { text: teks || 'Maaf, aku belum nangkep. Untuk kirim laporan, chat pribadi ke nomor ini ya.' }, { quoted: p.m });
+    T.catatPesan(db, p.chatJid, r?.key?.id, hasil.tugas);
   }
 
   function terimaGrup(p) {
     const jenis = jenisDiGrup(p.chatJid);
     if (!jenis.length) return;
     const dibalas = p.ci?.quotedMessage ? lapLib.cariPesan(db, p.ci.stanzaId) : null;
-    const kerja = dibalas?.chat_jid === p.chatJid ? () => prosesBalasanGrup(p, dibalas) : p.ditag ? () => prosesTagGrup(p, jenis) : null;
+    const tim = timDiGrup(p.chatJid);
+    const kerja = dibalas?.chat_jid === p.chatJid ? () => prosesBalasanGrup(p, dibalas) : p.ditag || (tim.length && p.balasBot) ? () => prosesTagGrup(p, jenis, tim) : null;
     if (kerja) enqueue(p.chatJid, kerja).catch((err) => console.error('❌ Error proses pesan grup:', err.message));
   }
 
@@ -267,12 +306,12 @@ function buatHandler(dep) {
     saatTersambung() {
       console.log('Mode: KOMUNIKASI (laporan ke grup; dump, PO, surat jalan, dan invoice dimatikan)');
       for (const s of statusGrup()) console.log(`  ${s}`);
-      const j = ringkasan.jadwalkan(db, wa);
-      console.log(`Ringkasan operator: ${j ? `Senin-Jumat ${String(j.jam).padStart(2, '0')}:${String(j.menit).padStart(2, '0')} WIB` : 'mati'}`);
+      console.log(`Jadwal ${jadwal.mulai()}`);
     },
     menunggu: () => tunggu.size,
     wa,
+    jadwal,
   };
 }
 
-module.exports = { buatHandler, SETUJU, SETUJU_LONGGAR, BATAL };
+module.exports = { buatHandler, SETUJU, SETUJU_LONGGAR, BATAL, SELESAI };

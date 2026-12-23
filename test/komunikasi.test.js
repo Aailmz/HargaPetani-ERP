@@ -1,118 +1,20 @@
-// Mode komunikasi dari ujung ke ujung: pesan WA palsu masuk lewat index.js, model AI diganti skrip.
-const os = require('os');
+// Laporan di mode komunikasi, dari ujung ke ujung (lihat bantu-wa.js).
+const { S, DIR, G, FIKRI, SUGENG, ADMIN, OWNER, db, index, reda, kutip, masuk, dokumen, suara, chat, ke, teksKe, siapkan, bereskan } = require('./bantu-wa');
 const fs = require('fs');
 const path = require('path');
-
-const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'komunikasi-'));
-const G = { PO: '1@g.us', PRODUKSI: '2@g.us', DELIVERY: '3@g.us', KEUANGAN: '4@g.us', CANVASSING: '5@g.us', GROWTH: '6@g.us', ADMIN: '9@g.us' };
-Object.assign(process.env, {
-  DUMP_DATA_DIR: DIR, MODE_BOT: 'komunikasi', JEDA_CHAT_DETIK: '0.03', JEDA_KIRIM_MS: '0', RINGKASAN_OPERATOR: 'off',
-  OWNER_JID: '628000@s.whatsapp.net'.replace('628000', '6280000000000'), ERP_USERS: '', DUMP_SHEETS: 'off', GOOGLE_SERVICE_ACCOUNT_PATH: '', GOOGLE_SPREADSHEET_ID: '',
-  AI_API_KEY: 'x', AI_BASE_URL: 'http://127.0.0.1:9', AI_MODEL: 'x', AI_AUDIO_MODEL: '', GRUP_UJI: '', MAX_DUMP_PER_JAM: '1000',
-  GRUP_PO: G.PO, GRUP_PRODUKSI: G.PRODUKSI, GRUP_DELIVERY: G.DELIVERY, GRUP_KEUANGAN: G.KEUANGAN, GRUP_CANVASSING: G.CANVASSING, GRUP_GROWTH: G.GROWTH,
-});
-
 const { describe, it, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { db } = require('../db');
-const agentLama = require('../agent');
-const media = require('../media');
-const index = require('../index');
-const { aturPengguna } = require('../erp/pengguna');
 const lapLib = require('../komunikasi/laporan');
 const ringkasan = require('../komunikasi/ringkasan');
 const { bandingkanAngka } = require('../komunikasi/angka');
-const { SETUJU, SETUJU_LONGGAR, BATAL } = require('../komunikasi/handler');
+const { SETUJU, SETUJU_LONGGAR, BATAL, SELESAI } = require('../komunikasi/handler');
 
-const FIKRI = '6281111111111';
-const SUGENG = '6282222222222';
-const ADMIN = '6283333333333';
-const OWNER = '6280000000000';
-const jid = (n) => `${n}@s.whatsapp.net`;
-
-let kiriman = [];
-let naskah = []; // jawaban model berikutnya: teks, atau [[tool, argumen], ...]
-let permintaan = [];
-let gagalKe = null;
-let urut = 0;
-const lidKeNomor = {};
-
-const sock = {
-  user: { id: '6289999999999:1@s.whatsapp.net', lid: '777:1@lid' },
-  async sendMessage(ke, isi, opsi) {
-    if (gagalKe === ke && !isi.react) throw new Error('putus');
-    const key = { id: `BOT${++urut}`, remoteJid: ke, fromMe: true };
-    kiriman.push({ ke, isi, opsi, id: key.id });
-    return { key };
-  },
-  async sendPresenceUpdate() {},
-  async groupMetadata(x) { return { subject: `Grup ${x}` }; },
-  signalRepository: { lidMapping: { getPNForLID: async (l) => lidKeNomor[l] || null } },
-};
-index._setSock(sock);
-media._setDownloader(async () => Buffer.from('isi file'));
-agentLama._setClient({
-  chat: { completions: { create: async (p) => {
-    permintaan.push(JSON.parse(JSON.stringify(p)));
-    const langkah = naskah.shift();
-    if (langkah === undefined) throw new Error('naskah habis');
-    const message = typeof langkah === 'string' ? { role: 'assistant', content: langkah } : { role: 'assistant', content: null, tool_calls: langkah.map(([name, a], i) => ({ id: `t${i}`, type: 'function', function: { name, arguments: JSON.stringify(a) } })) };
-    return { choices: [{ message }] };
-  } } },
-});
-
-async function reda() {
-  for (let i = 0; i < 200; i++) {
-    await new Promise((r) => setTimeout(r, 10));
-    await index._selesai().catch(() => {});
-    if (!index._komunikasi.menunggu()) {
-      await new Promise((r) => setTimeout(r, 5));
-      await index._selesai().catch(() => {});
-      return;
-    }
-  }
-}
-
-function kutip(pesan, participant) {
-  return { stanzaId: pesan.id, participant: participant || sock.user.id, quotedMessage: { conversation: pesan.isi?.text || pesan.isi?.caption || pesan.teks || '' } };
-}
-
-function masuk({ dari, teks, grup, balas, tag, isi, remoteJid, alt }) {
-  const id = `WA${++urut}`;
-  const contextInfo = { ...(balas || {}), ...(tag ? { mentionedJid: [sock.user.id] } : {}) };
-  const message = isi ? isi(contextInfo) : { extendedTextMessage: { text: teks, contextInfo } };
-  const key = grup ? { remoteJid: grup, participant: jid(dari), id } : { remoteJid: remoteJid || jid(dari), id, ...(alt ? { remoteJidAlt: alt } : {}) };
-  index.tanganiPesan({ key, message, pushName: `WA ${dari}` });
-  return { id, teks };
-}
-const dokumen = (nama, caption = '') => () => ({ documentMessage: { fileName: nama, mimetype: 'application/zip', fileLength: 8, caption } });
-const suara = () => ({ audioMessage: { mimetype: 'audio/ogg; codecs=opus', fileLength: 8, ptt: true } });
-
-const chat = async (p, ...langkah) => {
-  naskah.push(...langkah);
-  const m = masuk(p);
-  await reda();
-  assert.equal(naskah.length, 0, 'semua naskah model terpakai');
-  return m;
-};
-const ke = (x) => kiriman.filter((k) => k.ke === (x.includes('@') ? x : jid(x)));
-const teksKe = (x) => ke(x).map((k) => k.isi.text || k.isi.caption || '').join('\n~~\n');
 const lapTerakhir = () => lapLib.getLaporan(db, db.prepare('SELECT MAX(id) AS id FROM laporan').get().id);
 const PO = { jenis: 'PO', judul: 'PO Toko Maju', isi: '*Barang:*\n1. Lemon Madu 250 ml: 24 botol', pertanyaan: [] };
 const buatPo = (ubah = {}) => chat({ dari: FIKRI, teks: 'po toko maju lm 250 24 btl' }, [['siapkan_laporan', { ...PO, ...ubah }]], '[SELESAI]');
 
-beforeEach(() => {
-  for (const t of ['laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
-  aturPengguna(db, { nomor: FIKRI, nama: 'Fikri', tambah_peran: ['SALES'] });
-  aturPengguna(db, { nomor: SUGENG, nama: 'Sugeng', tambah_peran: ['PRODUKSI'] });
-  aturPengguna(db, { nomor: ADMIN, nama: 'Megan', tambah_peran: ['OPERATOR'] });
-  kiriman = []; naskah = []; permintaan = []; gagalKe = null;
-  process.env.GRUP_UJI = '';
-});
-after(() => {
-  db.close();
-  fs.rmSync(DIR, { recursive: true, force: true });
-});
+beforeEach(siapkan);
+after(bereskan);
 
 describe('Laporan dari chat pribadi ke grup', () => {
   it('ditampilkan dulu, baru terkirim rapi setelah "ok", dan tidak terkirim dua kali', async () => {
@@ -168,11 +70,11 @@ describe('Laporan dari chat pribadi ke grup', () => {
 
   it('gagal kirim ke grup: draf aman dan "ok" berikutnya berhasil', async () => {
     await buatPo();
-    gagalKe = G.PO;
+    S.gagalKe = G.PO;
     await chat({ dari: FIKRI, teks: 'ok' });
     assert.match(teksKe(FIKRI), /gagal terkirim/);
     assert.equal(lapTerakhir().status, 'DRAF');
-    gagalKe = null;
+    S.gagalKe = null;
     await chat({ dari: FIKRI, teks: 'ok' });
     assert.equal(ke(G.PO).length, 1);
   });
@@ -209,7 +111,7 @@ describe('Laporan dari chat pribadi ke grup', () => {
 
 describe('File', () => {
   it('beberapa file beruntun jadi satu laporan; voice note menyusul setelah teks', async () => {
-    naskah.push([['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Bukti kirim', isi: 'Barang sampai.' }]], '[SELESAI]');
+    S.naskah.push([['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Bukti kirim', isi: 'Barang sampai.' }]], '[SELESAI]');
     masuk({ dari: FIKRI, isi: suara });
     masuk({ dari: FIKRI, isi: dokumen('bukti.zip', 'barang sampai') });
     await reda();
@@ -229,7 +131,7 @@ describe('File', () => {
     assert.equal(lap.files.length, 1);
     assert.match(teksKe(FIKRI), /mau dikirim ke mana/);
     await chat({ dari: FIKRI, teks: 'ok' }, [['kirim_laporan', { id: String(lap.id) }]], '[SELESAI]');
-    assert.equal(kiriman.filter((k) => k.ke.endsWith('@g.us')).length, 0);
+    assert.equal(S.kiriman.filter((k) => k.ke.endsWith('@g.us')).length, 0);
   });
 
   it('foto yang gagal dibaca tetap bisa diteruskan', async () => {
@@ -255,20 +157,20 @@ describe('Tanya stok dan balasan dua arah', () => {
     const balik = ke(G.PRODUKSI).at(-1);
     assert.match(balik.isi.text, /\*Megan\*[\s\S]*Tolong sisihkan 50/);
     assert.equal(balik.opsi.quoted.key.id, jawab.id, 'mengutip pesan Sugeng');
-    assert.match(permintaan.at(-2).messages.at(-1).content, /ada 200 botol/);
+    assert.match(S.permintaan.at(-2).messages.at(-1).content, /ada 200 botol/);
   });
 
   it('balasan berupa file ikut diteruskan; obrolan lain di grup diabaikan', async () => {
     await buatPo();
     await chat({ dari: FIKRI, teks: 'ok' });
     const pesan = ke(G.PO)[0];
-    kiriman = [];
+    S.kiriman = [];
     await chat({ dari: SUGENG, grup: G.PO, isi: (c) => ({ documentMessage: { fileName: 'sj.zip', mimetype: 'application/zip', fileLength: 8, contextInfo: c } }), balas: kutip(pesan) });
     assert.equal(ke(FIKRI)[0].isi.fileName, 'sj.zip');
-    kiriman = [];
+    S.kiriman = [];
     await chat({ dari: SUGENG, teks: 'PO baru toko abc 24 botol lemon madu', grup: G.PO });
     await chat({ dari: SUGENG, teks: 'halo bot, PO dong', grup: G.ADMIN, tag: true });
-    assert.equal(kiriman.length, 0);
+    assert.equal(S.kiriman.length, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM entri').get().n, 0, 'dump mati');
   });
 });
@@ -316,11 +218,11 @@ describe('Orang dan akses', () => {
     await chat({ dari: asing, teks: 'halo?' });
     assert.equal(ke(asing).length, 1);
     assert.match(teksKe(asing), /belum terdaftar[\s\S]*6284444444444/);
-    assert.equal(permintaan.length, 0);
+    assert.equal(S.permintaan.length, 0);
   });
 
   it('nomor samaran (LID) dicocokkan ke nomor asli', async () => {
-    lidKeNomor['555@lid'] = `${FIKRI}:0@s.whatsapp.net`;
+    S.lidKeNomor['555@lid'] = `${FIKRI}:0@s.whatsapp.net`;
     await chat({ dari: FIKRI, remoteJid: '555@lid', teks: 'halo' }, 'Halo Fikri!');
     assert.equal(ke('555@lid').at(-1).isi.text, 'Halo Fikri!');
   });
@@ -330,15 +232,15 @@ describe('Orang dan akses', () => {
     assert.deepEqual(db.prepare("SELECT peran FROM pengguna_peran pp JOIN pengguna p ON p.id = pp.pengguna_id WHERE nomor = '6285555555555'").all().map((r) => r.peran), ['GROWTH']);
     assert.equal(ke('6285555555555').length, 0);
     await chat({ dari: FIKRI, teks: 'daftarkan 0812' }, [['atur_pengguna', { nomor: '081234567890', tambah_peran: ['OPERATOR'] }]], 'Maaf, tidak bisa.');
-    assert.ok(!permintaan.at(-1).tools.some((t) => t.function.name === 'atur_pengguna'));
+    assert.ok(!S.permintaan.at(-1).tools.some((t) => t.function.name === 'atur_pengguna'));
     assert.equal(db.prepare("SELECT 1 FROM pengguna WHERE nomor = '6281234567890'").get(), undefined);
-    assert.ok(!permintaan.at(-1).tools.some((t) => /invoice|_do$|draft_po/.test(t.function.name)), 'tool dokumen ERP mati');
+    assert.ok(!S.permintaan.at(-1).tools.some((t) => /invoice|_do$|draft_po/.test(t.function.name)), 'tool dokumen ERP mati');
   });
 
   it('kendala hanya ke chat pribadi operator, dan operator bisa membalasnya', async () => {
     await chat({ dari: FIKRI, teks: 'motor mogok' }, [['siapkan_laporan', { jenis: 'KENDALA', judul: 'Motor mogok', isi: 'Motor mogok di jalan.' }]], '[SELESAI]');
     await chat({ dari: FIKRI, teks: 'ok' });
-    assert.equal(kiriman.filter((k) => k.ke.endsWith('@g.us')).length, 0);
+    assert.equal(S.kiriman.filter((k) => k.ke.endsWith('@g.us')).length, 0);
     assert.match(teksKe(ADMIN), /KENDALA/);
     assert.equal(ke(OWNER).length, 1);
     await chat({ dari: ADMIN, teks: 'pakai mobil', balas: kutip(ke(ADMIN)[0]) }, [['balas_laporan', { id: lapLib.formatId(lapTerakhir().id), teks: 'Pakai mobil saja.' }]], '[SELESAI]');
@@ -348,7 +250,7 @@ describe('Orang dan akses', () => {
   it('laporan pembayaran tidak terlihat oleh produksi, terlihat oleh operator', async () => {
     await chat({ dari: FIKRI, teks: 'toko maju transfer 500rb' }, [['siapkan_laporan', { jenis: 'PEMBAYARAN', judul: 'Transfer Toko Maju', isi: 'Transfer Rp 500.000' }]], '[SELESAI]');
     await chat({ dari: FIKRI, teks: 'ok' });
-    const hasilTool = () => permintaan.at(-1).messages.at(-1).content;
+    const hasilTool = () => S.permintaan.at(-1).messages.at(-1).content;
     await chat({ dari: SUGENG, teks: 'ada pembayaran apa?' }, [['daftar_laporan', { jenis: 'PEMBAYARAN' }]], 'Kosong.');
     assert.match(hasilTool(), /"jumlah":0/);
     await chat({ dari: ADMIN, teks: 'ada pembayaran apa?' }, [['daftar_laporan', { jenis: 'PEMBAYARAN', dari: 'hari ini' }]], 'Satu.');
@@ -384,6 +286,8 @@ describe('Pembantu', () => {
     for (const t of ['ok', 'Oke ya', 'kirim aja pak', 'gas!', '👍', 'ok kirim']) assert.ok(SETUJU.test(t), t);
     for (const t of ['ok tapi ganti 30', 'oke besok', 'kirim ke grup produksi', 'okra 5 kg', 'gasoline']) assert.ok(!SETUJU.test(t), t);
     assert.ok(SETUJU_LONGGAR.test('iya pak') && !SETUJU_LONGGAR.test('ya 24 botol'));
+    for (const t of ['selesai', 'udah kelar pak', 'T12 selesai', 'done', 'sudah']) assert.ok(SELESAI.test(t), t);
+    for (const t of ['selesai kunjungan toko abc', 'belum selesai', 'sudah 24 botol']) assert.ok(!SELESAI.test(t), t);
     assert.ok(BATAL.test('batalin aja') && !BATAL.test('batal yang toko maju'));
   });
 

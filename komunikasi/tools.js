@@ -3,6 +3,7 @@
 const lapLib = require('./laporan');
 const { bandingkanAngka } = require('./angka');
 const { JENIS, BELUM_JELAS, jenisBolehDilihat, labelTujuan } = require('./konfig');
+const { TOOLS_TUGAS, buatEksekutorTugas } = require('./tugas-tools');
 const { TOOLS_ERP, buatEksekutorErp } = require('../erp/tools');
 const { punyaPeran } = require('../erp/pengguna');
 const { parseTanggalIndo, hariIniWIB, geserHari } = require('../utils');
@@ -65,8 +66,9 @@ const TOOLS_OPERATOR = TOOLS_ERP.filter((t) => ['atur_pengguna', 'daftar_penggun
 const TOOLS_GRUP = TOOLS_LAPORAN.filter((t) => ['daftar_laporan', 'detail_laporan'].includes(t.function.name));
 
 function toolsUntuk(ctx) {
-  if (ctx.grup) return TOOLS_GRUP;
-  return [...TOOLS_LAPORAN, ...(punyaPeran(ctx.peran, 'OPERATOR') ? TOOLS_OPERATOR : [])];
+  // tugas di grup hanya untuk grup tim, dan hanya untuk orang yang terdaftar
+  if (ctx.grup) return ctx.grup.tim.length && ctx.peran.length ? [...TOOLS_GRUP, ...TOOLS_TUGAS] : TOOLS_GRUP;
+  return [...TOOLS_LAPORAN, ...TOOLS_TUGAS, ...(punyaPeran(ctx.peran, 'OPERATOR') ? TOOLS_OPERATOR : [])];
 }
 
 /** Peringatan untuk pratinjau: angka di hasil rapi yang tidak ada di pesan pengirim. */
@@ -210,6 +212,8 @@ function buatEksekutor(ctx) {
       if (kirim_file) ctx.fileDiminta.push(...a.lap.files);
       return { ok: true, laporan: lapLib.barisLaporan(db, a.lap), status: a.lap.status, judul: a.lap.judul, isi: a.lap.isi, belum_dipastikan: a.lap.pertanyaan, lampiran: lapLib.ringkasFile(a.lap.files) || 'tidak ada', sudah_dibalas: !!a.lap.dibalas_at };
     },
+
+    ...buatEksekutorTugas({ ...ctx, operator }),
 
     atur_pengguna: async (args) => erp.atur_pengguna(args, ctxErp),
     daftar_pengguna: async (args) => erp.daftar_pengguna(args, ctxErp),

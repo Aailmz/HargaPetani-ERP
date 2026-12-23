@@ -3,9 +3,10 @@
 const { loopTool, renderKonten } = require('../agent');
 const { toolsUntuk, buatEksekutor, periksaHilang } = require('./tools');
 const lapLib = require('./laporan');
-const { JENIS, labelTujuan } = require('./konfig');
+const T = require('./tugas');
+const { JENIS, TIM, labelTujuan } = require('./konfig');
 const { LABEL_PERAN } = require('../erp/pengguna');
-const { formatWaktu, formatWaktuDb, potong } = require('../utils');
+const { formatWaktu, formatWaktuDb, potong, hariIniWIB, geserHari } = require('../utils');
 
 const MAKS_ITERASI = 8;
 const SELESAI = '[SELESAI]';
@@ -14,16 +15,40 @@ function namaProduk(db) {
   return db.prepare('SELECT nama FROM produk ORDER BY nama LIMIT 80').all().map((r) => r.nama);
 }
 
+/** Kalender pendek supaya "Jumat" atau "lusa" tidak salah hitung. */
+function kalender() {
+  const hariIni = hariIniWIB();
+  return Array.from({ length: 9 }, (_, i) => geserHari(hariIni, i))
+    .map((iso, i) => `${new Date(`${iso}T00:00:00Z`).toLocaleDateString('id-ID', { weekday: 'long', timeZone: 'UTC' })}${i === 0 ? ' (hari ini)' : i === 1 ? ' (besok)' : ''} ${iso}`)
+    .join(', ');
+}
+
+function daftarOrang(ctx) {
+  const orang = T.bolehDitugasi(ctx.db, ctx.pengirim.nomor, ctx.peran.includes('OPERATOR')).filter((p) => p.nomor !== ctx.pengirim.nomor);
+  if (!orang.length) return 'Pengirim ini belum punya anggota tim lain yang terdaftar, jadi cuma bisa membuat pengingat untuk diri sendiri.';
+  const tim = (p) => T.timDari(ctx.db, p.nomor).map((t) => TIM[t].nama).join('/');
+  return `Yang bisa diberi tugas oleh pengirim ini: ${orang.slice(0, 60).map((p) => `${p.nama || p.nomor}${tim(p) ? ` (${tim(p)})` : ''}`).join(', ')}.`;
+}
+
+function aturanTugas(ctx) {
+  return `TUGAS DAN PENGINGAT:
+- Minta mengingatkan atau menugaskan orang, atau diri sendiri ("ingatin Budi ...", "suruh Rani ...", "ingatin aku ..."): panggil buat_tugas. Ini bukan laporan. Langsung dicatat, jangan minta persetujuan dulu.
+- ${daftarOrang(ctx)}
+- Waktu dihitung dari kalender ini: ${kalender()}. Tanpa jam yang jelas: pagi 08:00, siang 12:00, sore 16:00, malam 19:00. Kalau waktunya tidak disebut sama sekali, biarkan kosong dan jangan ditanyakan, kecuali tool memintanya.
+- Orang yang ditugasi bilang selesai: selesaikan_tugas. Bilang belum bisa, terhambat, atau minta mundur: kendala_tugas. Minta diingatkan lagi nanti: ubah_tugas dengan ingatkan. Kalau tugas terbukanya lebih dari satu dan tidak jelas yang mana, tanya sambil menyebut nomornya.
+- Tugas berulang ("tiap Senin") belum bisa. Bilang terus terang dan tawarkan membuat untuk yang terdekat dulu.`;
+}
+
 function promptPribadi(ctx) {
   const produk = namaProduk(ctx.db);
   const jenis = Object.entries(JENIS).map(([k, j]) => `- ${k} → ${labelTujuan(k)}: ${j.keterangan}`).join('\n');
-  return `Kamu asisten komunikasi tim PT Aljabar Sejahtera Asia (minuman Elowrie, frozen fruit, dan barang dagang) lewat chat WhatsApp pribadi. Orang mengirim laporan, PO, atau pertanyaan ke kamu; kamu merapikannya, memastikan tidak ada yang salah, lalu meneruskannya ke grup yang tepat.
+  return `Kamu asisten komunikasi tim PT Aljabar Sejahtera Asia (minuman Elowrie, frozen fruit, dan barang dagang) lewat chat WhatsApp pribadi. Orang mengirim laporan, PO, atau pertanyaan ke kamu; kamu merapikannya, memastikan tidak ada yang salah, lalu meneruskannya ke grup yang tepat. Kamu juga mencatat tugas antar anggota tim dan mengingatkan orangnya.
 
 Sekarang: ${formatWaktu()} (WIB). Pengirim: ${ctx.pengirim.nama}, peran: ${ctx.peran.map((p) => LABEL_PERAN[p]).join(', ')}.
 
 JENIS LAPORAN DAN TUJUANNYA:
 ${jenis}
-Siapa pun boleh mengirim jenis apa pun, termasuk tanya stok. Tebak jenis dari isinya, peran pengirim cuma petunjuk.
+Siapa pun boleh mengirim jenis apa pun, termasuk tanya stok. Tebak jenis dari isinya, peran pengirim cuma petunjuk. Khusus laporan kerja lapangan (kunjungan, promosi, hasil tugas): dari orang berperan growth pakai GROWTH, dari sales pakai CANVASSING, kecuali dia menyebut grup lain.
 
 ALUR:
 1. Ada isi yang perlu diteruskan (teks, foto, PDF, Excel, voice note, video, file apa pun): langsung panggil siapkan_laporan. Jangan minta izin dulu dan jangan cuma mengobrol soal isinya. Pesan berisi beberapa hal berbeda (misalnya PO dan tanya stok) dipisah jadi beberapa laporan.
@@ -56,12 +81,15 @@ MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
 - Jangan tanya alamat atau lokasi toko. Cabang hanya ditanya kalau tokonya jaringan besar (misalnya Superindo, Gelael, Foodmart) dan cabangnya tidak disebut.
 - Jangan bertanya hal yang jawabannya sudah ada, atau yang tidak membuat penerima bingung. Pertanyaan tidak menahan laporan: pengirim tetap boleh kirim apa adanya.
 
+${aturanTugas(ctx)}
+- Selesai sambil mengirim hasil kerja (foto, laporan, angka): selesaikan_tugas DAN siapkan_laporan untuk hasilnya.
+
 YANG TIDAK KAMU PUNYA:
 - Kamu belum punya data stok, harga, tagihan, atau status PO. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.
 - Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.
 
 BALASANMU:
-- Pratinjau dan kabar terkirim, batal, atau ditarik ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
+- Pratinjau, kabar terkirim, batal, atau ditarik, dan kabar tugas ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
 - Selain itu jawab singkat dan ramah dalam bahasa Indonesia sehari-hari, boleh format WhatsApp. Jangan pakai tanda strip panjang (—) atau double dash (--).
 - Jangan pernah bilang laporan sudah terkirim kalau kirim_laporan belum berhasil.`;
 }
@@ -69,7 +97,12 @@ BALASANMU:
 function promptGrup(ctx) {
   return `Kamu asisten komunikasi tim PT Aljabar Sejahtera Asia di grup WhatsApp "${ctx.grup.nama || '?'}". Kamu baru saja di-tag oleh ${ctx.pengirim.nama}. Sekarang: ${formatWaktu()} (WIB).
 
-- Di grup kamu cuma bisa menampilkan laporan yang sudah masuk ke grup ini (${ctx.grup.jenis.map(lapLib.namaJenis).join(', ')}) lewat daftar_laporan dan detail_laporan.
+${ctx.grup.tim.length ? `${ctx.peran.length ? aturanTugas(ctx) : 'Orang ini belum terdaftar, jadi kamu belum bisa mencatat tugasnya. Minta dia menghubungi operator untuk didaftarkan.'}
+- Kabar tugas ditampilkan otomatis oleh sistem. Setelah memanggil tool tugas yang berhasil, jawab persis ${SELESAI}. Kalau pesannya cuma basa-basi dan tidak meminta apa-apa, jawab persis ${SELESAI} juga.
+- Tugas pribadi tidak dibicarakan di grup.
+
+LAPORAN:
+` : ''}- Di grup kamu cuma bisa menampilkan laporan yang sudah masuk ke grup ini (${ctx.grup.jenis.map(lapLib.namaJenis).join(', ')}) lewat daftar_laporan dan detail_laporan.
 - Kalau orangnya mau mengirim laporan, PO, tanya stok, atau mengubah laporan, minta dia chat pribadi ke nomor ini. Kalau mau menjawab sebuah laporan, balas (reply) langsung pesan laporannya.
 - Kamu belum punya data stok, harga, atau tagihan. Jangan mengarang.
 - Jawab singkat dan ramah dalam bahasa Indonesia, boleh format WhatsApp, tanpa tanda strip panjang (—) atau double dash (--).`;
@@ -86,10 +119,22 @@ function blokDraf(ctx) {
 
 function blokRujukan(ctx) {
   const { rujukanPesan: p, rujukan: l } = ctx;
-  if (!l) return ctx.kutipan ? `\n\nPESAN INI MEMBALAS: "${potong(ctx.kutipan, 500)}"` : '';
+  if (!l) return ctx.kutipan && !ctx.rujukanTugas?.length ? `\n\nPESAN INI MEMBALAS: "${potong(ctx.kutipan, 500)}"` : '';
   const milik = l.pengirim_nomor === ctx.pengirim.nomor ? 'laporan milik pengirim ini' : `laporan dari ${lapLib.namaPengirim(ctx.db, l)}`;
   const isi = p.peran === 'BALASAN' ? `\nIsi pesan yang dibalas: "${potong(p.teks || '', 800)}"\nKalau ini jawaban untuk orang itu, pakai balas_laporan.` : '';
   return `\n\nPESAN INI MEMBALAS PESAN TENTANG ${lapLib.formatId(l.id)} (${milik}, status ${l.status}, jenis ${l.jenis}): ${l.judul}\n${potong(l.isi, 1500)}${isi}`;
+}
+
+function blokTugas(ctx) {
+  const nomor = ctx.pengirim.nomor;
+  const tim = ctx.grup ? { tim: ctx.grup.tim } : {};
+  const bagian = [];
+  if (ctx.rujukanTugas?.length) bagian.push(`PESAN INI MEMBALAS PESAN TENTANG TUGAS:\n${ctx.rujukanTugas.map((t) => T.barisTugas(ctx.db, t, { untukSiapa: true })).join('\n')}`);
+  const milik = T.daftarTugas(ctx.db, { untuk: nomor, ...tim, limit: 15 });
+  if (milik.length) bagian.push(`TUGAS PENGIRIM INI YANG BELUM SELESAI:\n${milik.map((t) => T.barisTugas(ctx.db, t)).join('\n')}`);
+  const dari = T.daftarTugas(ctx.db, { dari: nomor, ...tim, limit: 15 }).filter((t) => t.untuk_nomor !== nomor);
+  if (dari.length) bagian.push(`TUGAS DARI PENGIRIM INI UNTUK ORANG LAIN YANG BELUM SELESAI:\n${dari.map((t) => T.barisTugas(ctx.db, t, { untukSiapa: true })).join('\n')}`);
+  return bagian.length ? `\n\n${bagian.join('\n\n')}` : '';
 }
 
 function blokTerkirim(ctx) {
@@ -99,13 +144,14 @@ function blokTerkirim(ctx) {
 }
 
 /**
- * @returns {Promise<{error?: string, teks: string, kabar: string[], pratinjau: Map<number, string[]>, fileDiminta: object[], teksUser: string, adaTool: boolean}>}
+ * @returns {Promise<{error?: string, teks: string, kabar: string[], pratinjau: Map<number, string[]>, fileDiminta: object[], tugas: number[], teksUser: string, adaTool: boolean}>}
  */
 async function jalankan(p) {
-  const ctx = { ...p, pratinjau: new Map(), kabar: [], fileDiminta: [], laporanBaru: [], adaTool: false };
+  const ctx = { ...p, pratinjau: new Map(), kabar: [], fileDiminta: [], laporanBaru: [], tugas: [], adaTool: false };
   ctx.draf = ctx.grup ? [] : lapLib.drafTerbuka(ctx.db, ctx.pengirim.nomor);
   const isi = renderKonten(ctx.konten, 'Pesan ini:') || 'Pesan ini: (kosong)';
-  const konteks = ctx.grup ? '' : `${blokRujukan(ctx)}${blokDraf(ctx)}${blokTerkirim(ctx)}`;
+  const tugas = ctx.grup && !ctx.grup.tim.length ? '' : blokTugas(ctx);
+  const konteks = ctx.grup ? `${blokRujukan(ctx)}${tugas}` : `${blokRujukan(ctx)}${blokDraf(ctx)}${tugas}${blokTerkirim(ctx)}`;
   const messages = [
     { role: 'system', content: ctx.grup ? promptGrup(ctx) : promptPribadi(ctx) },
     ...ctx.riwayat,
@@ -114,7 +160,7 @@ async function jalankan(p) {
   const { jawabanFinal, error } = await loopTool(messages, ctx, toolsUntuk(ctx), MAKS_ITERASI, buatEksekutor(ctx));
   periksaHilang(ctx);
   const teks = String(jawabanFinal || '').replaceAll(SELESAI, '').trim();
-  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, fileDiminta: ctx.fileDiminta, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
+  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
 }
 
 module.exports = { jalankan };

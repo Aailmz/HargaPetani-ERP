@@ -12,6 +12,11 @@ const JENIS = {
   GROWTH: { label: 'Laporan Growth', emoji: '🌱', env: 'GRUP_GROWTH', tujuan: 'Growth', keterangan: 'laporan kerja tim growth' },
   KENDALA: { label: 'Kendala', emoji: '⚠️', env: null, tujuan: 'operator', keterangan: 'masalah yang perlu diputuskan operator; dikirim ke chat pribadi operator, bukan ke grup' },
 };
+// Tim yang memakai tugas. Anggotanya = orang dengan peran ini; daftar pagi dan rekap sore masuk ke grup laporan jenisnya.
+const TIM = {
+  CANVASSING: { peran: 'SALES', nama: 'Canvassing' },
+  GROWTH: { peran: 'GROWTH', nama: 'Growth' },
+};
 const BELUM_JELAS = 'BELUM_JELAS';
 
 // Laporan orang lain yang boleh dilihat tiap peran (laporan sendiri selalu boleh, OPERATOR boleh semua)
@@ -50,6 +55,11 @@ function jenisDiGrup(jid) {
   return Object.keys(JENIS).filter((k) => grupUntuk(k) === jid);
 }
 
+/** Tim yang daftar tugasnya masuk ke grup ini (di grup percobaan bisa lebih dari satu). */
+function timDiGrup(jid) {
+  return Object.keys(TIM).filter((t) => grupUntuk(t) === jid);
+}
+
 function jenisBolehDilihat(peran = []) {
   return [...new Set(peran.flatMap((p) => BOLEH_LIHAT[p] || []))];
 }
@@ -68,4 +78,4 @@ function statusGrup() {
   return env.map((e) => `${e}: ${bacaGrup(e) || '(belum diisi, laporan jenis ini tidak bisa dikirim)'}`);
 }
 
-module.exports = { JENIS, BELUM_JELAS, modeKomunikasi, grupUji, grupUntuk, jenisDiGrup, jenisBolehDilihat, labelTujuan, statusGrup };
+module.exports = { JENIS, TIM, BELUM_JELAS, timDiGrup, modeKomunikasi, grupUji, grupUntuk, jenisDiGrup, jenisBolehDilihat, labelTujuan, statusGrup };

@@ -26,6 +26,19 @@ Dipakai selama data master belum ada. Orang chat bot secara pribadi, bot merapik
 
 File laporan ada di `data/laporan/`, isinya di tabel `laporan`, `laporan_file`, dan `laporan_pesan`. Batas ukuran file mengikuti `MAX_FILE_MB` (bawaan 10).
 
+### Tugas dan pengingat (tim Canvassing dan Growth)
+
+Anggota tim = orang dengan peran sales (Canvassing) atau growth (Growth). Perintahnya lewat chat pribadi, atau tag bot di grup timnya.
+
+- **Memberi tugas:** "ingatin Budi kirim laporan besok jam 10", "semua tim isi absen nanti malam", "ingatin aku meeting Jumat sore". Langsung tercatat dengan nomor `T12`. Ada jamnya: bot chat orangnya pada jam itu (juga di akhir pekan). Tanpa jam: dikabari saat itu juga. Pesannya selalu menyebut pemberi tugas.
+- **Siapa ke siapa:** sesama anggota tim; operator ke siapa saja yang terdaftar. Tugas ke orang di luar dua tim itu tidak tampil di grup mana pun. Pengingat urusan pribadi untuk diri sendiri juga tidak tampil di grup.
+- **Perkembangan:** balas "selesai", atau ceritakan kendalanya; pemberi tugas dikabari dan bisa menanggapi lewat bot. Yang ditugasi boleh menunda pengingatnya, tapi mengubah tenggat atau membatalkan hanya pemberi tugas atau operator.
+- **Pagi 08:00, Senin sampai Jumat:** daftar tugas per orang di grup dengan tag nama, berisi yang tenggatnya hari ini, sudah telat, atau tanpa tenggat. Bisa dibalas langsung ("T12 selesai"). Tidak dikirim kalau kosong, atau kalau bot baru nyala setelah jam 12.
+- **Sore 17:00, Senin sampai Jumat:** rekap yang selesai dan belum, plus jumlah laporan yang masuk per orang. Yang belum selesai muncul lagi di hari kerja berikutnya. Libur nasional tidak dikenali.
+- Tugas berulang ("tiap Senin") belum ada. Pengingat yang gagal terkirim dicoba 5 kali, lalu pemberi tugas diberi tahu.
+
+Datanya di tabel `tugas` dan `tugas_pesan`. Jam diatur lewat `JAM_TUGAS_PAGI` dan `JAM_TUGAS_SORE`.
+
 ---
 
 # Mode ERP dan dump (`MODE_BOT=erp`)

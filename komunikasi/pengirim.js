@@ -6,6 +6,7 @@ const lapLib = require('./laporan');
 const { nomorDenganPeran, normalNomor, getPengguna } = require('../erp/pengguna');
 const { jidDariNomor } = require('../erp/notif');
 const { grupUntuk, JENIS } = require('./konfig');
+const tugasLib = require('./tugas');
 const { nomorDariJid } = require('../utils');
 
 const MAKS_CAPTION = 1000;
@@ -173,7 +174,38 @@ function buatPengirim({ db, getSock, riwayat }) {
     return { ok: true, tujuan: lapLib.namaPengirim(db, lap) };
   }
 
-  return { terakhir, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
+  /** Pesan pribadi soal tugas. Diingat di riwayat dan ditautkan ke tugasnya, jadi "selesai" langsung nyambung. false kalau gagal. */
+  async function kirimTugas(nomor, teks, ids) {
+    try {
+      const r = await kirimPribadi(nomor, teks);
+      tugasLib.catatPesan(db, jidDariNomor(nomor), r?.key?.id, ids);
+      riwayat?.simpan(`lap:${normalNomor(nomor)}`, 'assistant', teks);
+      for (const id of ids) db.prepare('UPDATE tugas SET dikabari = 1 WHERE id = ? AND untuk_nomor = ?').run(id, normalNomor(nomor));
+      await tunggu(JEDA_MS);
+      return true;
+    } catch (err) {
+      console.error(`❌ Pesan tugas ke ${nomor} gagal:`, err.message);
+      return false;
+    }
+  }
+
+  /** Nomor -> JID untuk men-tag di grup ini. Grup model baru memakai LID, jadi diambil dari daftar anggotanya. */
+  async function anggotaGrup(grupJid) {
+    try {
+      const meta = await getSock().groupMetadata(grupJid);
+      return new Map((meta.participants || []).map((p) => [nomorDariJid(p.phoneNumber || p.id), p.id]));
+    } catch (err) {
+      console.error('❌ Ambil anggota grup gagal, daftar dikirim tanpa tag:', err.message);
+      return new Map();
+    }
+  }
+
+  async function kirimDaftarTugas(grupJid, { teks, mentions, ids }) {
+    const r = await getSock().sendMessage(grupJid, { text: teks, mentions });
+    tugasLib.catatPesan(db, grupJid, r?.key?.id, ids);
+  }
+
+  return { terakhir, kirimTugas, anggotaGrup, kirimDaftarTugas, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
 }
 
 module.exports = { buatPengirim };

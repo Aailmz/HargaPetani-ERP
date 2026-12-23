@@ -446,6 +446,38 @@ CREATE TABLE IF NOT EXISTS laporan_pesan (
 CREATE INDEX IF NOT EXISTS idx_laporan_pesan ON laporan_pesan(pesan_id);
 CREATE INDEX IF NOT EXISTS idx_laporan_pesan_lap ON laporan_pesan(laporan_id);
 
+-- Tahap 2 mode komunikasi: tugas antar orang. Semua waktu di tabel ini WIB (YYYY-MM-DD HH:MM).
+-- status: BELUM, KENDALA (masih terbuka), SELESAI, BATAL. tim NULL = tidak tampil di grup mana pun.
+CREATE TABLE IF NOT EXISTS tugas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  isi TEXT NOT NULL,
+  untuk_nomor TEXT NOT NULL,
+  untuk_nama TEXT,
+  dari_nomor TEXT NOT NULL,
+  dari_nama TEXT,
+  tim TEXT,
+  tenggat TEXT, -- YYYY-MM-DD atau YYYY-MM-DD HH:MM
+  ingatkan_at TEXT,
+  diingatkan_at TEXT,
+  gagal_ingat INTEGER NOT NULL DEFAULT 0,
+  dikabari INTEGER NOT NULL DEFAULT 0, -- orangnya sudah pernah dikirimi pesan pribadi soal tugas ini
+  status TEXT NOT NULL DEFAULT 'BELUM',
+  kendala TEXT,
+  catatan TEXT,
+  selesai_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tugas_untuk ON tugas(untuk_nomor, status);
+CREATE INDEX IF NOT EXISTS idx_tugas_ingatkan ON tugas(ingatkan_at) WHERE diingatkan_at IS NULL;
+
+-- Pesan bot yang membahas tugas (pengingat, daftar pagi, rekap sore), supaya balasannya jelas targetnya
+CREATE TABLE IF NOT EXISTS tugas_pesan (
+  chat_jid TEXT NOT NULL,
+  pesan_id TEXT NOT NULL,
+  tugas_id INTEGER NOT NULL REFERENCES tugas(id),
+  PRIMARY KEY (pesan_id, chat_jid, tugas_id)
+);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

@@ -105,4 +105,10 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - `konfig.js` (jenis dan grup), `laporan.js` (draf, koreksi, riwayat), `pengirim.js` (semua kiriman WA), `tools.js` + `agent.js` (perapian), `handler.js` (pintu masuk), `ringkasan.js`, `angka.js`.
 - Peran baru GROWTH. Peran ini tidak mendapat tool dokumen ERP.
 - `kirim_laporan` ditolak kalau draf baru dibuat atau diubah di giliran yang sama, jadi model tidak bisa mengirim sebelum pengirim melihat pratinjaunya.
-- Belum ada: tugas, pengingat pagi, dan rekap sore untuk Canvassing dan Growth (tahap 2).
+
+## Mode Komunikasi, tahap 2: tugas dan pengingat (2026-12-23)
+
+- `tugas.js` (data dan tampilan), `tugas-tools.js` (tool agent), `rekap-tugas.js` (daftar pagi dan rekap sore), `jadwal.js` (semua jadwal, dicek tiap menit; ringkasan operator ikut pindah ke sini).
+- Waktu di tabel `tugas` disimpan dalam WIB, bukan UTC.
+- Tag nama memakai ID anggota dari metadata grup karena grup model baru memakai LID.
+- Belum ada: tugas berulang dan pengenalan libur nasional.

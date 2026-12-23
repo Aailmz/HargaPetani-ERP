@@ -10,20 +10,31 @@ const tool = (name, description, properties = {}, required = []) => ({ type: 'fu
 const TOOLS_TUGAS = [
   tool(
     'buat_tugas',
-    'Catat tugas atau pengingat ("ingatin Budi kirim laporan besok jam 10", "tugasin semua tim isi absen", "ingatin aku..."). Langsung tercatat, tidak perlu persetujuan. Satu panggilan per tugas; beberapa orang untuk tugas yang sama cukup sekali panggil.',
+    'Catat tugas atau pengingat ("ingatin Budi kirim laporan besok jam 10", "tugasin semua tim isi absen", "ingatin aku..."). Tenggat wajib dari pengirim. Orang yang ditugasi otomatis ditanya setuju atau tidak dengan tenggatnya. Satu panggilan per tugas; beberapa orang untuk tugas yang sama cukup sekali panggil.',
     {
       untuk: { type: 'array', items: { type: 'string' }, description: 'Nama atau nomor orangnya. "SAYA" untuk pengirim sendiri, "SEMUA" untuk seluruh anggota tim.' },
       tugas: { type: 'string', description: 'Isi tugas, singkat dan jelas, tanpa nama orang dan tanpa waktu. Contoh: "Kirim laporan kunjungan".' },
-      tenggat: { type: 'string', description: `Kapan harus selesai: ${WAKTU}. Kosongkan kalau tidak disebut.` },
+      tenggat: { type: 'string', description: `Kapan harus selesai, persis yang disebut pengirim: ${WAKTU}. Kalau tidak disebut, JANGAN menebak: tanyakan dulu ke pengirim.` },
       ingatkan: { type: 'string', description: `Isi hanya kalau waktu mengingatkan berbeda dari tenggat: ${WAKTU}.` },
       tim: { type: 'string', enum: Object.keys(TIM), description: 'Isi hanya kalau pengirim menyebut timnya.' },
       pribadi: { type: 'boolean', description: 'true kalau ini pengingat urusan pribadi untuk diri sendiri, supaya tidak tampil di grup.' },
     },
-    ['untuk', 'tugas'],
+    ['untuk', 'tugas', 'tenggat'],
+  ),
+  tool(
+    'jawab_tenggat',
+    'Jawaban soal tenggat. Dari yang ditugasi: setuju, atau tidak setuju sambil mengusulkan waktu lain atau alasannya (termasuk minta mundur setelah sempat setuju). Dari pemberi tugas: menerima usulan itu (setuju true), tetap di tenggat lama (setuju false), atau menawarkan waktu lain (setuju false dengan usul_tenggat). Lawannya dikabari otomatis.',
+    {
+      id: ID,
+      setuju: { type: 'boolean' },
+      usul_tenggat: { type: 'string', description: `Waktu yang diusulkan kalau disebut: ${WAKTU}.` },
+      alasan: { type: 'string', description: 'Alasan atau pesan singkat kalau disebut.' },
+    },
+    ['id', 'setuju'],
   ),
   tool('selesaikan_tugas', 'Tandai tugas selesai.', { id: ID, catatan: { type: 'string', description: 'Hasil singkat kalau disebut, contoh "sudah dikirim ke email".' } }, ['id']),
-  tool('kendala_tugas', 'Catat kendala atau alasan tugas belum bisa selesai (termasuk minta mundur). Pemberi tugas dikabari.', { id: ID, kendala: { type: 'string' } }, ['id', 'kendala']),
-  tool('ubah_tugas', 'Ubah isi, tenggat, atau waktu pengingat. Orang yang ditugasi hanya boleh mengubah waktu pengingatnya ("ingatin lagi nanti jam 3").', {
+  tool('kendala_tugas', 'Catat kendala saat mengerjakan tugas. Pemberi tugas dikabari. Kalau intinya minta tenggat lain, pakai jawab_tenggat.', { id: ID, kendala: { type: 'string' } }, ['id', 'kendala']),
+  tool('ubah_tugas', 'Ubah isi, tenggat, atau waktu pengingat. Tenggat yang diubah pemberi tugas ditanyakan lagi ke yang ditugasi. Orang yang ditugasi hanya boleh mengubah waktu pengingatnya ("ingatin lagi nanti jam 3").', {
     id: ID,
     tugas: { type: 'string' },
     tenggat: { type: 'string', description: WAKTU },
@@ -60,8 +71,7 @@ function buatEksekutorTugas(ctx) {
   const waktuSah = (teks, label) => {
     const w = T.bacaWaktu(teks);
     if (!w) return { error: `${label} "${teks}" tidak terbaca. Pakai ${WAKTU}.` };
-    const kini = T.sekarang();
-    if (w.length > 10 ? w <= kini : w < kini.slice(0, 10)) return { error: `${label} ${T.tampilWaktu(w)} sudah lewat (sekarang ${T.tampilWaktu(kini)}). Tanyakan maksudnya kapan.` };
+    if (T.sudahLewat(w)) return { error: `${label} ${T.tampilWaktu(w)} sudah lewat (sekarang ${T.tampilWaktu(T.sekarang())}). Tanyakan maksudnya kapan.` };
     return { w };
   };
 
@@ -81,12 +91,11 @@ function buatEksekutorTugas(ctx) {
       if (!String(tugas || '').trim()) return { error: 'Isi tugasnya kosong.' };
       const daftarNama = (Array.isArray(untuk) ? untuk : [untuk]).map((x) => String(x || '').trim()).filter(Boolean);
       if (!daftarNama.length) return { error: 'Belum jelas tugas ini untuk siapa. Tanyakan.' };
-      let batas = null;
-      if (tenggat) {
-        const c = waktuSah(tenggat, 'Tenggat');
-        if (c.error) return c;
-        batas = c.w;
-      }
+      // di grup tidak ada riwayat obrolan, jadi jawabannya harus lewat reply ke pertanyaan yang lengkap
+      if (!String(tenggat || '').trim()) return { error: `Tenggatnya wajib ada. Tanyakan ke pengirim kapan harus selesai${timGrup ? ', sebutkan lagi nama orang dan isi tugasnya, dan minta dia membalas (reply) pesanmu' : ''}.` };
+      const sah = waktuSah(tenggat, 'Tenggat');
+      if (sah.error) return sah;
+      const batas = sah.w;
       let ingat = null;
       if (ingatkan) {
         const c = waktuSah(ingatkan, 'Waktu pengingat');
@@ -94,7 +103,6 @@ function buatEksekutorTugas(ctx) {
         ingat = c.w.length > 10 ? c.w : `${c.w} 08:00`;
         if (ingat <= T.sekarang()) return { error: 'Jam berapa mau diingatkan? Tanyakan.' };
       }
-      ingat = ingat || (batas?.length > 10 ? batas : null);
 
       const timSaya = T.timDari(db, saya);
       const bisa = T.bolehDitugasi(db, saya, operator);
@@ -114,25 +122,36 @@ function buatEksekutorTugas(ctx) {
         }
       }
       if (!orang.size) return { error: 'Tidak ada anggota lain di tim itu.' };
+      if (orang.has(saya) && !ingat && !T.waktuIngat(batas, true)) return { error: 'Jam berapa mau diingatkan? Tanyakan.' };
 
       const baris = [];
       for (const o of orang.values()) {
         const calonTim = T.timDari(db, o.nomor).filter((x) => operator || timSaya.includes(x));
         const milik = pribadi && o.nomor === saya ? null : [tim, ...(timGrup || []), ...calonTim].find((x) => x && calonTim.includes(x)) || null;
-        // Tanpa tim tidak ada daftar pagi, jadi harus ada waktu pengingat sendiri
-        let ingatOrang = ingat;
-        if (!milik && !ingatOrang) {
-          if (batas && `${batas} 08:00` > T.sekarang()) ingatOrang = `${batas} 08:00`;
-          else if (o.nomor === saya) return { error: 'Jam berapa mau diingatkan? Tanyakan.' };
-        }
-        const t = sentuh(T.buatTugas(db, { isi: tugas, untuk: o, dari: { nomor: saya, nama: pengirim.nama }, tim: milik, tenggat: batas, ingatkanAt: ingatOrang }));
-        // Ada jam pengingat: bot chat orangnya pada jam itu. Tidak ada: dikabari sekarang.
-        let kabar = ingatOrang ? `kuingatkan ${T.tampilWaktu(ingatOrang)}` : null;
-        if (!ingatOrang && o.nomor !== saya) kabar = (await wa.kirimTugas(o.nomor, T.kartuTugas(db, t, '📌 *Tugas baru*'), [t.id])) ? 'sudah kukabari' : 'GAGAL dikabari lewat chat, coba hubungi langsung';
-        baris.push(`*${T.formatId(t.id)}* ${o.nomor === saya ? 'Kamu' : o.nama || o.nomor}: ${kabar || 'tercatat'}${milik ? `, tampil di daftar tim ${TIM[milik].nama}` : ''}`);
+        const sendiri = o.nomor === saya;
+        const t = sentuh(T.buatTugas(db, { isi: tugas, untuk: o, dari: { nomor: saya, nama: pengirim.nama }, tim: milik, tenggat: batas, ingatkanAt: ingat || T.waktuIngat(batas, sendiri), persetujuan: sendiri ? T.SEPAKAT.SETUJU : T.SEPAKAT.MENUNGGU }));
+        let kabar = `kuingatkan ${T.tampilWaktu(t.ingatkan_at)}`;
+        if (!sendiri) kabar = (await tanyaTenggat(ctx, t, '📌 *Tugas baru*')) ? 'sudah kutanya, menunggu dia setuju' : 'GAGAL dihubungi lewat chat, coba hubungi langsung';
+        baris.push(`*${T.formatId(t.id)}* ${sendiri ? 'Kamu' : o.nama || o.nomor}: ${kabar}`);
       }
-      ctx.kabar.push(`📌 *${String(tugas).trim()}*${batas ? `\nTenggat: ${T.tampilWaktu(batas)}` : ''}\n${baris.join('\n')}`);
+      ctx.kabar.push(`📌 *${String(tugas).trim()}*\nTenggat: ${T.tampilWaktu(batas)}\n${baris.join('\n')}`);
       return { ok: true, pesan: 'Tercatat. Kabarnya sudah ditampilkan otomatis.' };
+    },
+
+    async jawab_tenggat({ id, setuju, usul_tenggat, alasan }) {
+      const a = ambil(id);
+      if (a.error) return a;
+      if (!T.terbuka(a.t)) return { error: `${id} statusnya sudah ${a.t.status}.` };
+      let usul = null;
+      if (usul_tenggat && !setuju) {
+        const c = waktuSah(usul_tenggat, 'Usulan tenggat');
+        if (c.error) return c;
+        usul = c.w;
+      }
+      const r = await jawabTenggat(ctx, a.t, { setuju: setuju === true, usul, alasan: String(alasan || '').trim() || null });
+      if (r.error) return r;
+      ctx.kabar.push(r.kabar);
+      return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
 
     async selesaikan_tugas({ id, catatan }) {
@@ -157,6 +176,9 @@ function buatEksekutorTugas(ctx) {
 
     async ubah_tugas({ id, tugas, tenggat, ingatkan, buka_lagi }) {
       const besar = !!(tugas || tenggat);
+      const semua = ambil(id);
+      const orangLain = semua.t && semua.t.untuk_nomor !== semua.t.dari_nomor;
+      if (tenggat && orangLain && semua.t.untuk_nomor === saya) return { error: 'Pengirim ini yang ditugasi, jadi dia cuma bisa mengusulkan tenggat lain lewat jawab_tenggat.' };
       const a = ambil(id, besar ? ['dari', 'operator'] : undefined);
       if (a.error) return a;
       if (!T.terbuka(a.t) && !buka_lagi) return { error: `${id} statusnya sudah ${a.t.status}. Pakai buka_lagi kalau ternyata belum selesai.` };
@@ -166,8 +188,8 @@ function buatEksekutorTugas(ctx) {
       if (tenggat) {
         const c = waktuSah(tenggat, 'Tenggat');
         if (c.error) return c;
-        ubah.tenggat = c.w;
-        ubah.ingatkan_at = c.w.length > 10 ? c.w : null;
+        Object.assign(ubah, { tenggat: c.w, ingatkan_at: T.waktuIngat(c.w, !orangLain), usul_tenggat: null, alasan_tenggat: null });
+        if (orangLain) ubah.persetujuan = T.SEPAKAT.MENUNGGU;
       }
       if (ingatkan) {
         const c = waktuSah(ingatkan, 'Waktu pengingat');
@@ -180,8 +202,13 @@ function buatEksekutorTugas(ctx) {
       if ('ingatkan_at' in ubah) Object.assign(ubah, { diingatkan_at: null, gagal_ingat: 0 });
       const t = T.perbarui(db, a.t.id, ubah);
       const ke = besar || buka_lagi ? lawan(t) : null;
-      if (ke && (t.dikabari || ke === t.dari_nomor)) await kabari(ke, t, T.kartuTugas(db, t, buka_lagi ? '🔁 *Tugas dibuka lagi*' : '✏️ *Tugas berubah*'));
-      ctx.kabar.push(`✏️ ${T.formatId(t.id)} diperbarui: *${t.isi}*${t.tenggat ? `\nTenggat: ${T.tampilWaktu(t.tenggat)}` : ''}${t.ingatkan_at && !t.diingatkan_at ? `\nDiingatkan: ${T.tampilWaktu(t.ingatkan_at)}` : ''}`);
+      const judul = buka_lagi ? '🔁 *Tugas dibuka lagi*' : tenggat ? '🗓️ *Tenggat diganti*' : '✏️ *Tugas berubah*';
+      let info = '';
+      if (ke) {
+        const sampai = ubah.persetujuan ? await tanyaTenggat(ctx, t, judul) : await kabari(ke, t, T.kartuTugas(db, t, judul));
+        info = !sampai ? `\nTapi ${T.namaDari(db, ke)} gagal kukabari.` : ubah.persetujuan ? `\n${T.namaDari(db, ke)} sudah kutanya, menunggu dia setuju.` : `\n${T.namaDari(db, ke)} sudah kukabari.`;
+      }
+      ctx.kabar.push(`✏️ ${T.formatId(t.id)} diperbarui: *${t.isi}*${t.tenggat ? `\nTenggat: ${T.tampilWaktu(t.tenggat)}` : ''}${t.ingatkan_at && !t.diingatkan_at ? `\nDiingatkan: ${T.tampilWaktu(t.ingatkan_at)}` : ''}${info}`);
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
 
@@ -229,6 +256,58 @@ function buatEksekutorTugas(ctx) {
   };
 }
 
+/** Tanya yang ditugasi apakah setuju dengan tenggatnya. false kalau pesannya gagal terkirim. */
+const tanyaTenggat = ({ db, wa }, t, judul, catatan) => wa.kirimTugas(t.untuk_nomor, T.kartuTugas(db, t, judul, catatan), [t.id], { tanya: [t.id] });
+
+/**
+ * Jawaban soal tenggat, dari yang ditugasi atau dari pemberi tugas (operator boleh mewakili).
+ * Dipakai tool dan jalan pintas "setuju". Mengembalikan { kabar } untuk yang menjawab, atau { error } tanpa mengubah apa pun.
+ */
+async function jawabTenggat({ db, wa, pengirim }, t, { setuju, usul = null, alasan = null }) {
+  const { SETUJU, MENUNGGU, NEGO } = T.SEPAKAT;
+  const saya = pengirim.nomor;
+  const id = T.formatId(t.id);
+  const nama = T.namaDari(db, saya, pengirim.nama);
+  const pesan = alasan ? `${nama}: ${alasan}` : null;
+  const kepala = (judul) => `${judul} · ${id}\n*${t.isi}*`;
+  const akhir = (sampai, ke) => (sampai ? '' : ` Tapi ${ke} gagal kukabari, coba hubungi langsung.`);
+  if (t.untuk_nomor === t.dari_nomor) return { error: 'Ini tugas untuk diri sendiri, langsung ganti tenggatnya dengan ubah_tugas.' };
+
+  if (t.untuk_nomor === saya) {
+    const pemberi = T.namaDari(db, t.dari_nomor, t.dari_nama);
+    if (setuju || (usul && usul === t.tenggat)) {
+      if (t.persetujuan === SETUJU) return { error: `Tenggat ${id} memang sudah disepakati: ${T.tampilWaktu(t.tenggat)}.` };
+      const baru = T.perbarui(db, t.id, { persetujuan: SETUJU, usul_tenggat: null, alasan_tenggat: null });
+      const sampai = await wa.kirimTugas(t.dari_nomor, [`${kepala('👍 *Tenggat disetujui*')}\n${nama} setuju selesai ${T.tampilWaktu(t.tenggat)}.`, pesan].filter(Boolean).join('\n\n'), [t.id]);
+      const ingat = baru.ingatkan_at && !baru.diingatkan_at ? ` Nanti kuingatkan ${T.tampilWaktu(baru.ingatkan_at)}.` : '';
+      return { kabar: `👍 Sip, ${id} disepakati: *${t.isi}*, tenggat ${T.tampilWaktu(t.tenggat)}.${ingat}${akhir(sampai, pemberi)}` };
+    }
+    if (!usul && !alasan) return { error: 'Belum ada usulan waktu atau alasannya. Tanyakan bisanya kapan.' };
+    T.perbarui(db, t.id, { persetujuan: NEGO, usul_tenggat: usul, alasan_tenggat: alasan });
+    const isi = [
+      `${kepala(usul ? '🗓️ *Minta tenggat lain*' : '🗓️ *Tidak setuju tenggatnya*')}\nTenggat sekarang: ${T.tampilWaktu(t.tenggat)}${usul ? `\nUsulan ${nama}: *${T.tampilWaktu(usul)}*` : ''}`,
+      pesan,
+      usul ? 'Balas *setuju* kalau cocok, atau tulis tenggat lain.' : 'Balas dengan tenggat lain, atau batalkan tugasnya.',
+    ];
+    const sampai = await wa.kirimTugas(t.dari_nomor, isi.filter(Boolean).join('\n\n'), [t.id], { tanya: [t.id] });
+    return { kabar: `🗓️ ${usul ? `Usulan tenggat ${T.tampilWaktu(usul)}` : 'Keberatanmu'} untuk ${id} ${sampai ? `sudah kusampaikan ke ${pemberi}` : 'kucatat'}. Sebelum ada jawaban, tenggatnya masih ${T.tampilWaktu(t.tenggat)}.${akhir(sampai, pemberi)}` };
+  }
+
+  const orang = T.namaDari(db, t.untuk_nomor, t.untuk_nama);
+  if (t.persetujuan !== NEGO) return { error: `${t.persetujuan === MENUNGGU ? `${id} masih menunggu jawaban ${orang}` : `Tenggat ${id} sudah disepakati`}. Kalau pengirim mau mengganti tenggatnya, pakai ubah_tugas.` };
+  if (setuju && !t.usul_tenggat) return { error: `${orang} tidak mengusulkan waktu. Tanyakan tenggat barunya kapan.` };
+  const tenggat = setuju ? t.usul_tenggat : usul || t.tenggat;
+  if (T.sudahLewat(tenggat)) return { error: `Tenggat ${T.tampilWaktu(tenggat)} sudah lewat. Tanyakan tenggat barunya kapan.` };
+  const ganti = tenggat === t.tenggat ? {} : { tenggat, ingatkan_at: T.waktuIngat(tenggat, false), diingatkan_at: null, gagal_ingat: 0 };
+  const baru = T.perbarui(db, t.id, { ...ganti, persetujuan: setuju ? SETUJU : MENUNGGU, usul_tenggat: null, alasan_tenggat: null });
+  if (setuju) {
+    const sampai = await wa.kirimTugas(t.untuk_nomor, T.kartuTugas(db, baru, '👍 *Usulan tenggatmu disetujui*', pesan), [t.id]);
+    return { kabar: `👍 Tenggat ${id} jadi ${T.tampilWaktu(tenggat)}.${sampai ? ` ${orang} sudah kukabari.` : ''}${akhir(sampai, orang)}` };
+  }
+  const sampai = await tanyaTenggat({ db, wa }, baru, usul ? '🗓️ *Tawaran tenggat lain*' : '🗓️ *Tenggat diminta tetap*', pesan);
+  return { kabar: `🗓️ Tenggat ${id} ${usul ? 'jadi' : 'tetap'} ${T.tampilWaktu(tenggat)}.${sampai ? ` ${orang} kutanya lagi, menunggu dia setuju.` : ''}${akhir(sampai, orang)}` };
+}
+
 /** Tandai selesai dan kabari lawannya. Dipakai tool dan jalan pintas "selesai". Mengembalikan kabar untuk yang melapor. */
 async function selesaikan({ db, wa, pengirim }, t, catatan) {
   const saya = pengirim.nomor;
@@ -242,4 +321,4 @@ async function selesaikan({ db, wa, pengirim }, t, catatan) {
   return `✅ ${T.formatId(t.id)} selesai: ${t.isi}.${info}`;
 }
 
-module.exports = { TOOLS_TUGAS, buatEksekutorTugas, selesaikan };
+module.exports = { TOOLS_TUGAS, buatEksekutorTugas, selesaikan, jawabTenggat };

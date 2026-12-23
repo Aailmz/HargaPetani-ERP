@@ -6,7 +6,7 @@ const fs = require('fs');
 const lapLib = require('./laporan');
 const agent = require('./agent');
 const T = require('./tugas');
-const { selesaikan } = require('./tugas-tools');
+const { selesaikan, jawabTenggat } = require('./tugas-tools');
 const { buatJadwal } = require('./jadwal');
 const { kabarTerkirim, kabarBatal } = require('./tools');
 const { buatPengirim } = require('./pengirim');
@@ -25,6 +25,9 @@ const SETUJU = new RegExp(`^(?:ok|oke+|okey|okay|kirim|kirimin|kirimkan|gas+|gas
 const SETUJU_LONGGAR = new RegExp(`^(?:iya+|ya+|yes|yup|sip+|siap|betul|benar|bener|boleh|sudah benar|udah bener)${PENUTUP}`, 'iu');
 const BATAL = /^(?:batal|batalin|batalkan|cancel|gak jadi|ga jadi|gajadi|nggak jadi|tidak jadi)(?:[\s,]+(?:ya|aja|saja|deh|dong|pak|bu|mas|mbak|kak))*[\s.!]*$/iu;
 const SELESAI = new RegExp(`^(?:t\\d+\\s+)?(?:selesai|done|beres|kelar|(?:sudah|udah|dah)(?:\\s+(?:selesai|beres|kelar))?)${PENUTUP}`, 'iu');
+// jawaban atas "Setuju dengan tenggat ini?"
+const KATA_SETUJU = '(?:setuju|sepakat|sanggup|bisa|deal|ok|oke+|okey|okay|siap|sip+|iya+|ya+|yes|yup|boleh|acc|gas+|aman|👍+)';
+const SETUJU_TENGGAT = new RegExp(`^${KATA_SETUJU}(?:[\\s,]+${KATA_SETUJU})*${PENUTUP}`, 'iu');
 
 function buatHandler(dep) {
   const { db, getSock, media, dirLaporan, rangkaiPesan, itemDariKutipan, enqueue, kenaLimit, isOwner, namaGrup, riwayat } = dep;
@@ -106,6 +109,21 @@ function buatHandler(dep) {
     return true;
   }
 
+  /** "setuju" sebagai jawaban atas pertanyaan tenggat yang terakhir dikirim. true kalau tertangani. */
+  async function tenggatSetuju({ teks, dikutip, jid, nomor, nama }) {
+    // ada draf laporan yang juga menunggu "ok": biar model yang memastikan maksudnya
+    if (!SETUJU_TENGGAT.test(teks) || (!dikutip && lapLib.drafTerbuka(db, nomor).length)) return false;
+    const pesan = dikutip || wa.terakhir.get(nomor);
+    const acuan = T.cariByPesan(db, pesan).filter((t) => t.pesan_tanya === pesan && T.giliran(t) === nomor);
+    if (acuan.length !== 1) return false;
+    const r = await jawabTenggat({ db, wa, pengirim: { nomor, nama } }, acuan[0], { setuju: true });
+    if (r.error) return false;
+    await wa.kirimPribadi(nomor, r.kabar, { jid });
+    riwayat.simpan(`lap:${nomor}`, 'user', teks);
+    riwayat.simpan(`lap:${nomor}`, 'assistant', r.kabar);
+    return true;
+  }
+
   async function prosesPribadi({ items, akhir }) {
     const jid = akhir.m.key.remoteJid;
     const senderJid = await nomorAsli(akhir.senderJid);
@@ -124,7 +142,7 @@ function buatHandler(dep) {
     const nama = getPengguna(db, nomor)?.nama || akhir.nama || nomor;
     const dikutip = akhir.ci?.quotedMessage ? akhir.ci.stanzaId : null;
     const satu = items.length === 1 && !items[0].info ? items[0].teks.trim() : null;
-    if (satu && ((await jalanPintas({ teks: satu, dikutip, jid, nomor })) || (await tugasSelesai({ teks: satu, dikutip, jid, nomor, nama })))) return;
+    if (satu && ((await jalanPintas({ teks: satu, dikutip, jid, nomor })) || (await tugasSelesai({ teks: satu, dikutip, jid, nomor, nama })) || (await tenggatSetuju({ teks: satu, dikutip, jid, nomor, nama })))) return;
 
     if (kenaLimit(senderJid)) {
       await wa.kirimPribadi(nomor, 'Pesan dari kamu sudah banyak sekali dalam sejam terakhir. Coba lagi sebentar lagi ya.', { jid });
@@ -221,7 +239,7 @@ function buatHandler(dep) {
     t.akhir = !reply && t.akhir?.ci?.quotedMessage ? { ...p, ci: t.akhir.ci, balasBot: t.akhir.balasBot } : p;
     tunggu.set(kunci, t);
     clearTimeout(t.timer);
-    const singkat = t.items.length === 1 && !p.info && (SETUJU.test(p.teks) || SETUJU_LONGGAR.test(p.teks) || BATAL.test(p.teks) || SELESAI.test(p.teks));
+    const singkat = t.items.length === 1 && !p.info && (SETUJU.test(p.teks) || SETUJU_LONGGAR.test(p.teks) || BATAL.test(p.teks) || SELESAI.test(p.teks) || SETUJU_TENGGAT.test(p.teks));
     if (!JEDA_MS || singkat || (reply && !p.info) || Date.now() - t.mulai > JEDA_MAKS_MS) selesaiMenunggu(kunci);
     else t.timer = setTimeout(() => selesaiMenunggu(kunci), JEDA_MS);
   }
@@ -314,4 +332,4 @@ function buatHandler(dep) {
   };
 }
 
-module.exports = { buatHandler, SETUJU, SETUJU_LONGGAR, BATAL, SELESAI };
+module.exports = { buatHandler, SETUJU, SETUJU_LONGGAR, BATAL, SELESAI, SETUJU_TENGGAT };

@@ -32,10 +32,14 @@ function daftarOrang(ctx) {
 
 function aturanTugas(ctx) {
   return `TUGAS DAN PENGINGAT:
-- Minta mengingatkan atau menugaskan orang, atau diri sendiri ("ingatin Budi ...", "suruh Rani ...", "ingatin aku ..."): panggil buat_tugas. Ini bukan laporan. Langsung dicatat, jangan minta persetujuan dulu.
+- Minta mengingatkan atau menugaskan orang, atau diri sendiri ("ingatin Budi ...", "suruh Rani ...", "ingatin aku ..."): panggil buat_tugas. Ini bukan laporan. Langsung dicatat, jangan minta konfirmasi pengirim dulu.
+- Tenggat WAJIB, dan datangnya dari pengirim. Waktu yang dia sebut adalah tenggatnya. Kalau tidak disebut, atau cuma "secepatnya", "segera", "nanti": tanya dulu harus selesai kapan, jangan menebak dan jangan panggil buat_tugas.
 - ${daftarOrang(ctx)}
-- Waktu dihitung dari kalender ini: ${kalender()}. Tanpa jam yang jelas: pagi 08:00, siang 12:00, sore 16:00, malam 19:00. Kalau waktunya tidak disebut sama sekali, biarkan kosong dan jangan ditanyakan, kecuali tool memintanya.
-- Orang yang ditugasi bilang selesai: selesaikan_tugas. Bilang belum bisa, terhambat, atau minta mundur: kendala_tugas. Minta diingatkan lagi nanti: ubah_tugas dengan ingatkan. Kalau tugas terbukanya lebih dari satu dan tidak jelas yang mana, tanya sambil menyebut nomornya.
+- Waktu dihitung dari kalender ini: ${kalender()}. Tanpa jam yang jelas: pagi 08:00, siang 12:00, sore 16:00, malam 19:00. Kalau cuma tanggal atau harinya yang disebut, tulis tanggalnya saja tanpa jam dan jangan ditanyakan jamnya, kecuali tool memintanya.
+- Yang ditugasi ditanya otomatis setuju atau tidak dengan tenggatnya. Kamu perantaranya, jangan memutuskan sendiri:
+  - Yang ditugasi setuju: jawab_tenggat setuju true. Tidak bisa, kecepetan, atau minta mundur (juga kalau sebelumnya sudah setuju): jawab_tenggat setuju false dengan usul_tenggat dan/atau alasan. Salah satu saja sudah cukup: kalau dia sudah memberi alasan ("lagi cuti"), langsung teruskan tanpa menanyakan tanggal. Tanya bisanya kapan hanya kalau dia cuma bilang tidak bisa, dan cukup sekali.
+  - Pemberi tugas menanggapi usulan itu: jawab_tenggat setuju true (diterima), setuju false (tetap tenggat lama), atau setuju false dengan usul_tenggat (tawaran lain).
+- Orang yang ditugasi bilang selesai: selesaikan_tugas. Terhambat saat mengerjakan tapi tidak minta tenggat lain: kendala_tugas. Minta diingatkan lagi nanti: ubah_tugas dengan ingatkan. Kalau tugas terbukanya lebih dari satu dan tidak jelas yang mana, tanya sambil menyebut nomornya.
 - Tugas berulang ("tiap Senin") belum bisa. Bilang terus terang dan tawarkan membuat untuk yang terdekat dulu.`;
 }
 
@@ -44,7 +48,7 @@ function promptPribadi(ctx) {
   const jenis = Object.entries(JENIS).map(([k, j]) => `- ${k} → ${labelTujuan(k)}: ${j.keterangan}`).join('\n');
   return `Kamu asisten komunikasi tim PT Aljabar Sejahtera Asia (minuman Elowrie, frozen fruit, dan barang dagang) lewat chat WhatsApp pribadi. Orang mengirim laporan, PO, atau pertanyaan ke kamu; kamu merapikannya, memastikan tidak ada yang salah, lalu meneruskannya ke grup yang tepat. Kamu juga mencatat tugas antar anggota tim dan mengingatkan orangnya.
 
-Sekarang: ${formatWaktu()} (WIB). Pengirim: ${ctx.pengirim.nama}, peran: ${ctx.peran.map((p) => LABEL_PERAN[p]).join(', ')}.
+Sekarang: ${formatWaktu()} (WIB). Pengirim: ${ctx.pengirim.nama}, peran: ${ctx.peran.map((p) => LABEL_PERAN[p]).join(', ')}. Kalau menyapa, pakai nama pengirim ini, bukan nama lain yang disebut di pesan tugas atau laporan.
 
 JENIS LAPORAN DAN TUJUANNYA:
 ${jenis}
@@ -99,6 +103,7 @@ function promptGrup(ctx) {
 
 ${ctx.grup.tim.length ? `${ctx.peran.length ? aturanTugas(ctx) : 'Orang ini belum terdaftar, jadi kamu belum bisa mencatat tugasnya. Minta dia menghubungi operator untuk didaftarkan.'}
 - Kabar tugas ditampilkan otomatis oleh sistem. Setelah memanggil tool tugas yang berhasil, jawab persis ${SELESAI}. Kalau pesannya cuma basa-basi dan tidak meminta apa-apa, jawab persis ${SELESAI} juga.
+- Kamu tidak ingat obrolan sebelumnya di grup. Kalau harus bertanya (misalnya tenggatnya kapan), sebutkan lagi nama orang dan isi tugasnya, lalu minta dia membalas (reply) pesanmu itu.
 - Tugas pribadi tidak dibicarakan di grup.
 
 LAPORAN:
@@ -149,7 +154,9 @@ function blokTerkirim(ctx) {
 async function jalankan(p) {
   const ctx = { ...p, pratinjau: new Map(), kabar: [], fileDiminta: [], laporanBaru: [], tugas: [], adaTool: false };
   ctx.draf = ctx.grup ? [] : lapLib.drafTerbuka(ctx.db, ctx.pengirim.nomor);
-  const isi = renderKonten(ctx.konten, 'Pesan ini:') || 'Pesan ini: (kosong)';
+  // nama pengirim ditempel di pesannya, supaya model tidak menyapa dengan nama orang yang disebut di pesan tugas
+  const label = `Pesan dari ${ctx.pengirim.nama}:`;
+  const isi = renderKonten(ctx.konten, label) || `${label} (kosong)`;
   const tugas = ctx.grup && !ctx.grup.tim.length ? '' : blokTugas(ctx);
   const konteks = ctx.grup ? `${blokRujukan(ctx)}${tugas}` : `${blokRujukan(ctx)}${blokDraf(ctx)}${tugas}${blokTerkirim(ctx)}`;
   const messages = [

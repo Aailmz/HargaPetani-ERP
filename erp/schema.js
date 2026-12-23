@@ -551,6 +551,11 @@ function init(db) {
       sales_nama = (SELECT p.sales_nama FROM pesanan p WHERE p.id = invoice.pesanan_id)
     WHERE sales_nomor IS NULL AND pesanan_id IS NOT NULL
   `);
+  // Tugas: tenggat harus disetujui yang ditugasi. SETUJU, MENUNGGU (jawaban yang ditugasi), NEGO (jawaban pemberi tugas)
+  tambahKolomBilaBelum(db, 'tugas', 'persetujuan', "TEXT NOT NULL DEFAULT 'SETUJU'");
+  tambahKolomBilaBelum(db, 'tugas', 'usul_tenggat', 'TEXT');
+  tambahKolomBilaBelum(db, 'tugas', 'alasan_tenggat', 'TEXT');
+  tambahKolomBilaBelum(db, 'tugas', 'pesan_tanya', 'TEXT'); // ID pesan terakhir yang menanyakan persetujuan
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

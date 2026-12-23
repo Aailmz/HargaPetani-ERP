@@ -1,8 +1,8 @@
 // Semua yang berjalan berdasarkan jam di mode komunikasi, dicek tiap menit:
-// pengingat tugas (kapan saja), daftar tugas pagi, rekap sore, dan ringkasan operator (Senin sampai Jumat).
+// pengingat tugas (kapan saja), daftar tugas pagi (grup dan chat pribadi), rekap sore, dan ringkasan operator (Senin sampai Jumat).
 
 const T = require('./tugas');
-const { susunPagi, susunSore } = require('./rekap-tugas');
+const { susunPagi, susunSore, susunPagiPribadi } = require('./rekap-tugas');
 const { kirimRingkasan } = require('./ringkasan');
 const { TIM, grupUntuk } = require('./konfig');
 const { waktuWib } = require('../erp/pengingat');
@@ -31,7 +31,7 @@ function buatJadwal({ db, wa }) {
     const kini = T.sekarang(refDate);
     const rows = db.prepare(`SELECT * FROM tugas WHERE status IN ('BELUM', 'KENDALA') AND ingatkan_at <= ? AND diingatkan_at IS NULL AND gagal_ingat < ? ORDER BY ingatkan_at, id`).all(kini, MAKS_GAGAL);
     for (const t of rows) {
-      if (await wa.kirimTugas(t.untuk_nomor, T.kartuTugas(db, t, '⏰ *Pengingat*'), [t.id])) {
+      if (await wa.kirimTugas(t.untuk_nomor, T.kartuTugas(db, t, '⏰ *Pengingat*'), [t.id], { tanya: t.persetujuan === T.SEPAKAT.MENUNGGU ? [t.id] : [] })) {
         T.perbarui(db, t.id, { diingatkan_at: kini });
         continue;
       }
@@ -41,6 +41,15 @@ function buatJadwal({ db, wa }) {
       }
     }
     return rows.length;
+  }
+
+  /** Tugas yang sudah tertulis di pesan pagi tidak diingatkan lagi pada jam yang sama. Yang gagal terkirim tetap ditangani kirimPengingat. */
+  async function kirimPagiPribadi(refDate) {
+    const kini = T.sekarang(refDate);
+    for (const p of susunPagiPribadi(db, refDate)) {
+      if (!(await wa.kirimTugas(p.nomor, p.teks, p.ids, { tanya: p.tanya }))) continue;
+      for (const id of p.ids) db.prepare('UPDATE tugas SET diingatkan_at = ? WHERE id = ? AND untuk_nomor = ? AND ingatkan_at <= ? AND diingatkan_at IS NULL').run(kini, id, p.nomor, kini);
+    }
   }
 
   /** Jalankan sekali per hari. Kalau gagal, dicoba lagi menit berikutnya. */
@@ -58,10 +67,13 @@ function buatJadwal({ db, wa }) {
     if (sibuk) return;
     sibuk = true;
     try {
-      await kirimPengingat(refDate);
       const w = waktuWib(refDate);
-      if (w.hari < 1 || w.hari > 5) return;
+      const hariKerja = w.hari >= 1 && w.hari <= 5;
       const lewat = (j) => j && w.jam * 60 + w.menit >= j.jam * 60 + j.menit;
+      const waktuPagi = lewat(atur.pagi) && (w.jam < PAGI_SAMPAI_JAM || atur.pagi.jam >= PAGI_SAMPAI_JAM);
+      if (hariKerja && waktuPagi) await sekaliSehari('TUGAS_PRIBADI', w.tanggal, () => kirimPagiPribadi(refDate));
+      await kirimPengingat(refDate);
+      if (!hariKerja) return;
       for (const tim of Object.keys(TIM)) {
         const grup = grupUntuk(tim);
         if (!grup) continue;
@@ -70,7 +82,7 @@ function buatJadwal({ db, wa }) {
           if (isi) await wa.kirimDaftarTugas(grup, isi);
           if (isi) console.log(`🗓️ Daftar tugas ${TIM[tim].nama} terkirim ke grup (${isi.ids.length} tugas).`);
         };
-        if (lewat(atur.pagi) && (w.jam < PAGI_SAMPAI_JAM || atur.pagi.jam >= PAGI_SAMPAI_JAM)) await sekaliSehari(`TUGAS_PAGI:${tim}`, w.tanggal, () => kirim((a) => susunPagi(db, tim, a, refDate)));
+        if (waktuPagi) await sekaliSehari(`TUGAS_PAGI:${tim}`, w.tanggal, () => kirim((a) => susunPagi(db, tim, a, refDate)));
         if (lewat(atur.sore)) await sekaliSehari(`TUGAS_SORE:${tim}`, w.tanggal, () => kirim((a) => susunSore(db, tim, atur.sore, a, refDate)));
       }
       if (lewat(atur.ringkasan)) await sekaliSehari('RINGKASAN', w.tanggal, () => kirimRingkasan(db, wa, atur.ringkasan, refDate));

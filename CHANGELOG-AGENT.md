@@ -111,4 +111,5 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - `tugas.js` (data dan tampilan), `tugas-tools.js` (tool agent), `rekap-tugas.js` (daftar pagi dan rekap sore), `jadwal.js` (semua jadwal, dicek tiap menit; ringkasan operator ikut pindah ke sini).
 - Waktu di tabel `tugas` disimpan dalam WIB, bukan UTC.
 - Tag nama memakai ID anggota dari metadata grup karena grup model baru memakai LID.
+- Tenggat wajib dan harus disetujui yang ditugasi: kolom `persetujuan` (SETUJU, MENUNGGU, NEGO), `usul_tenggat`, `alasan_tenggat`, `pesan_tanya`. Tugas yang dibuat sebelum aturan ini dianggap SETUJU dan boleh tanpa tenggat.
 - Belum ada: tugas berulang dan pengenalan libur nasional.

@@ -21,7 +21,7 @@ function perOrang(db, rows, anggota, refDate) {
   return { bagian, mentions };
 }
 
-/** Tugas terbuka yang tenggatnya hari ini, sudah telat, atau tanpa tenggat. null kalau kosong. */
+/** Tugas terbuka yang tenggatnya hari ini atau sudah telat (tugas lama tanpa tenggat ikut). null kalau kosong. */
 function susunPagi(db, tim, anggota = new Map(), refDate = new Date()) {
   const { tanggal } = waktuWib(refDate);
   const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: tanggal, limit: 200 });
@@ -53,4 +53,34 @@ function susunSore(db, tim, jadwal, anggota = new Map(), refDate = new Date()) {
   return { teks, mentions, ids: rows.map((t) => t.id) };
 }
 
-module.exports = { susunPagi, susunSore };
+/**
+ * Pesan pagi lewat chat pribadi, satu per orang: tugasnya hari ini dan yang telat, tenggat yang menunggu jawabannya
+ * sejak kemarin atau sebelumnya, dan tugas darinya yang lewat tenggat (hanya yang tidak tampil di grup mana pun).
+ */
+function susunPagiPribadi(db, refDate = new Date()) {
+  const { tanggal } = waktuWib(refDate);
+  const orang = new Map(); // nomor -> { tugas, jawab, titipan }
+  const milik = (nomor) => orang.get(nomor) || orang.set(nomor, { tugas: [], jawab: [], titipan: [] }).get(nomor);
+  for (const t of T.daftarTugas(db, { limit: 500 })) {
+    const hari = t.tenggat?.slice(0, 10);
+    const sendiri = t.untuk_nomor === t.dari_nomor;
+    const ditunggu = t.created_at.slice(0, 10) < tanggal ? T.giliran(t) : null;
+    if (ditunggu) milik(ditunggu).jawab.push(t);
+    // pengingat pribadi yang harinya sudah lewat tidak ditagih terus
+    const basi = sendiri && !t.tim && hari !== tanggal;
+    if (ditunggu !== t.untuk_nomor && !basi && (!hari || hari <= tanggal)) milik(t.untuk_nomor).tugas.push(t);
+    if (ditunggu !== t.dari_nomor && !sendiri && !t.tim && hari < tanggal) milik(t.dari_nomor).titipan.push(t);
+  }
+  return [...orang].map(([nomor, { tugas, jawab, titipan }]) => {
+    const bagian = (judul, rows, penutup) => (rows.length ? [judul, ...rows.map((t) => T.barisTugas(db, t, { untukSiapa: t.untuk_nomor !== nomor, refDate })), penutup].filter(Boolean).join('\n') : null);
+    const awalan = (rows) => (rows.length > 1 ? `${T.formatId(rows[0].id)} ` : '');
+    const teks = [
+      bagian(`☀️ *Tugasmu hari ini* · ${judulTanggal(tanggal)}`, tugas, `_Balas "${awalan(tugas)}selesai", atau ceritakan kalau ada kendala._`),
+      bagian('🕓 *Tenggat yang menunggu jawabanmu*', jawab, `_Balas "${awalan(jawab)}setuju", atau tulis tenggat lain._`),
+      bagian('🔴 *Tugas darimu yang lewat tenggat*', titipan),
+    ].filter(Boolean).join('\n\n');
+    return { nomor, teks, ids: [...tugas, ...jawab, ...titipan].map((t) => t.id), tanya: jawab.map((t) => t.id) };
+  });
+}
+
+module.exports = { susunPagi, susunSore, susunPagiPribadi };

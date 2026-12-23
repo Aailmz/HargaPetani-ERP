@@ -24,22 +24,37 @@ beforeEach(() => {
 after(bereskan);
 
 describe('Memberi tugas', () => {
-  it('dengan jam: orangnya baru dihubungi pada jam itu, sekali, dengan nama pemberi tugas', async () => {
+  it('orangnya langsung ditanya soal tenggat, lalu diingatkan sekali 1 jam sebelumnya', async () => {
     await buat({ untuk: ['Budi'], tugas: 'Kirim laporan', tenggat: `${BESOK} 10:00` });
-    assert.equal(ke(BUDI).length, 0);
-    assert.match(teksKe(RANI), /Kirim laporan[\s\S]*Budi Santoso: kuingatkan .* jam 10:00, tampil di daftar tim Growth/);
+    assert.match(teksKe(BUDI), /Tugas baru[\s\S]*Kirim laporan[\s\S]*Dari: Rani\nTenggat: .* jam 10:00[\s\S]*Setuju dengan tenggat ini/);
+    assert.match(teksKe(RANI), /Kirim laporan[\s\S]*Budi Santoso: sudah kutanya, menunggu dia setuju/);
+    S.kiriman = [];
+    await chat({ dari: BUDI, teks: 'oke siap' });
+    assert.match(teksKe(BUDI), /disepakati[\s\S]*kuingatkan .* jam 09:00/);
 
-    await jadwal.cek(wib(BESOK, '09:59'));
-    assert.equal(ke(BUDI).length, 0);
-    await jadwal.cek(wib(BESOK, '10:00'));
-    await jadwal.cek(wib(BESOK, '10:01'));
-    assert.equal(ke(BUDI).length, 1);
-    assert.match(teksKe(BUDI), /Pengingat[\s\S]*Kirim laporan[\s\S]*Dari: Rani/);
+    S.kiriman = [];
+    const pengingat = () => ke(BUDI).map((k) => k.isi.text).filter((x) => x.startsWith('⏰'));
+    await jadwal.cek(wib(BESOK, '08:59'));
+    assert.equal(pengingat().length, 0);
+    await jadwal.cek(wib(BESOK, '09:00'));
+    await jadwal.cek(wib(BESOK, '09:01'));
+    assert.equal(pengingat().length, 1);
+    assert.match(pengingat()[0], /Pengingat[\s\S]*Kirim laporan[\s\S]*Dari: Rani[\s\S]*Balas \*selesai\*/);
   });
 
-  it('tanpa jam: dikabari saat itu juga; "selesai" langsung mengabari pemberi tugas tanpa model', async () => {
-    await buat({ untuk: ['budi'], tugas: 'Rapikan rak' });
-    assert.match(teksKe(BUDI), /Tugas baru[\s\S]*Rapikan rak/);
+  it('tenggat wajib: tanpa tenggat tidak ada yang tercatat atau terkirim', async () => {
+    for (const lain of [{}, { grup: G.GROWTH, tag: true }]) {
+      await chat({ dari: RANI, teks: 'suruh budi rapikan rak', ...lain }, [['buat_tugas', { untuk: ['Budi'], tugas: 'Rapikan rak' }]], 'Kapan?');
+      assert.match(hasilTool(), /Tenggatnya wajib/);
+      assert.equal(/reply/.test(hasilTool()), !!lain.grup);
+    }
+    assert.equal(tugas(), undefined);
+    assert.equal(ke(BUDI).length, 0);
+  });
+
+  it('tenggat tanpa jam: diingatkan jam 08:00 hari itu; "selesai" langsung mengabari pemberi tugas tanpa model', async () => {
+    await buat({ untuk: ['budi'], tugas: 'Rapikan rak', tenggat: BESOK });
+    assert.equal(tugas().ingatkan_at, `${BESOK} 08:00`);
     S.permintaan = [];
     await chat({ dari: BUDI, teks: 'udah selesai pak' });
     assert.equal(S.permintaan.length, 0);
@@ -54,16 +69,16 @@ describe('Memberi tugas', () => {
   });
 
   it('di luar tim ditolak, operator boleh ke siapa saja, nama ganda ditanyakan', async () => {
-    await buat({ untuk: ['Fikri'], tugas: 'x' });
+    await buat({ untuk: ['Fikri'], tugas: 'x', tenggat: BESOK });
     assert.equal(tugas(), undefined);
     assert.equal(ke(FIKRI).length, 0);
 
-    await buat({ untuk: ['Sugeng'], tugas: 'Cek mesin' }, ADMIN);
+    await buat({ untuk: ['Sugeng'], tugas: 'Cek mesin', tenggat: BESOK }, ADMIN);
     assert.equal(tugas().tim, null);
     assert.match(teksKe(SUGENG), /Cek mesin[\s\S]*Dari: Megan/);
 
     aturPengguna(db, { nomor: '6287777777777', nama: 'Budi Hartono', tambah_peran: ['GROWTH'] });
-    await chat({ dari: RANI, teks: 'ingatin budi' }, [['buat_tugas', { untuk: ['Budi'], tugas: 'y' }]], 'Budi yang mana?');
+    await chat({ dari: RANI, teks: 'ingatin budi' }, [['buat_tugas', { untuk: ['Budi'], tugas: 'y', tenggat: BESOK }]], 'Budi yang mana?');
     assert.match(hasilTool(), /Budi Santoso[\s\S]*Budi Hartono|Budi Hartono[\s\S]*Budi Santoso/);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tugas WHERE isi = 'y'").get().n, 0);
   });
@@ -79,21 +94,124 @@ describe('Memberi tugas', () => {
   it('pengingat pribadi untuk diri sendiri tidak pernah tampil di grup', async () => {
     await buat({ untuk: ['SAYA'], tugas: 'Jemput anak', tenggat: `${BESOK} 17:00`, pribadi: true });
     assert.equal(tugas().tim, null);
+    assert.equal(tugas().persetujuan, 'SETUJU');
+    assert.equal(tugas().ingatkan_at, `${BESOK} 17:00`);
     await jadwal.cek(wib('2027-01-04', '08:00')); // Senin
     assert.equal(ke(G.GROWTH).length, 0);
     assert.match(teksKe(RANI), /Pengingat[\s\S]*Jemput anak/);
+    assert.doesNotMatch(teksKe(RANI), /Tugasmu hari ini/);
     await chat({ dari: ADMIN, teks: 'lihat' }, [['daftar_tugas', { lingkup: 'TIM' }]], 'kosong');
     assert.doesNotMatch(hasilTool(), /Jemput/);
-    await chat({ dari: RANI, teks: 'ingatin aku bayar listrik' }, [['buat_tugas', { untuk: ['SAYA'], tugas: 'Bayar listrik', pribadi: true }]], 'Jam berapa?');
-    assert.match(hasilTool(), /Jam berapa/);
   });
 
   it('gagal menghubungi berkali-kali: pemberi tugas diberi tahu, lalu berhenti mencoba', async () => {
     await buat({ untuk: ['Budi'], tugas: 'Kirim laporan', tenggat: `${BESOK} 10:00` });
     S.gagalKe = jid(BUDI);
-    for (let i = 0; i < 8; i++) await jadwal.cek(wib(BESOK, `10:0${i}`));
+    for (let i = 0; i < 8; i++) await jadwal.cek(wib(BESOK, `09:0${i}`));
     assert.equal(tugas().gagal_ingat, 5);
     assert.equal(teksKe(RANI).match(/gagal mengingatkan Budi Santoso/g).length, 1);
+  });
+});
+
+describe('Persetujuan tenggat', () => {
+  const LUSA = geserHari(BESOK, 1);
+  const id = () => `T${tugas().id}`;
+  const jawab = (dari, args, lain = {}) => chat({ dari, teks: 'jawab', ...lain }, [['jawab_tenggat', { id: id(), ...args }]], '[SELESAI]');
+  beforeEach(() => buat({ untuk: ['Budi'], tugas: 'Kirim laporan', tenggat: BESOK }));
+
+  it('"setuju" tanpa model, dan pemberi tugas dikabari', async () => {
+    S.permintaan = [];
+    await chat({ dari: BUDI, teks: 'setuju kak' });
+    assert.equal(S.permintaan.length, 0);
+    assert.equal(tugas().persetujuan, 'SETUJU');
+    assert.match(ke(RANI).at(-1).isi.text, /Tenggat disetujui[\s\S]*Kirim laporan[\s\S]*Budi Santoso setuju selesai/);
+  });
+
+  it('minta tenggat lain: baru berlaku setelah pemberi tugas setuju', async () => {
+    await jawab(BUDI, { setuju: false, usul_tenggat: `${LUSA} 15:00`, alasan: 'Besok masih di luar kota' });
+    assert.equal(tugas().tenggat, BESOK);
+    assert.match(ke(RANI).at(-1).isi.text, /Minta tenggat lain[\s\S]*Usulan Budi Santoso: \*.* jam 15:00[\s\S]*luar kota[\s\S]*Balas \*setuju\*/);
+    // yang ditugasi tidak bisa menyetujui usulannya sendiri lewat "ok"
+    await chat({ dari: BUDI, teks: 'ok' }, 'Sip.');
+    assert.equal(tugas().persetujuan, 'NEGO');
+
+    await chat({ dari: RANI, teks: 'oke boleh' });
+    assert.equal(tugas().tenggat, `${LUSA} 15:00`);
+    assert.equal(tugas().ingatkan_at, `${LUSA} 14:00`);
+    assert.equal(tugas().persetujuan, 'SETUJU');
+    assert.match(ke(BUDI).at(-1).isi.text, /Usulan tenggatmu disetujui[\s\S]*jam 15:00/);
+  });
+
+  it('pemberi tugas minta tetap, atau menawarkan waktu lain: yang ditugasi ditanya lagi', async () => {
+    await jawab(BUDI, { setuju: false, usul_tenggat: geserHari(BESOK, 5) });
+    await jawab(RANI, { setuju: false, alasan: 'Ditunggu klien' });
+    assert.equal(tugas().tenggat, BESOK);
+    assert.match(ke(BUDI).at(-1).isi.text, /Tenggat diminta tetap[\s\S]*Rani: Ditunggu klien[\s\S]*Setuju dengan tenggat ini/);
+    await jawab(BUDI, { setuju: false, usul_tenggat: geserHari(BESOK, 4) });
+    await jawab(RANI, { setuju: false, usul_tenggat: LUSA });
+    assert.equal(tugas().tenggat, LUSA);
+    assert.equal(tugas().persetujuan, 'MENUNGGU');
+    await chat({ dari: BUDI, teks: 'siap' });
+    assert.equal(tugas().persetujuan, 'SETUJU');
+  });
+
+  it('menolak tanpa tanggal: harus ada alasan, dan "setuju" dari pemberi tugas tidak berarti apa-apa', async () => {
+    await jawab(BUDI, { setuju: false });
+    assert.match(hasilTool(), /Tanyakan bisanya kapan/);
+    assert.equal(tugas().persetujuan, 'MENUNGGU');
+    await jawab(BUDI, { setuju: false, alasan: 'Lagi cuti' });
+    assert.match(ke(RANI).at(-1).isi.text, /Tidak setuju tenggatnya[\s\S]*Lagi cuti[\s\S]*tenggat lain, atau batalkan/);
+    await chat({ dari: RANI, teks: 'ok' }, [['jawab_tenggat', { id: id(), setuju: true }]], 'Jadi kapan?');
+    assert.match(hasilTool(), /Tanyakan tenggat barunya/);
+    assert.equal(tugas().persetujuan, 'NEGO');
+  });
+
+  it('minta mundur setelah setuju; tenggat yang diganti pemberi tugas ditanyakan lagi', async () => {
+    await chat({ dari: BUDI, teks: 'setuju' });
+    await jawab(BUDI, { setuju: false, usul_tenggat: LUSA });
+    assert.equal(tugas().persetujuan, 'NEGO');
+    await chat({ dari: RANI, teks: 'ganti' }, [['ubah_tugas', { id: id(), tenggat: `${LUSA} 12:00` }]], '[SELESAI]');
+    assert.equal(tugas().persetujuan, 'MENUNGGU');
+    assert.match(ke(BUDI).at(-1).isi.text, /Tenggat diganti[\s\S]*jam 12:00[\s\S]*Setuju dengan tenggat ini/);
+  });
+
+  it('"setuju" yang tidak jelas maksudnya diserahkan ke model', async () => {
+    await buat({ untuk: ['Budi'], tugas: 'Tugas kedua', tenggat: BESOK });
+    await jadwal.cek(wib('2027-01-04', '08:00')); // tagihan berisi dua tugas
+    await chat({ dari: BUDI, teks: 'setuju' }, 'Yang mana?');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tugas WHERE persetujuan = 'MENUNGGU'").get().n, 2);
+    // sudah tertimpa pesan lain soal tugas yang sama
+    await chat({ dari: RANI, teks: 'x' }, [['balas_tugas', { id: id(), teks: 'Gimana?' }]], '[SELESAI]');
+    await chat({ dari: BUDI, teks: 'ok' }, 'Maksudnya?');
+    assert.equal(tugas().persetujuan, 'MENUNGGU');
+  });
+
+  it('belum dijawab: ditagih tiap pagi hari kerja ke yang ditunggu, dan ditandai di daftar grup', async () => {
+    S.kiriman = [];
+    await jadwal.cek(wib('2027-01-02', '08:00')); // Sabtu: cuma pengingat tenggatnya
+    assert.doesNotMatch(teksKe(BUDI), /menunggu jawabanmu/);
+    await jadwal.cek(wib('2027-01-04', '08:00'));
+    await jadwal.cek(wib('2027-01-04', '08:01'));
+    assert.equal(teksKe(BUDI).match(/menunggu jawabanmu/g).length, 1);
+    assert.equal(ke(RANI).length, 0);
+    assert.match(teksKe(G.GROWTH), /Kirim laporan \([^\n]*tenggat belum disetujui\)/);
+
+    await jawab(BUDI, { setuju: false, alasan: 'Lagi cuti' });
+    S.kiriman = [];
+    await jadwal.cek(wib('2027-01-05', '08:00'));
+    assert.match(teksKe(RANI), /menunggu jawabanmu[\s\S]*Budi Santoso[\s\S]*keberatan dengan tenggatnya: Lagi cuti/);
+    assert.doesNotMatch(teksKe(BUDI), /menunggu jawabanmu/);
+  });
+
+  it('lewat tenggat di luar grup tim: yang mengerjakan dan pemberi tugas dikabari pribadi', async () => {
+    await chat({ dari: BUDI, teks: 'setuju' });
+    await buat({ untuk: ['Sugeng'], tugas: 'Cek mesin', tenggat: BESOK }, ADMIN);
+    await chat({ dari: SUGENG, teks: 'bisa' });
+    S.kiriman = [];
+    await jadwal.cek(wib('2027-01-04', '08:00'));
+    assert.match(teksKe(SUGENG), /Tugasmu hari ini[\s\S]*Cek mesin \(telat/);
+    assert.match(teksKe(ADMIN), /Tugas darimu yang lewat tenggat[\s\S]*Cek mesin \(Sugeng/);
+    assert.equal(ke(RANI).length, 0);
   });
 });
 
@@ -115,6 +233,7 @@ describe('Perkembangan tugas', () => {
     await chat({ dari: BUDI, teks: 'x' }, [['ubah_tugas', { id, tenggat: geserHari(BESOK, 3) }], ['batalkan_tugas', { id }]], 'Tidak bisa.');
     assert.equal(tugas().tenggat, BESOK);
     assert.equal(tugas().status, 'BELUM');
+    assert.match(JSON.stringify(S.permintaan.at(-1).messages), /mengusulkan tenggat lain lewat jawab_tenggat/);
     await chat({ dari: BUDI, teks: 'ingatin besok jam 3' }, [['ubah_tugas', { id, ingatkan: `${BESOK} 15:00` }]], '[SELESAI]');
     assert.equal(tugas().ingatkan_at, `${BESOK} 15:00`);
     await chat({ dari: SUGENG, teks: 'x' }, [['selesaikan_tugas', { id }]], 'Tidak bisa.');
@@ -139,7 +258,8 @@ describe('Daftar pagi dan rekap sore', () => {
     S.anggota[G.GROWTH] = [{ id: '999@lid', phoneNumber: jid(BUDI) }, { id: jid('6281000000000') }];
     langsung({ isi: 'Telat', tenggat: '2027-01-01' });
     langsung({ isi: 'Hari ini', tenggat: `${SENIN} 15:00` });
-    langsung({ isi: 'Tanpa tenggat', untuk: { nomor: RANI, nama: 'Rani' } });
+    langsung({ isi: 'Tanpa tenggat', // tugas lama, sebelum tenggat diwajibkan
+      untuk: { nomor: RANI, nama: 'Rani' } });
     langsung({ isi: 'Minggu depan', tenggat: '2027-01-11' });
     await jadwal.cek(wib(SENIN, '07:59'));
     assert.equal(ke(G.GROWTH).length, 0);
@@ -153,6 +273,33 @@ describe('Daftar pagi dan rekap sore', () => {
     assert.match(text, /\*Rani\*\n▫️ \*T\d+\* Tanpa tenggat/);
     assert.doesNotMatch(text, /Minggu depan/);
     assert.deepEqual(mentions, ['999@lid']);
+  });
+
+  it('pagi lewat chat pribadi: tiap orang cuma tugasnya sendiri, dan pengingat jam 08:00 tidak dobel', async () => {
+    langsung({ isi: 'Cetak brosur', tenggat: SENIN, ingatkanAt: `${SENIN} 08:00` });
+    langsung({ isi: 'Kirim laporan', tenggat: `${SENIN} 15:00`, ingatkanAt: `${SENIN} 14:00` });
+    langsung({ isi: 'Minggu depan', tenggat: '2027-01-11', ingatkanAt: '2027-01-11 08:00' });
+    langsung({ isi: 'Riset', tenggat: '2027-01-01', untuk: { nomor: RANI, nama: 'Rani' } });
+    await jadwal.cek(wib(SENIN, '08:00'));
+    await jadwal.cek(wib(SENIN, '08:01'));
+    assert.equal(ke(BUDI).length, 1);
+    assert.match(teksKe(BUDI), /Tugasmu hari ini\* · Senin, 4 Januari 2027\n▫️ \*T\d+\* Cetak brosur \(hari ini · dari Rani\)\n▫️ \*T\d+\* Kirim laporan \(jam 15:00 · dari Rani\)\n_Balas "T\d+ selesai"/);
+    assert.doesNotMatch(teksKe(BUDI), /Riset|Minggu depan/);
+    assert.match(teksKe(RANI), /Tugasmu hari ini[\s\S]*Riset \(telat[\s\S]*Balas "selesai"/);
+    await jadwal.cek(wib(SENIN, '14:00'));
+    assert.match(ke(BUDI).at(-1).isi.text, /Pengingat[\s\S]*Kirim laporan/);
+    // satu tugas di pesan pagi: "selesai" langsung nyambung tanpa model
+    await chat({ dari: RANI, teks: 'selesai' });
+    assert.equal(tugas().status, 'SELESAI');
+  });
+
+  it('pesan pagi pribadi gagal terkirim: pengingatnya tetap dicoba lagi', async () => {
+    langsung({ isi: 'Cetak brosur', tenggat: SENIN, ingatkanAt: `${SENIN} 08:00` });
+    S.gagalKe = jid(BUDI);
+    await jadwal.cek(wib(SENIN, '08:00'));
+    S.gagalKe = null;
+    await jadwal.cek(wib(SENIN, '08:01'));
+    assert.match(teksKe(BUDI), /Pengingat[\s\S]*Cetak brosur/);
   });
 
   it('akhir pekan libur; bot yang baru nyala siang tidak mengirim daftar pagi', async () => {

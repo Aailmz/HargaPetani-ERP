@@ -174,13 +174,15 @@ function buatPengirim({ db, getSock, riwayat }) {
     return { ok: true, tujuan: lapLib.namaPengirim(db, lap) };
   }
 
-  /** Pesan pribadi soal tugas. Diingat di riwayat dan ditautkan ke tugasnya, jadi "selesai" langsung nyambung. false kalau gagal. */
-  async function kirimTugas(nomor, teks, ids) {
+  /** Pesan pribadi soal tugas. Diingat di riwayat dan ditautkan ke tugasnya, jadi "selesai" langsung nyambung. false kalau gagal.
+   * `tanya`: ID tugas yang persetujuan tenggatnya ditanyakan di pesan ini, supaya "setuju" juga nyambung. */
+  async function kirimTugas(nomor, teks, ids, { tanya = [] } = {}) {
     try {
       const r = await kirimPribadi(nomor, teks);
       tugasLib.catatPesan(db, jidDariNomor(nomor), r?.key?.id, ids);
       riwayat?.simpan(`lap:${normalNomor(nomor)}`, 'assistant', teks);
       for (const id of ids) db.prepare('UPDATE tugas SET dikabari = 1 WHERE id = ? AND untuk_nomor = ?').run(id, normalNomor(nomor));
+      for (const id of tanya) db.prepare('UPDATE tugas SET pesan_tanya = ? WHERE id = ?').run(r?.key?.id || null, id);
       await tunggu(JEDA_MS);
       return true;
     } catch (err) {

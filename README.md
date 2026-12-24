@@ -37,11 +37,11 @@ Anggota tim = orang dengan peran sales (Canvassing) atau growth (Growth). Perint
 - **Perkembangan:** balas "selesai", atau ceritakan kendalanya; pemberi tugas dikabari dan bisa menanggapi lewat bot. Yang ditugasi boleh menunda pengingatnya, tapi mengubah tenggat atau membatalkan hanya pemberi tugas atau operator.
 - **Pagi 08:00, Senin sampai Jumat, chat pribadi:** satu pesan per orang berisi tugasnya hari ini dan yang telat, tenggat dari hari sebelumnya yang menunggu jawabannya, dan tugas darinya yang lewat tenggat tapi tidak tampil di grup mana pun. Pengingat jam 08:00 untuk tugas yang sudah tertulis di sini tidak dikirim lagi.
 - **Pagi 08:00, Senin sampai Jumat, grup:** daftar tugas per orang dengan tag nama, berisi yang tenggatnya hari ini atau sudah telat. Bisa dibalas langsung ("T12 selesai"). Tidak dikirim kalau kosong, atau kalau bot baru nyala setelah jam 12.
-- **Sore 17:00, Senin sampai Jumat:** rekap yang selesai dan belum, plus jumlah laporan yang masuk per orang. Yang belum selesai muncul lagi di hari kerja berikutnya. Libur nasional tidak dikenali.
+- **Sore 17:00, Senin sampai Jumat:** rekap yang selesai dan belum, plus jumlah laporan yang masuk per orang. Yang belum selesai muncul lagi di hari kerja berikutnya. Libur nasional tidak dikenali otomatis; owner yang bilang ke bot (lihat Jadwal pesan otomatis).
 - **File:** foto, PDF, voice note, video, atau file apa pun di pesan yang sama ikut ke orangnya saat memberi tugas, membalas, melapor kendala, atau selesai. File tugas dikirim lagi saat pengingat dan bisa diminta ("mana foto T12?"). File yang dikirim lebih dulu, sebelum bilang itu tugas, tetap bisa dipakai. Di grup, file ikut kalau menempel di pesan yang men-tag bot atau kalau men-tag bot sambil membalas file itu.
 - Tugas berulang ("tiap Senin") belum ada. Pengingat yang gagal terkirim dicoba 5 kali, lalu pemberi tugas diberi tahu.
 
-Datanya di tabel `tugas`, `tugas_pesan`, dan `tugas_file` (filenya di `data/laporan/`). Jam diatur lewat `JAM_TUGAS_PAGI` dan `JAM_TUGAS_SORE`.
+Datanya di tabel `tugas`, `tugas_pesan`, dan `tugas_file` (filenya di `data/laporan/`). Jam bawaannya dari `JAM_TUGAS_PAGI` dan `JAM_TUGAS_SORE`.
 
 ### Siaran (khusus owner)
 
@@ -54,6 +54,19 @@ Hanya nomor `OWNER_JID`, lewat chat pribadi. Contoh: "broadcast ke semua grup be
 - **Balasan:** jawaban lewat chat pribadi, termasuk file, diteruskan ke owner. Balasan di grup tidak diteruskan.
 
 Datanya di tabel `siaran` dan `siaran_pesan`.
+
+### Jadwal pesan otomatis (khusus owner)
+
+Lewat chat pribadi, langsung berlaku tanpa restart. Setelah tiap perubahan bot menampilkan jadwal lengkapnya. Yang diatur: daftar tugas pagi di grup, daftar tugas pagi ke chat pribadi, rekap sore di grup, dan ringkasan ke operator.
+
+- **Libur:** "besok libur", "libur 25 Des sampai 1 Jan". Semua pesan di atas berhenti di tanggal itu lalu jalan lagi sendiri. "Besok tetap masuk" membatalkannya.
+- **Stop:** "stop pesan di grup sampai aku bilang lagi", "grup Growth jangan dikirimi rekap sore". "Nyalakan lagi" mengembalikan jam yang terakhir dipakai.
+- **Ganti jam:** "daftar pagi jam 9 aja", "rekap sore Senin depan jam 4", "mulai Senin rekapnya jam 4". Bisa per grup, untuk seterusnya atau tanggal tertentu.
+- **Jam yang sudah lewat** hari itu tidak langsung memicu kiriman; perubahannya mulai hari kerja berikutnya.
+- **Yang tetap jalan saat libur:** pengingat tenggat tugas ke chat pribadi, sama seperti di akhir pekan. Sabtu dan Minggu tidak pernah ada pesan otomatis lain.
+- Rekap sore dan ringkasan pertama setelah libur mencakup semua yang masuk sejak rekap sebelumnya (paling lama 14 hari).
+
+Datanya di tabel `jadwal_tetap` dan `jadwal_khusus`, mengalahkan nilai di `.env`.
 
 ---
 

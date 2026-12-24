@@ -41,12 +41,14 @@ function sudahLewat(w, refDate) {
   return w.length > 10 ? w <= kini : w < kini.slice(0, 10);
 }
 
+const JAM_INGAT = '08:00'; // pengingat untuk tenggat tanpa jam
+
 /**
  * Kapan orangnya diingatkan lewat chat pribadi: 1 jam sebelum tenggat (pengingat untuk diri sendiri tepat pada jamnya),
  * atau 08:00 di hari itu kalau tenggatnya tanpa jam. null kalau waktunya sudah lewat.
  */
 function waktuIngat(tenggat, sendiri, refDate) {
-  let w = `${tenggat} 08:00`;
+  let w = `${tenggat} ${JAM_INGAT}`;
   if (tenggat.length > 10) w = sendiri ? tenggat : new Date(Date.parse(`${tenggat.replace(' ', 'T')}:00Z`) - 3600000).toISOString().slice(0, 16).replace('T', ' ');
   return sudahLewat(w, refDate) ? null : w;
 }
@@ -194,6 +196,7 @@ module.exports = {
   bacaWaktu,
   tampilWaktu,
   sudahLewat,
+  JAM_INGAT,
   waktuIngat,
   timDari,
   anggotaTim,

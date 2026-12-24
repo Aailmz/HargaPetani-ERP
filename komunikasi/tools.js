@@ -5,6 +5,7 @@ const { bandingkanAngka } = require('./angka');
 const { JENIS, BELUM_JELAS, jenisBolehDilihat, labelTujuan } = require('./konfig');
 const { TOOLS_TUGAS, buatEksekutorTugas } = require('./tugas-tools');
 const { TOOLS_SIARAN, TOOLS_BALAS_SIARAN, buatEksekutorSiaran } = require('./siaran-tools');
+const { TOOLS_JADWAL, buatEksekutorJadwal } = require('./jadwal-tools');
 const { TOOLS_ERP, buatEksekutorErp } = require('../erp/tools');
 const { punyaPeran } = require('../erp/pengguna');
 const { parseTanggalIndo, hariIniWIB, geserHari } = require('../utils');
@@ -69,7 +70,7 @@ const TOOLS_GRUP = TOOLS_LAPORAN.filter((t) => ['daftar_laporan', 'detail_lapora
 function toolsUntuk(ctx) {
   // tugas di grup hanya untuk grup tim, dan hanya untuk orang yang terdaftar
   if (ctx.grup) return ctx.grup.tim.length && ctx.peran.length ? [...TOOLS_GRUP, ...TOOLS_TUGAS] : TOOLS_GRUP;
-  return [...TOOLS_LAPORAN, ...TOOLS_TUGAS, ...(punyaPeran(ctx.peran, 'OPERATOR') ? TOOLS_OPERATOR : []), ...(ctx.isOwner ? TOOLS_SIARAN : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
+  return [...TOOLS_LAPORAN, ...TOOLS_TUGAS, ...(punyaPeran(ctx.peran, 'OPERATOR') ? TOOLS_OPERATOR : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
 }
 
 /** Peringatan untuk pratinjau: angka di hasil rapi yang tidak ada di pesan pengirim. */
@@ -216,6 +217,7 @@ function buatEksekutor(ctx) {
 
     ...buatEksekutorTugas({ ...ctx, operator }),
     ...buatEksekutorSiaran(ctx),
+    ...buatEksekutorJadwal(ctx),
 
     atur_pengguna: async (args) => erp.atur_pengguna(args, ctxErp),
     daftar_pengguna: async (args) => erp.daftar_pengguna(args, ctxErp),

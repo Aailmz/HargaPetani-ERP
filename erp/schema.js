@@ -513,6 +513,22 @@ CREATE TABLE IF NOT EXISTS siaran_pesan (
 );
 CREATE INDEX IF NOT EXISTS idx_siaran_pesan_sasaran ON siaran_pesan(sasaran);
 
+-- Jam pesan otomatis yang diatur owner (lihat komunikasi/atur-jadwal.js). Kosong = pakai .env. Jam WIB HH:MM.
+CREATE TABLE IF NOT EXISTS jadwal_tetap (
+  kunci TEXT NOT NULL,
+  mulai TEXT NOT NULL, -- berlaku sejak tanggal ini sampai ada baris yang lebih baru
+  jam TEXT NOT NULL, -- tetap diisi saat mati, supaya jamnya kembali ketika dinyalakan lagi
+  aktif INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (kunci, mulai)
+);
+-- Pengecualian untuk satu tanggal, mengalahkan jadwal_tetap. jam NULL = libur.
+CREATE TABLE IF NOT EXISTS jadwal_khusus (
+  tanggal TEXT NOT NULL,
+  kunci TEXT NOT NULL,
+  jam TEXT,
+  PRIMARY KEY (tanggal, kunci)
+);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

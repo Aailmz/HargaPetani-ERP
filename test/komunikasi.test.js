@@ -276,14 +276,15 @@ describe('Ringkasan operator', () => {
     tambah('PO', 'PO Sabtu', '2026-12-19 05:00:00');
     tambah('STOK', 'Stok LM', '2026-12-21 03:00:00');
     const senin = new Date('2026-12-21T17:00:00+07:00');
-    const n = await ringkasan.kirimRingkasan(db, index._komunikasi.wa, { jam: 17, menit: 0 }, senin);
+    const sejakJumat = new Date('2026-12-18T17:00:00+07:00');
+    const n = await ringkasan.kirimRingkasan(db, index._komunikasi.wa, sejakJumat, senin);
     assert.equal(n, 2); // Megan dan owner
     const teks = teksKe(ADMIN);
     assert.match(teks, /2 laporan masuk/);
     assert.match(teks, /PO Sabtu/);
     assert.doesNotMatch(teks, /PO Jumat siang/);
     assert.match(teks, /Belum dibalas:\*\n• LAP-\d+ Stok LM/);
-    assert.equal(await ringkasan.kirimRingkasan(db, index._komunikasi.wa, { jam: 17, menit: 0 }, senin), 0);
+    assert.equal(await ringkasan.kirimRingkasan(db, index._komunikasi.wa, sejakJumat, senin), 0);
   });
 });
 

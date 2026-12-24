@@ -125,3 +125,11 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - `berkas.js` menyalin file; `ambilFile` di `tugas-tools.js` mengambil lampiran pesan ini atau file dari draf laporan milik pengirim (`lampiran_dari`).
 - Kalau bot sedang bertanya soal file yang baru dikirim, filenya disimpan di draf BELUM_JELAS tanpa menampilkan pratinjau. Di grup disimpan di memori paling lama 1 jam.
 - `potong` tidak lagi memotong emoji di tengah, dan `loopTool` membersihkan teks sebelum dikirim ke API (error "no low surrogate in string").
+
+## Mode Komunikasi: jadwal diatur owner (2026-12-24)
+
+- `atur-jadwal.js` (jam yang berlaku, perubahan, tampilan) dan `jadwal-tools.js` (`stop_pesan_otomatis`, `nyalakan_pesan_otomatis`, `ubah_jam_pesan`, hanya untuk owner di chat pribadi). `jadwal.js` membaca jadwal dari database tiap menit.
+- Urutan yang berlaku: `jadwal_khusus` (satu tanggal, `jam` NULL = libur), `jadwal_tetap` (berlaku sejak `mulai`), lalu `.env`.
+- Rekap sore dan ringkasan operator sekarang menghitung "sejak rekap terakhir" dari `pengingat_log.waktu`, bukan dari jam tetap hari kerja sebelumnya, supaya tidak ada yang terlewat atau dobel setelah libur atau ganti jam.
+- Pengingat 08:00 untuk tenggat tanpa jam ikut daftar pagi pribadi walaupun jamnya digeser (selama masih sebelum jam 12).
+- Belum ada: kalender libur nasional otomatis dan pesan otomatis di akhir pekan.

@@ -1,23 +1,16 @@
-// Ringkasan laporan harian ke chat pribadi operator, Senin sampai Jumat. Jamnya diatur di jadwal.js.
+// Ringkasan laporan harian ke chat pribadi operator, Senin sampai Jumat. Jam dan liburnya diatur di atur-jadwal.js.
 
 const lapLib = require('./laporan');
 const { JENIS } = require('./konfig');
 const { nomorDenganPeran } = require('../erp/pengguna');
 const { waktuWib } = require('../erp/pengingat');
-const { geserHari } = require('../utils');
 
 const JENIS_LOG = 'RINGKASAN_OPERATOR';
 const PERLU_DIJAWAB = ['STOK', 'KENDALA'];
 const MAKS_BARIS = 15; // per jenis, supaya pesannya tidak kepanjangan
 
-/** Tanggal hari kerja sebelum hari ini. w dari waktuWib(). */
-const hariKerjaSebelum = (w) => geserHari(w.tanggal, -(w.hari === 1 ? 3 : w.hari === 0 ? 2 : 1));
-
-/** Laporan sejak ringkasan hari kerja sebelumnya, jadi laporan malam dan akhir pekan tidak terlewat. */
-function susunRingkasan(db, jadwal, refDate = new Date()) {
-  const w = waktuWib(refDate);
-  const jamTeks = `${String(jadwal.jam).padStart(2, '0')}:${String(jadwal.menit).padStart(2, '0')}`;
-  const sejak = new Date(`${hariKerjaSebelum(w)}T${jamTeks}:00+07:00`);
+/** Laporan sejak ringkasan sebelumnya (Date), jadi laporan malam, akhir pekan, dan libur tidak terlewat. */
+function susunRingkasan(db, sejak, refDate = new Date()) {
   const rows = lapLib.daftarLaporan(db, { jenis: Object.keys(JENIS), sejakUtc: sejak.toISOString().slice(0, 19).replace('T', ' '), limit: 100 }).reverse();
   if (!rows.length) return null;
 
@@ -36,9 +29,9 @@ function susunRingkasan(db, jadwal, refDate = new Date()) {
   return bagian.join('\n\n');
 }
 
-async function kirimRingkasan(db, wa, jadwal, refDate = new Date()) {
+async function kirimRingkasan(db, wa, sejak, refDate = new Date()) {
   const { tanggal } = waktuWib(refDate);
-  const teks = susunRingkasan(db, jadwal, refDate);
+  const teks = susunRingkasan(db, sejak, refDate);
   if (!teks) return 0;
   let n = 0;
   for (const nomor of nomorDenganPeran(db, 'OPERATOR')) {
@@ -54,4 +47,4 @@ async function kirimRingkasan(db, wa, jadwal, refDate = new Date()) {
   return n;
 }
 
-module.exports = { hariKerjaSebelum, susunRingkasan, kirimRingkasan };
+module.exports = { susunRingkasan, kirimRingkasan };

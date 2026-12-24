@@ -3,7 +3,6 @@
 const T = require('./tugas');
 const lapLib = require('./laporan');
 const { TIM } = require('./konfig');
-const { hariKerjaSebelum } = require('./ringkasan');
 const { waktuWib } = require('../erp/pengingat');
 
 const judulTanggal = (tanggal) => new Date(`${tanggal}T00:00:00Z`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -31,13 +30,11 @@ function susunPagi(db, tim, anggota = new Map(), refDate = new Date()) {
   return { teks, mentions, ids: rows.map((t) => t.id) };
 }
 
-/** Yang selesai sejak rekap hari kerja sebelumnya, dan yang masih terbuka. null kalau tidak ada apa-apa. */
-function susunSore(db, tim, jadwal, anggota = new Map(), refDate = new Date()) {
+/** Yang selesai sejak rekap sebelumnya (Date), dan yang masih terbuka. null kalau tidak ada apa-apa. */
+function susunSore(db, tim, sejak, anggota = new Map(), refDate = new Date()) {
   const w = waktuWib(refDate);
-  const jam = `${String(jadwal.jam).padStart(2, '0')}:${String(jadwal.menit).padStart(2, '0')}`;
-  const sejak = `${hariKerjaSebelum(w)} ${jam}`;
-  const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: w.tanggal, selesaiSejak: sejak, limit: 200 }).sort((a, b) => (a.status !== 'SELESAI') - (b.status !== 'SELESAI'));
-  const laporan = lapLib.daftarLaporan(db, { jenis: [tim], sejakUtc: new Date(`${sejak.replace(' ', 'T')}:00+07:00`).toISOString().slice(0, 19).replace('T', ' '), limit: 100 });
+  const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: w.tanggal, selesaiSejak: T.sekarang(sejak), limit: 200 }).sort((a, b) => (a.status !== 'SELESAI') - (b.status !== 'SELESAI'));
+  const laporan = lapLib.daftarLaporan(db, { jenis: [tim], sejakUtc: sejak.toISOString().slice(0, 19).replace('T', ' '), limit: 100 });
   if (!rows.length && !laporan.length) return null;
 
   const selesai = rows.filter((t) => t.status === 'SELESAI').length;

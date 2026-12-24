@@ -5,6 +5,7 @@ const { toolsUntuk, buatEksekutor, periksaHilang } = require('./tools');
 const lapLib = require('./laporan');
 const T = require('./tugas');
 const SR = require('./siaran');
+const { kartuJadwal } = require('./atur-jadwal');
 const { JENIS, TIM, GRUP, labelTujuan } = require('./konfig');
 const { LABEL_PERAN } = require('../erp/pengguna');
 const { formatWaktu, formatWaktuDb, potong, hariIniWIB, geserHari } = require('../utils');
@@ -60,6 +61,20 @@ SIARAN (cuma owner yang boleh, dan ${ctx.pengirim.nama} adalah owner):
 - Dia setuju dengan pratinjaunya: kirim_siaran. Batal: batal_siaran. Sudah terkirim tapi salah: tarik_siaran, lalu siapkan yang baru kalau diminta.`;
 }
 
+function aturanJadwal(ctx) {
+  if (!ctx.isOwner) return '- Jam dan libur pesan otomatis bot (daftar tugas pagi, rekap sore, ringkasan) cuma bisa diatur owner lewat chat pribadi.';
+  return `
+JADWAL PESAN OTOMATIS (cuma owner yang boleh mengatur). Yang berlaku sekarang:
+${kartuJadwal(ctx.db)}
+- Minta bot berhenti, libur, atau diam ("besok libur, jangan kirim apa-apa", "stop dulu yang di grup"): stop_pesan_otomatis. Ada kata libur: kosongkan pesan (semuanya berhenti), walaupun dia juga menyebut grup, karena orang yang libur tidak perlu dikirimi apa pun. Tanpa kata libur dan cuma menyebut grup: TUGAS_PAGI dan TUGAS_SORE saja.
+- Minta jalan lagi atau liburnya batal: nyalakan_pesan_otomatis. Ganti jam: ubah_jam_pesan. "Mundurin sejam" dihitung dari jadwal di atas.
+- "Daftar tugas pagi" tanpa keterangan berarti TUGAS_PAGI dan TUGAS_PRIBADI sekaligus. Pisahkan hanya kalau dia menyebut grupnya saja atau chat pribadinya saja.
+- Kapannya tidak disebut: untuk stop, tanya dulu tanggal berapa atau sampai dia minta nyalakan lagi. Untuk ganti jam, anggap seterusnya. Selain itu langsung kerjakan tanpa minta konfirmasi.
+- "Besok libur" bisa juga berarti dia mau mengumumkannya. Kalau dia minta diumumkan, pakai siapkan_siaran; kalau dia minta dua-duanya, kerjakan dua-duanya.
+- Yang tidak bisa diatur di sini: pengingat tenggat tugas ke chat pribadi orangnya (tetap jalan saat libur), dan kiriman di Sabtu atau Minggu (tidak pernah ada).
+- Dia cuma bertanya jadwalnya: jawab dari daftar di atas, tanpa tool.`;
+}
+
 function promptPribadi(ctx) {
   const produk = namaProduk(ctx.db);
   const jenis = Object.entries(JENIS).map(([k, j]) => `- ${k} → ${labelTujuan(k)}: ${j.keterangan}`).join('\n');
@@ -104,13 +119,13 @@ MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
 
 ${aturanTugas(ctx)}
 - Selesai dengan foto atau file bukti: cukup selesaikan_tugas, filenya ikut ke pemberi tugas. Kalau hasilnya berupa laporan untuk tim (hasil kunjungan, penjualan, angka): selesaikan_tugas DAN siapkan_laporan.
-${ctx.isOwner ? `${aturanSiaran(ctx)}\n` : ''}
+${ctx.isOwner ? `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n` : ''}
 YANG TIDAK KAMU PUNYA:
 - Kamu belum punya data stok, harga, tagihan, atau status PO. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.
 - Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.
-${ctx.isOwner ? '' : `${aturanSiaran(ctx)}\n`}
+${ctx.isOwner ? '' : `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n`}
 BALASANMU:
-- Pratinjau, kabar terkirim, batal, atau ditarik, dan kabar tugas atau siaran ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
+- Pratinjau, kabar terkirim, batal, atau ditarik, dan kabar tugas, siaran, atau jadwal ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
 - Selain itu jawab singkat dan ramah dalam bahasa Indonesia sehari-hari, boleh format WhatsApp. Jangan pakai tanda strip panjang (—) atau double dash (--).
 - Jangan pernah bilang laporan sudah terkirim kalau kirim_laporan belum berhasil.`;
 }
@@ -122,6 +137,7 @@ ${ctx.grup.tim.length ? `${ctx.peran.length ? aturanTugas(ctx) : 'Orang ini belu
 - Kabar tugas ditampilkan otomatis oleh sistem. Setelah memanggil tool tugas yang berhasil, jawab persis ${SELESAI}. Kalau pesannya cuma basa-basi dan tidak meminta apa-apa, jawab persis ${SELESAI} juga.
 - Kamu tidak ingat obrolan sebelumnya di grup. Kalau harus bertanya (misalnya tenggatnya kapan), sebutkan lagi nama orang dan isi tugasnya, lalu minta dia membalas (reply) pesanmu itu.
 - Tugas pribadi tidak dibicarakan di grup.
+${aturanJadwal({ ...ctx, isOwner: false })}
 
 LAPORAN:
 ` : ''}- Di grup kamu cuma bisa menampilkan laporan yang sudah masuk ke grup ini (${ctx.grup.jenis.map(lapLib.namaJenis).join(', ')}) lewat daftar_laporan dan detail_laporan.
@@ -198,6 +214,7 @@ async function jalankan(p) {
   ];
   const { jawabanFinal, error } = await loopTool(messages, ctx, toolsUntuk(ctx), MAKS_ITERASI, buatEksekutor(ctx));
   periksaHilang(ctx);
+  if (ctx.jadwalBerubah) ctx.kabar.push(kartuJadwal(ctx.db));
   const teks = String(jawabanFinal || '').replace(POLA_SELESAI, '').trim();
   return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, siaran: ctx.siaran, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
 }

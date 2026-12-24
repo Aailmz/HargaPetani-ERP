@@ -375,7 +375,7 @@ function buatHandler(dep) {
     saatTersambung() {
       console.log('Mode: KOMUNIKASI (laporan ke grup; dump, PO, surat jalan, dan invoice dimatikan)');
       for (const s of statusGrup()) console.log(`  ${s}`);
-      console.log(`Jadwal ${jadwal.mulai()}`);
+      console.log(jadwal.mulai());
     },
     menunggu: () => tunggu.size,
     wa,

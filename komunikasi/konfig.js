@@ -13,9 +13,10 @@ const JENIS = {
   KENDALA: { label: 'Kendala', emoji: '⚠️', env: null, tujuan: 'operator', keterangan: 'masalah yang perlu diputuskan operator; dikirim ke chat pribadi operator, bukan ke grup' },
 };
 // Tim yang memakai tugas. Anggotanya = orang dengan peran ini; daftar pagi dan rekap sore masuk ke grup laporan jenisnya.
+// hr: paginya memuat tugas sampai akhir minggu, sorenya menagih tugas yang sudah lewat (lihat rekap-tugas.js).
 const TIM = {
   CANVASSING: { peran: 'SALES', nama: 'Canvassing' },
-  GROWTH: { peran: 'GROWTH', nama: 'Growth' },
+  GROWTH: { peran: 'GROWTH', nama: 'Growth', hr: true },
 };
 const BELUM_JELAS = 'BELUM_JELAS';
 // Grup tujuan siaran: kode -> nama (STOK dan PRODUKSI memakai grup yang sama)

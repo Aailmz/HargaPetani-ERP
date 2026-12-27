@@ -607,6 +607,18 @@ function init(db) {
   tambahKolomBilaBelum(db, 'tugas', 'usul_tenggat', 'TEXT');
   tambahKolomBilaBelum(db, 'tugas', 'alasan_tenggat', 'TEXT');
   tambahKolomBilaBelum(db, 'tugas', 'pesan_tanya', 'TEXT'); // ID pesan terakhir yang menanyakan persetujuan
+  // Nomor tugas per bulan dibuat: periode '2026-12' + nomor 2 = des-02. nomor_lama: nomor T12 dari sebelum aturan ini.
+  tambahKolomBilaBelum(db, 'tugas', 'periode', 'TEXT');
+  tambahKolomBilaBelum(db, 'tugas', 'nomor', 'INTEGER');
+  tambahKolomBilaBelum(db, 'tugas', 'nomor_lama', 'INTEGER');
+  db.exec(`
+    UPDATE tugas SET
+      nomor_lama = id,
+      periode = substr(created_at, 1, 7),
+      nomor = (SELECT COUNT(*) FROM tugas x WHERE substr(x.created_at, 1, 7) = substr(tugas.created_at, 1, 7) AND x.id <= tugas.id)
+    WHERE periode IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tugas_nomor ON tugas(periode, nomor);
+  `);
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

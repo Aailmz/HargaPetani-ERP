@@ -39,7 +39,7 @@ function buatJadwal({ db, wa }) {
       }
       T.perbarui(db, t.id, { gagal_ingat: t.gagal_ingat + 1 });
       if (t.gagal_ingat + 1 === MAKS_GAGAL && t.dari_nomor !== t.untuk_nomor) {
-        await wa.kirimTugas(t.dari_nomor, `⚠️ Aku gagal mengingatkan ${T.namaDari(db, t.untuk_nomor, t.untuk_nama)} soal ${T.formatId(t.id)}: ${t.isi}. Tolong hubungi langsung ya.`, [t.id]);
+        await wa.kirimTugas(t.dari_nomor, `⚠️ Aku gagal mengingatkan ${T.namaDari(db, t.untuk_nomor, t.untuk_nama)} soal ${T.formatId(t)}: ${t.isi}. Tolong hubungi langsung ya.`, [t.id]);
       }
     }
     return rows.length;

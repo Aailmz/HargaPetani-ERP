@@ -3,20 +3,32 @@
 const { TIM } = require('./konfig');
 const { getPengguna, daftarPengguna, normalNomor } = require('../erp/pengguna');
 const { waktuWib } = require('../erp/pengingat');
-const { potong } = require('../utils');
+const { potong, BULAN_MAP } = require('../utils');
 
 const STATUS = { BELUM: 'BELUM', KENDALA: 'KENDALA', SELESAI: 'SELESAI', BATAL: 'BATAL' };
 const TERBUKA = `status IN ('BELUM', 'KENDALA')`;
 // Kesepakatan tenggat. MENUNGGU: ditunggu jawaban yang ditugasi. NEGO: dia tidak setuju, ditunggu jawaban pemberi tugas.
 const SEPAKAT = { SETUJU: 'SETUJU', MENUNGGU: 'MENUNGGU', NEGO: 'NEGO' };
 
-const formatId = (id) => `T${id}`;
-function parseId(x) {
-  const m = String(x ?? '').match(/(\d+)\s*$/);
-  return m ? Number(m[1]) : null;
+const pad = (n) => String(n).padStart(2, '0');
+
+// Nomor tugas: bulan dibuat + urutan di bulan itu, mulai lagi dari 1 tiap bulan. Satu urutan untuk semua tim.
+const BULAN = ['jan', 'feb', 'mar', 'apr', 'mei', 'jun', 'jul', 'agu', 'sep', 'okt', 'nov', 'des'];
+const formatId = (t) => `${BULAN[Number(t.periode.slice(5)) - 1]}-${pad(t.nomor)}`;
+/** Nomor tugas di awal pesan orang: "des-02", "Des 2", atau nomor lama "T12". Sumber regex, tanpa membedakan huruf besar. */
+const POLA_NOMOR = `(?:t\\d+|(?:${Object.keys(BULAN_MAP).join('|')})[a-z]*[\\s-]*\\d+)`;
+
+/** Tugas dari nomornya, atau null. Bulan yang sama di beberapa tahun: yang terbaru. Angka saja ditolak karena bulannya tidak jelas. */
+function cariNomor(db, teks) {
+  const s = String(teks ?? '').trim().toLowerCase();
+  const lama = s.match(/^t(\d+)$/);
+  if (lama) return db.prepare('SELECT * FROM tugas WHERE nomor_lama = ?').get(Number(lama[1])) || null;
+  const m = s.match(/^([a-z]{3})[a-z]*[\s-]*(\d+)$/);
+  const bulan = m && BULAN_MAP[m[1]];
+  if (!bulan) return null;
+  return db.prepare('SELECT * FROM tugas WHERE substr(periode, 6) = ? AND nomor = ? ORDER BY periode DESC LIMIT 1').get(pad(bulan), Number(m[2])) || null;
 }
 
-const pad = (n) => String(n).padStart(2, '0');
 /** "2026-12-24 10:00" (WIB). */
 function sekarang(refDate = new Date()) {
   const w = waktuWib(refDate);
@@ -100,9 +112,11 @@ function cariOrang(kandidat, teks) {
 const getTugas = (db, id) => (id && db.prepare('SELECT * FROM tugas WHERE id = ?').get(id)) || null;
 
 function buatTugas(db, t, refDate) {
+  const kini = sekarang(refDate);
+  const periode = kini.slice(0, 7);
   const r = db
-    .prepare('INSERT INTO tugas (isi, untuk_nomor, untuk_nama, dari_nomor, dari_nama, tim, tenggat, ingatkan_at, persetujuan, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(potong(String(t.isi).trim(), 500), t.untuk.nomor, t.untuk.nama || null, t.dari.nomor, t.dari.nama || null, t.tim || null, t.tenggat || null, t.ingatkanAt || null, t.persetujuan || SEPAKAT.SETUJU, sekarang(refDate));
+    .prepare('INSERT INTO tugas (periode, nomor, isi, untuk_nomor, untuk_nama, dari_nomor, dari_nama, tim, tenggat, ingatkan_at, persetujuan, created_at) VALUES (?, (SELECT COALESCE(MAX(nomor), 0) + 1 FROM tugas WHERE periode = ?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(periode, periode, potong(String(t.isi).trim(), 500), t.untuk.nomor, t.untuk.nama || null, t.dari.nomor, t.dari.nama || null, t.tim || null, t.tenggat || null, t.ingatkanAt || null, t.persetujuan || SEPAKAT.SETUJU, kini);
   return getTugas(db, r.lastInsertRowid);
 }
 
@@ -152,23 +166,27 @@ const telat = (t, refDate) => terbuka(t) && !!t.tenggat && sudahLewat(t.tenggat,
 /** Nomor yang ditunggu jawabannya soal tenggat, atau null kalau sudah sepakat. */
 const giliran = (t) => (!terbuka(t) || t.persetujuan === SEPAKAT.SETUJU ? null : t.persetujuan === SEPAKAT.MENUNGGU ? t.untuk_nomor : t.dari_nomor);
 
-/** Satu baris di daftar. `untukSiapa`: tulis juga nama orangnya. */
-function barisTugas(db, t, { untukSiapa = false, refDate } = {}) {
+/**
+ * Satu baris di daftar. `untukSiapa`: tulis juga nama orangnya. `tagih`: untuk daftar yang isinya sudah lewat semua,
+ * jadi cukup tenggatnya, dan yang jatuh hari ini tanpa jam ikut ditandai merah.
+ */
+function barisTugas(db, t, { untukSiapa = false, tagih = false, refDate } = {}) {
   const hariIni = sekarang(refDate).slice(0, 10);
   const info = [];
   if (untukSiapa) info.push(namaDari(db, t.untuk_nomor, t.untuk_nama));
-  if (t.tenggat && t.status !== STATUS.SELESAI) {
+  if (tagih) info.push(!t.tenggat ? 'tanpa tenggat' : t.tenggat.startsWith(hariIni) ? `hari ini${t.tenggat.length > 10 ? ` jam ${t.tenggat.slice(11)}` : ''}` : `tenggat ${tampilWaktu(t.tenggat).replace(/ \d{4}(?= jam|$)/, '')}`);
+  else if (t.tenggat && t.status !== STATUS.SELESAI) {
     const sama = t.tenggat.slice(0, 10) === hariIni;
     info.push(telat(t, refDate) && !sama ? `telat, tenggat ${tampilWaktu(t.tenggat)}` : sama ? (t.tenggat.length > 10 ? `jam ${t.tenggat.slice(11)}` : 'hari ini') : tampilWaktu(t.tenggat));
   }
-  if (t.dari_nomor !== t.untuk_nomor) info.push(`dari ${namaDari(db, t.dari_nomor, t.dari_nama)}`);
+  if (!tagih && t.dari_nomor !== t.untuk_nomor) info.push(`dari ${namaDari(db, t.dari_nomor, t.dari_nama)}`);
   if (terbuka(t) && t.persetujuan === SEPAKAT.MENUNGGU) info.push('tenggat belum disetujui');
   if (terbuka(t) && t.persetujuan === SEPAKAT.NEGO) info.push(t.usul_tenggat ? `minta tenggat ${tampilWaktu(t.usul_tenggat)}` : `keberatan dengan tenggatnya: ${t.alasan_tenggat}`);
   if (t.status === STATUS.KENDALA) info.push(`kendala: ${t.kendala}`);
   if (t.status === STATUS.SELESAI && t.catatan) info.push(t.catatan);
   if (terbuka(t) && fileTugas(db, t.id).length) info.push('📎 ada file');
-  const tanda = t.status === STATUS.SELESAI ? '✅' : t.status === STATUS.KENDALA ? '⚠️' : t.status === STATUS.BATAL ? '🚫' : telat(t, refDate) ? '🔴' : '▫️';
-  return `${tanda} *${formatId(t.id)}* ${t.isi}${info.length ? ` (${info.join(' · ')})` : ''}`;
+  const tanda = t.status === STATUS.SELESAI ? '✅' : t.status === STATUS.KENDALA ? '⚠️' : t.status === STATUS.BATAL ? '🚫' : telat(t, refDate) || (tagih && t.tenggat === hariIni) ? '🔴' : '▫️';
+  return `${tanda} *${formatId(t)}* ${t.isi}${info.length ? ` (${info.join(' · ')})` : ''}`;
 }
 
 const PENUTUP_KARTU = {
@@ -180,7 +198,7 @@ const PENUTUP_KARTU = {
 /** Pesan pribadi ke orang yang ditugasi. */
 function kartuTugas(db, t, judul, catatan) {
   return [
-    `${judul} · ${formatId(t.id)}`,
+    `${judul} · ${formatId(t)}`,
     [`*${t.isi}*`, t.dari_nomor !== t.untuk_nomor ? `Dari: ${namaDari(db, t.dari_nomor, t.dari_nama)}` : null, t.tenggat ? `Tenggat: ${tampilWaktu(t.tenggat)}` : null].filter(Boolean).join('\n'),
     catatan,
     PENUTUP_KARTU[t.persetujuan](db, t),
@@ -191,7 +209,8 @@ module.exports = {
   STATUS,
   SEPAKAT,
   formatId,
-  parseId,
+  POLA_NOMOR,
+  cariNomor,
   sekarang,
   bacaWaktu,
   tampilWaktu,
@@ -212,6 +231,7 @@ module.exports = {
   catatPesan,
   cariByPesan,
   terbuka,
+  telat,
   giliran,
   barisTugas,
   kartuTugas,

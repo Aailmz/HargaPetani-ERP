@@ -172,30 +172,29 @@ describe('Rekap setelah libur atau ganti jam', () => {
     langsung({ isi: 'Belum' });
     await jadwal.cek(wib(SENIN, '17:00'));
     A.stop(db, { kunci: SEMUA, dari: SELASA, sampai: RABU });
-    beres('Beres pas libur', `${SELASA} 10:00`);
+    const libur = beres('Beres pas libur', `${SELASA} 10:00`);
     tambahLaporan('Laporan pas libur', wib(SELASA, '11:00'));
     S.kiriman = [];
     for (const tgl of [SELASA, RABU, KAMIS]) await jadwal.cek(wib(tgl, '17:00'));
     assert.equal(ke(G.GROWTH).length, 1);
-    assert.match(teksKe(G.GROWTH), /Beres pas libur/);
+    assert.match(teksKe(G.GROWTH), new RegExp(`Selesai: ${T.formatId(libur)} \\(Budi Santoso\\) · 📝 Laporan masuk: Budi Santoso \\(1\\)`));
     assert.match(teksKe(ADMIN), /Laporan pas libur/);
   });
 
   it('jam digeser: tidak ada yang terlewat dan tidak ada yang dobel', async () => {
     await jadwal.cek(wib(SENIN, '17:00'));
-    beres('Sebelum rekap Senin', `${SENIN} 16:00`);
-    beres('Sesudah rekap Senin', `${SENIN} 17:30`);
+    const ada = (t) => teksKe(G.GROWTH).includes(`${T.formatId(t)} (`);
+    const sebelum = beres('Sebelum rekap Senin', `${SENIN} 16:00`);
+    const sesudah = beres('Sesudah rekap Senin', `${SENIN} 17:30`);
     A.ubahJam(db, { kunci: ['TUGAS_SORE:GROWTH'], jam: '15:00', dari: SELASA, sampai: SELASA });
     A.ubahJam(db, { kunci: ['TUGAS_SORE:GROWTH'], jam: '19:00', dari: RABU, sampai: RABU });
     S.kiriman = [];
     await jadwal.cek(wib(SELASA, '15:00'));
-    assert.match(teksKe(G.GROWTH), /Sesudah rekap Senin/);
-    assert.doesNotMatch(teksKe(G.GROWTH), /Sebelum rekap Senin/);
-    beres('Selasa sore', `${SELASA} 16:00`);
+    assert.deepEqual([sebelum, sesudah].map(ada), [false, true]);
+    const selasa = beres('Selasa sore', `${SELASA} 16:00`);
     S.kiriman = [];
     await jadwal.cek(wib(RABU, '19:00'));
-    assert.match(teksKe(G.GROWTH), /Selasa sore/);
-    assert.doesNotMatch(teksKe(G.GROWTH), /Sesudah rekap Senin/);
+    assert.deepEqual([sesudah, selasa].map(ada), [false, true]);
   });
 });
 

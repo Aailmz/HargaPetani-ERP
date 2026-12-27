@@ -293,7 +293,7 @@ describe('Pembantu', () => {
     for (const t of ['ok', 'Oke ya', 'kirim aja pak', 'gas!', '👍', 'ok kirim']) assert.ok(SETUJU.test(t), t);
     for (const t of ['ok tapi ganti 30', 'oke besok', 'kirim ke grup produksi', 'okra 5 kg', 'gasoline']) assert.ok(!SETUJU.test(t), t);
     assert.ok(SETUJU_LONGGAR.test('iya pak') && !SETUJU_LONGGAR.test('ya 24 botol'));
-    for (const t of ['selesai', 'udah kelar pak', 'T12 selesai', 'done', 'sudah']) assert.ok(SELESAI.test(t), t);
+    for (const t of ['selesai', 'udah kelar pak', 'T12 selesai', 'des-02 selesai', 'Des 2 sudah beres', 'done', 'sudah']) assert.ok(SELESAI.test(t), t);
     for (const t of ['selesai kunjungan toko abc', 'belum selesai', 'sudah 24 botol']) assert.ok(!SELESAI.test(t), t);
     assert.ok(BATAL.test('batalin aja') && !BATAL.test('batal yang toko maju'));
   });

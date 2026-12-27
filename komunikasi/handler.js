@@ -27,7 +27,7 @@ const SETUJU = new RegExp(`^(?:ok|oke+|okey|okay|kirim|kirimin|kirimkan|gas+|gas
 // "ya" dan "betul" bisa jadi jawaban atas pertanyaan di pratinjau, jadi hanya berlaku kalau tidak ada pertanyaan
 const SETUJU_LONGGAR = new RegExp(`^(?:iya+|ya+|yes|yup|sip+|siap|betul|benar|bener|boleh|sudah benar|udah bener)${PENUTUP}`, 'iu');
 const BATAL = /^(?:batal|batalin|batalkan|cancel|gak jadi|ga jadi|gajadi|nggak jadi|tidak jadi)(?:[\s,]+(?:ya|aja|saja|deh|dong|pak|bu|mas|mbak|kak))*[\s.!]*$/iu;
-const SELESAI = new RegExp(`^(?:t\\d+\\s+)?(?:selesai|done|beres|kelar|(?:sudah|udah|dah)(?:\\s+(?:selesai|beres|kelar))?)${PENUTUP}`, 'iu');
+const SELESAI = new RegExp(`^(?:${T.POLA_NOMOR}\\s+)?(?:selesai|done|beres|kelar|(?:sudah|udah|dah)(?:\\s+(?:selesai|beres|kelar))?)${PENUTUP}`, 'iu');
 // jawaban atas "Setuju dengan tenggat ini?"
 const KATA_SETUJU = '(?:setuju|sepakat|sanggup|bisa|deal|ok|oke+|okey|okay|siap|sip+|iya+|ya+|yes|yup|boleh|acc|gas+|aman|👍+)';
 const SETUJU_TENGGAT = new RegExp(`^${KATA_SETUJU}(?:[\\s,]+${KATA_SETUJU})*${PENUTUP}`, 'iu');
@@ -125,9 +125,9 @@ function buatHandler(dep) {
   async function tugasSelesai({ teks, dikutip, jid, nomor, nama }) {
     if (!SELESAI.test(teks)) return false;
     const acuan = T.cariByPesan(db, dikutip || wa.terakhir.get(nomor)).filter((t) => T.terbuka(t) && t.untuk_nomor === nomor);
-    const disebut = teks.match(/^t(\d+)/i);
-    if (acuan.length !== 1 || (disebut && Number(disebut[1]) !== acuan[0].id)) return false;
-    const balasan = await selesaikan({ db, wa, pengirim: { nomor, nama } }, acuan[0]);
+    const disebut = teks.match(new RegExp(`^${T.POLA_NOMOR}`, 'i'));
+    if (acuan.length !== 1 || (disebut && T.cariNomor(db, disebut[0])?.id !== acuan[0].id)) return false;
+    const balasan = await selesaikan({ db, wa, pengirim: { nomor, nama } }, acuan);
     await wa.kirimPribadi(nomor, balasan, { jid });
     riwayat.simpan(`lap:${nomor}`, 'user', teks);
     riwayat.simpan(`lap:${nomor}`, 'assistant', balasan);

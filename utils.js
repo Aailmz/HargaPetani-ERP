@@ -179,6 +179,7 @@ function terbilang(n) {
 }
 
 module.exports = {
+  BULAN_MAP,
   terbilang,
   formatWaktu,
   formatWaktuDb,

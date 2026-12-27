@@ -133,3 +133,10 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - Rekap sore dan ringkasan operator sekarang menghitung "sejak rekap terakhir" dari `pengingat_log.waktu`, bukan dari jam tetap hari kerja sebelumnya, supaya tidak ada yang terlewat atau dobel setelah libur atau ganti jam.
 - Pengingat 08:00 untuk tenggat tanpa jam ikut daftar pagi pribadi walaupun jamnya digeser (selama masih sebelum jam 12).
 - Belum ada: kalender libur nasional otomatis dan pesan otomatis di akhir pekan.
+
+## Mode Komunikasi: laporan HR Growth dan nomor tugas per bulan (2026-12-27)
+
+- `TIM.GROWTH.hr` di `konfig.js` memilih `susunPagiHr` dan `susunSoreHr` di `rekap-tugas.js`. Canvassing tetap memakai format lama; tambahkan `hr: true` kalau mau disamakan.
+- Nomor tugas = kolom `periode` (bulan dibuat, WIB) dan `nomor`, ditampilkan `des-02` oleh `formatId(tugas)` dan dibaca `cariNomor`. `id` tetap kunci di database. Tugas lama diberi nomor otomatis saat bot start; nomor T lamanya di `nomor_lama`.
+- `cariNomor` menolak angka tanpa bulan, supaya tidak salah menandai tugas bulan lain.
+- `selesaikan_tugas` menerima beberapa nomor sekaligus, atau `semua` yang hanya kena tugas milik pengirim. Pemberi tugas dapat satu pesan untuk semuanya.

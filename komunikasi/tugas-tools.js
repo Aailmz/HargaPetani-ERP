@@ -5,7 +5,7 @@ const lapLib = require('./laporan');
 const { ada, salinFile } = require('./berkas');
 const { TIM, BELUM_JELAS } = require('./konfig');
 
-const ID = { type: 'string', description: 'Nomor tugas, contoh "T12".' };
+const ID = { type: 'string', description: 'Nomor tugas, ditulis lengkap dengan bulannya, contoh "des-02".' };
 const WAKTU = '"YYYY-MM-DD HH:MM" (WIB), atau "YYYY-MM-DD" kalau jamnya tidak disebut';
 const FILE_DARI = { type: 'string', description: 'Isi kalau filenya dikirim di pesan SEBELUMNYA dan sekarang ada di draf laporan, contoh "LAP-0003". Lampiran di pesan ini sendiri otomatis ikut.' };
 const tool = (name, description, properties = {}, required = []) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
@@ -38,7 +38,12 @@ const TOOLS_TUGAS = [
     },
     ['id', 'setuju'],
   ),
-  tool('selesaikan_tugas', 'Tandai tugas selesai. Lampiran di pesan ini (foto bukti, hasil kerja) otomatis ikut ke pemberi tugas.', { id: ID, catatan: { type: 'string', description: 'Hasil singkat kalau disebut, contoh "sudah dikirim ke email".' }, lampiran_dari: FILE_DARI }, ['id']),
+  tool('selesaikan_tugas', 'Tandai satu atau beberapa tugas selesai sekaligus. Lampiran di pesan ini (foto bukti, hasil kerja) otomatis ikut ke pemberi tugas.', {
+    id: { type: 'array', items: { type: 'string' }, description: 'Nomor tugasnya, ditulis lengkap dengan bulannya, contoh ["des-02", "des-05"].' },
+    semua: { type: 'boolean', description: 'true kalau pengirim bilang semua tugasnya selesai tanpa menyebut nomor. Hanya kena tugas milik pengirim sendiri: yang ada di pesan yang dia balas, atau kalau tidak membalas apa-apa, yang tenggatnya sampai hari ini.' },
+    catatan: { type: 'string', description: 'Hasil singkat kalau disebut, contoh "sudah dikirim ke email". Berlaku untuk semua tugas di panggilan ini; kalau hasilnya beda-beda, panggil terpisah.' },
+    lampiran_dari: FILE_DARI,
+  }),
   tool('kendala_tugas', 'Catat kendala saat mengerjakan tugas. Pemberi tugas dikabari. Kalau intinya minta tenggat lain, pakai jawab_tenggat.', { id: ID, kendala: { type: 'string' }, lampiran_dari: FILE_DARI }, ['id', 'kendala']),
   tool('ubah_tugas', 'Ubah isi, tenggat, atau waktu pengingat. Tenggat yang diubah pemberi tugas ditanyakan lagi ke yang ditugasi. Orang yang ditugasi hanya boleh mengubah waktu pengingatnya ("ingatin lagi nanti jam 3").', {
     id: ID,
@@ -57,7 +62,7 @@ const TOOLS_TUGAS = [
     dengan_selesai: { type: 'boolean', description: 'true untuk ikut menampilkan yang selesai 7 hari terakhir.' },
   }),
   tool('balas_tugas', 'Teruskan pesan atau file soal sebuah tugas ke lawan bicaranya: dari pengerja ke pemberi tugas, atau sebaliknya. Lampiran di pesan ini otomatis ikut.', { id: ID, teks: { type: 'string', description: 'Isi pesan, dirapikan tanpa mengubah maksud. Boleh "" kalau cuma mengirim file.' }, lampiran_dari: FILE_DARI }, ['id', 'teks']),
-  tool('file_tugas', 'Kirim lagi file sebuah tugas ke pengirim ini ("mana foto T12 tadi?").', { id: ID }, ['id']),
+  tool('file_tugas', 'Kirim lagi file sebuah tugas ke pengirim ini ("mana foto des-02 tadi?").', { id: ID }, ['id']),
 ];
 
 /** File untuk tindakan ini: lampiran di pesan ini, ditambah file dari laporan milik pengirim kalau disebut. { files } atau { error }. */
@@ -90,7 +95,7 @@ function buatEksekutorTugas(ctx) {
   const timGrup = ctx.grup ? ctx.grup.tim : null;
 
   const ambil = (id, siapa = ['untuk', 'dari', 'operator']) => {
-    const t = T.getTugas(db, T.parseId(id));
+    const t = T.cariNomor(db, id);
     // tugas pribadi atau tugas tim lain tidak dibicarakan di grup
     const tampak = t && (!timGrup || timGrup.includes(t.tim));
     const terlibat = tampak && (t.untuk_nomor === saya || t.dari_nomor === saya || (operator && t.tim));
@@ -168,7 +173,7 @@ function buatEksekutorTugas(ctx) {
         T.catatFile(db, t.id, files);
         let kabar = `kuingatkan ${T.tampilWaktu(t.ingatkan_at)}`;
         if (!sendiri) kabar = (await tanyaTenggat(ctx, t, '📌 *Tugas baru*', null, files)) ? 'sudah kutanya, menunggu dia setuju' : 'GAGAL dihubungi lewat chat, coba hubungi langsung';
-        baris.push(`*${T.formatId(t.id)}* ${sendiri ? 'Kamu' : o.nama || o.nomor}: ${kabar}`);
+        baris.push(`*${T.formatId(t)}* ${sendiri ? 'Kamu' : o.nama || o.nomor}: ${kabar}`);
       }
       ctx.kabar.push(`📌 *${String(tugas).trim()}*\nTenggat: ${T.tampilWaktu(batas)}${files.length ? `\nLampiran: ${lapLib.ringkasFile(files)}` : ''}\n${baris.join('\n')}`);
       return { ok: true, pesan: 'Tercatat. Kabarnya sudah ditampilkan otomatis.' };
@@ -192,14 +197,27 @@ function buatEksekutorTugas(ctx) {
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
 
-    async selesaikan_tugas({ id, catatan, lampiran_dari }) {
-      const a = ambil(id);
-      if (a.error) return a;
-      if (!T.terbuka(a.t)) return { error: `${id} statusnya sudah ${a.t.status}.` };
+    async selesaikan_tugas({ id, semua, catatan, lampiran_dari }) {
+      const pilih = new Map();
+      const gagal = [];
+      if (semua) {
+        // "semua selesai" tidak pernah menandai tugas orang lain, siapa pun yang bilang
+        const acuan = ctx.rujukanTugas?.length ? ctx.rujukanTugas.map((t) => T.getTugas(db, t.id)) : T.daftarTugas(db, { untuk: saya, ...(timGrup ? { tim: timGrup } : {}), sampaiTanggal: T.sekarang().slice(0, 10) });
+        for (const t of acuan) if (t.untuk_nomor === saya && T.terbuka(t) && (!timGrup || timGrup.includes(t.tim))) pilih.set(t.id, sentuh(t));
+        if (!pilih.size) return { error: 'Tidak ada tugas milik pengirim ini yang masih terbuka di situ. Tanyakan nomor tugasnya.' };
+      } else {
+        for (const n of (Array.isArray(id) ? id : [id]).filter(Boolean)) {
+          const a = ambil(n);
+          if (a.error) gagal.push(a.error);
+          else if (!T.terbuka(a.t)) gagal.push(`${n} statusnya sudah ${a.t.status}.`);
+          else pilih.set(a.t.id, a.t);
+        }
+        if (!pilih.size) return { error: gagal.join(' ') || 'Tugas yang mana? Tanyakan nomornya.' };
+      }
       const f = ambilFile(ctx, lampiran_dari);
       if (f.error) return f;
-      ctx.kabar.push(await selesaikan(ctx, a.t, catatan, f.files));
-      return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
+      ctx.kabar.push(await selesaikan(ctx, [...pilih.values()], catatan, f.files));
+      return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.', ...(gagal.length ? { gagal, lanjut: 'Beri tahu pengirim nomor yang gagal ini.' } : {}) };
     },
 
     async kendala_tugas({ id, kendala, lampiran_dari }) {
@@ -211,8 +229,8 @@ function buatEksekutorTugas(ctx) {
       if (f.error) return f;
       const t = T.perbarui(db, a.t.id, { status: T.STATUS.KENDALA, kendala: String(kendala).trim() });
       const ke = lawan(t);
-      const sampai = await kabari(ke, t, `⚠️ *Kendala tugas* · ${T.formatId(t.id)}\n*${t.isi}*\n${T.namaDari(db, saya, pengirim.nama)}: ${t.kendala}\n\n_Balas pesan ini kalau mau menanggapi._`, f.files);
-      ctx.kabar.push(`⚠️ Kendala ${T.formatId(t.id)} dicatat.${ke ? (sampai ? ` ${T.namaDari(db, ke)} sudah kukabari.` : ` Tapi ${T.namaDari(db, ke)} gagal kukabari.`) : ''}`);
+      const sampai = await kabari(ke, t, `⚠️ *Kendala tugas* · ${T.formatId(t)}\n*${t.isi}*\n${T.namaDari(db, saya, pengirim.nama)}: ${t.kendala}\n\n_Balas pesan ini kalau mau menanggapi._`, f.files);
+      ctx.kabar.push(`⚠️ Kendala ${T.formatId(t)} dicatat.${ke ? (sampai ? ` ${T.namaDari(db, ke)} sudah kukabari.` : ` Tapi ${T.namaDari(db, ke)} gagal kukabari.`) : ''}`);
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
 
@@ -255,7 +273,7 @@ function buatEksekutorTugas(ctx) {
         const sampai = ubah.persetujuan ? await tanyaTenggat(ctx, t, judul, null, files) : await kabari(ke, t, T.kartuTugas(db, t, judul), files);
         info = !sampai ? `\nTapi ${T.namaDari(db, ke)} gagal kukabari.` : ubah.persetujuan ? `\n${T.namaDari(db, ke)} sudah kutanya, menunggu dia setuju.` : `\n${T.namaDari(db, ke)} sudah kukabari.`;
       }
-      ctx.kabar.push(`✏️ ${T.formatId(t.id)} diperbarui: *${t.isi}*${files.length ? `\nLampiran ditambah: ${lapLib.ringkasFile(files)}` : ''}${t.tenggat ? `\nTenggat: ${T.tampilWaktu(t.tenggat)}` : ''}${t.ingatkan_at && !t.diingatkan_at ? `\nDiingatkan: ${T.tampilWaktu(t.ingatkan_at)}` : ''}${info}`);
+      ctx.kabar.push(`✏️ ${T.formatId(t)} diperbarui: *${t.isi}*${files.length ? `\nLampiran ditambah: ${lapLib.ringkasFile(files)}` : ''}${t.tenggat ? `\nTenggat: ${T.tampilWaktu(t.tenggat)}` : ''}${t.ingatkan_at && !t.diingatkan_at ? `\nDiingatkan: ${T.tampilWaktu(t.ingatkan_at)}` : ''}${info}`);
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
 
@@ -264,8 +282,8 @@ function buatEksekutorTugas(ctx) {
       if (a.error) return a;
       if (!T.terbuka(a.t)) return { error: `${id} statusnya sudah ${a.t.status}.` };
       const t = T.perbarui(db, a.t.id, { status: T.STATUS.BATAL });
-      if (t.dikabari && t.untuk_nomor !== saya) await kabari(t.untuk_nomor, t, `🚫 *Tugas dibatalkan* · ${T.formatId(t.id)}\n${t.isi}`);
-      ctx.kabar.push(`🚫 ${T.formatId(t.id)} dibatalkan: ${t.isi}`);
+      if (t.dikabari && t.untuk_nomor !== saya) await kabari(t.untuk_nomor, t, `🚫 *Tugas dibatalkan* · ${T.formatId(t)}\n${t.isi}`);
+      ctx.kabar.push(`🚫 ${T.formatId(t)} dibatalkan: ${t.isi}`);
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
 
@@ -308,8 +326,8 @@ function buatEksekutorTugas(ctx) {
       if (!String(teks || '').trim() && !files.length) return { error: 'Pesannya kosong.' };
       const ke = lawan(a.t);
       if (!ke) return { error: 'Ini tugas untuk diri sendiri, tidak ada yang perlu dikabari.' };
-      const sampai = await kabari(ke, a.t, `💬 *${T.namaDari(db, saya, pengirim.nama)}* soal ${T.formatId(a.t.id)}\n${a.t.isi}\n\n${String(teks || '').trim()}`.trim(), files);
-      ctx.kabar.push(sampai ? `✅ ${files.length && !sampai.gagal.length ? `Pesan dan ${lapLib.ringkasFile(files)}` : 'Pesanmu'} soal ${T.formatId(a.t.id)} sudah kuteruskan ke ${T.namaDari(db, ke)}.` : `Gagal mengirim ke ${T.namaDari(db, ke)}, coba lagi sebentar lagi ya.`);
+      const sampai = await kabari(ke, a.t, `💬 *${T.namaDari(db, saya, pengirim.nama)}* soal ${T.formatId(a.t)}\n${a.t.isi}\n\n${String(teks || '').trim()}`.trim(), files);
+      ctx.kabar.push(sampai ? `✅ ${files.length && !sampai.gagal.length ? `Pesan dan ${lapLib.ringkasFile(files)}` : 'Pesanmu'} soal ${T.formatId(a.t)} sudah kuteruskan ke ${T.namaDari(db, ke)}.` : `Gagal mengirim ke ${T.namaDari(db, ke)}, coba lagi sebentar lagi ya.`);
       return { ok: !!sampai, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
   };
@@ -326,7 +344,7 @@ async function jawabTenggat(ctx, t, { setuju, usul = null, alasan = null, files 
   const { db, pengirim } = ctx;
   const { SETUJU, MENUNGGU, NEGO } = T.SEPAKAT;
   const saya = pengirim.nomor;
-  const id = T.formatId(t.id);
+  const id = T.formatId(t);
   const nama = T.namaDari(db, saya, pengirim.nama);
   const pesan = alasan ? `${nama}: ${alasan}` : null;
   const kepala = (judul) => `${judul} · ${id}\n*${t.isi}*`;
@@ -368,18 +386,29 @@ async function jawabTenggat(ctx, t, { setuju, usul = null, alasan = null, files 
   return { kabar: `🗓️ Tenggat ${id} ${usul ? 'jadi' : 'tetap'} ${T.tampilWaktu(tenggat)}.${sampai ? ` ${orang} kutanya lagi, menunggu dia setuju.` : ''}${akhir(sampai, orang)}` };
 }
 
-/** Tandai selesai dan kabari lawannya. Dipakai tool dan jalan pintas "selesai". Mengembalikan kabar untuk yang melapor. */
-async function selesaikan(ctx, t, catatan, files = []) {
+/**
+ * Tandai selesai (satu atau beberapa tugas) dan kabari lawannya, satu pesan per orang. Dipakai tool dan jalan pintas
+ * "selesai". Mengembalikan kabar untuk yang melapor.
+ */
+async function selesaikan(ctx, daftar, catatan, files = []) {
   const { db, pengirim } = ctx;
   const saya = pengirim.nomor;
-  const baru = T.perbarui(db, t.id, { status: T.STATUS.SELESAI, selesai_at: T.sekarang(), catatan: String(catatan || '').trim() || null });
-  const ke = t.untuk_nomor === saya ? t.dari_nomor : t.untuk_nomor;
-  let info = '';
-  if (ke !== saya) {
-    const sampai = await kirim(ctx, ke, `✅ *Tugas selesai* · ${T.formatId(t.id)}\n*${t.isi}*\nDitandai oleh ${T.namaDari(db, saya, pengirim.nama)}${baru.catatan ? `: ${baru.catatan}` : ''}`, [t.id], { files });
-    info = sampai ? ` ${T.namaDari(db, ke)} sudah kukabari.` : ` Tapi ${T.namaDari(db, ke)} gagal kukabari.`;
+  const hasil = String(catatan || '').trim() || null;
+  const butir = (rows) => rows.map((t) => `• *${T.formatId(t)}* ${t.isi}`).join('\n');
+  const perLawan = new Map();
+  for (const t of daftar) {
+    T.perbarui(db, t.id, { status: T.STATUS.SELESAI, selesai_at: T.sekarang(), catatan: hasil });
+    const ke = t.untuk_nomor === saya ? t.dari_nomor : t.untuk_nomor;
+    if (ke !== saya) perLawan.set(ke, [...(perLawan.get(ke) || []), t]);
   }
-  return `✅ ${T.formatId(t.id)} selesai: ${t.isi}.${info}`;
+  let info = '';
+  for (const [ke, rows] of perLawan) {
+    const judul = rows.length === 1 ? `✅ *Tugas selesai* · ${T.formatId(rows[0])}\n*${rows[0].isi}*` : `✅ *${rows.length} tugas selesai*\n${butir(rows)}`;
+    const sampai = await kirim(ctx, ke, `${judul}\nDitandai oleh ${T.namaDari(db, saya, pengirim.nama)}${hasil ? `: ${hasil}` : ''}`, rows.map((t) => t.id), { files });
+    info += sampai ? ` ${T.namaDari(db, ke)} sudah kukabari.` : ` Tapi ${T.namaDari(db, ke)} gagal kukabari.`;
+  }
+  if (daftar.length === 1) return `✅ ${T.formatId(daftar[0])} selesai: ${daftar[0].isi}.${info}`;
+  return `✅ *${daftar.length} tugas selesai*\n${butir(daftar)}${info ? `\n${info.trim()}` : ''}`;
 }
 
 module.exports = { FILE_DARI, ambilFile, kirim, TOOLS_TUGAS, buatEksekutorTugas, selesaikan, jawabTenggat };

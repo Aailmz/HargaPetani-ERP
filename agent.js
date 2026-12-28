@@ -683,6 +683,20 @@ async function loopTool(messages, ctx, tools, maksIterasi, eksekutor = EKSEKUTOR
   return { jawabanFinal, error, kartu };
 }
 
+/** Satu panggilan yang jawabannya wajib lewat satu tool (mengisi formulir). Mengembalikan isiannya, atau melempar error. */
+async function isiFormulir(messages, tool) {
+  const c = await client.chat.completions.create({
+    model: MODEL,
+    messages: teksUtuh(messages),
+    tools: [tool],
+    tool_choice: { type: 'function', function: { name: tool.function.name } },
+    temperature: 0,
+  });
+  const isian = c.choices[0].message.tool_calls?.[0]?.function.arguments;
+  if (!isian) throw new Error('model tidak mengisi formulirnya');
+  return JSON.parse(isian);
+}
+
 // ========== LOOP AGENT ==========
 
 /**
@@ -889,6 +903,7 @@ module.exports = {
   jalankanOtomatis,
   jalankanDiskusi,
   loopTool,
+  isiFormulir,
   renderKonten,
   // dipakai test: ganti klien AI dengan tiruan
   _setClient(c) {

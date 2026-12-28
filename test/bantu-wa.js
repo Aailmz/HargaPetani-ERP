@@ -8,7 +8,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'komunikasi-'));
 const G = { PO: '1@g.us', PRODUKSI: '2@g.us', DELIVERY: '3@g.us', KEUANGAN: '4@g.us', CANVASSING: '5@g.us', GROWTH: '6@g.us', ADMIN: '9@g.us' };
 Object.assign(process.env, {
   DUMP_DATA_DIR: DIR, MODE_BOT: 'komunikasi', JEDA_CHAT_DETIK: '0.03', JEDA_KIRIM_MS: '0', JAM_TUGAS_PAGI: '', JAM_TUGAS_SORE: '', RINGKASAN_OPERATOR: '',
-  OWNER_JID: '6280000000000@s.whatsapp.net', ERP_USERS: '', DUMP_SHEETS: 'off', GOOGLE_SERVICE_ACCOUNT_PATH: '', GOOGLE_SPREADSHEET_ID: '',
+  OWNER_JID: '6280000000000@s.whatsapp.net', ERP_USERS: '', DUMP_SHEETS: 'off', SHEET_DATA_ID: '', GOOGLE_SERVICE_ACCOUNT_PATH: '', GOOGLE_SPREADSHEET_ID: '',
   AI_API_KEY: 'x', AI_BASE_URL: 'http://127.0.0.1:9', AI_MODEL: 'x', AI_AUDIO_MODEL: '', GRUP_UJI: '', MAX_DUMP_PER_JAM: '1000',
   GRUP_PO: G.PO, GRUP_PRODUKSI: G.PRODUKSI, GRUP_DELIVERY: G.DELIVERY, GRUP_KEUANGAN: G.KEUANGAN, GRUP_CANVASSING: G.CANVASSING, GRUP_GROWTH: G.GROWTH,
 });
@@ -99,7 +99,7 @@ const chat = async (p, ...langkah) => {
 const ke = (x) => S.kiriman.filter((k) => k.ke === (x.includes('@') ? x : jid(x)));
 const teksKe = (x) => ke(x).map((k) => k.isi.text || k.isi.caption || '').join('\n~~\n');
 function siapkan() {
-  for (const t of ['jadwal_tetap', 'jadwal_khusus', 'siaran_pesan', 'siaran', 'tugas_file', 'tugas_pesan', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['catat_sheets', 'jadwal_tetap', 'jadwal_khusus', 'siaran_pesan', 'siaran', 'tugas_file', 'tugas_pesan', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
   aturPengguna(db, { nomor: FIKRI, nama: 'Fikri', tambah_peran: ['SALES'] });
   aturPengguna(db, { nomor: SUGENG, nama: 'Sugeng', tambah_peran: ['PRODUKSI'] });
   aturPengguna(db, { nomor: ADMIN, nama: 'Megan', tambah_peran: ['OPERATOR'] });

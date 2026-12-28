@@ -140,3 +140,12 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - Nomor tugas = kolom `periode` (bulan dibuat, WIB) dan `nomor`, ditampilkan `des-02` oleh `formatId(tugas)` dan dibaca `cariNomor`. `id` tetap kunci di database. Tugas lama diberi nomor otomatis saat bot start; nomor T lamanya di `nomor_lama`.
 - `cariNomor` menolak angka tanpa bulan, supaya tidak salah menandai tugas bulan lain.
 - `selesaikan_tugas` menerima beberapa nomor sekaligus, atau `semua` yang hanya kena tugas milik pengirim. Pemberi tugas dapat satu pesan untuk semuanya.
+
+## Mode Komunikasi: catat otomatis ke Google Sheets (2026-12-28)
+
+- `catat-sheets.js` (putaran tiap menit, penyusunan baris), `lembar.js` (baca sheet, ubah di memori, tulis satu batch), `urai.js` (laporan jadi baris tabel lewat satu panggilan AI, lalu diperiksa). Nyala kalau `SHEET_DATA_ID` terisi.
+- Tabel `catat_sheets`: `penanda` = versi laporan yang sudah tertulis, `urai_json` = hasil AI supaya tidak dipanggil ulang saat Sheets gagal.
+- Nyala pertama membandingkan judul laporan di Log Sumber dengan database. Kalau kurang dari 80% cocok, pencatatan dimatikan supaya bot lokal tidak menulis ke sheet produksi. Laporan sampai `EKSPOR_AWAL` dianggap sudah tertulis karena diekspor manual.
+- Rumus yang ditulis memakai titik koma karena format bahasa sheet-nya Indonesia.
+- Error AI karena layanan atau kuota menunda semua pencatatan. Error isi satu laporan cuma menunda laporan itu, dan setelah 5 kali isinya ditulis apa adanya di Catatan Lain.
+- PO yang baru masuk setelah kirimannya dicocokkan ulang (kiriman 14 hari terakhir), hanya kolom PO terkait dan Qty di PO yang ditulis.

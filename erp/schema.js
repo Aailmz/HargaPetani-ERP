@@ -529,6 +529,17 @@ CREATE TABLE IF NOT EXISTS jadwal_khusus (
   PRIMARY KEY (tanggal, kunci)
 );
 
+-- Yang sudah tercatat di Google Sheets (lihat komunikasi/catat-sheets.js). kunci: LAP-0012, TUGAS, atau TANGGAL.
+CREATE TABLE IF NOT EXISTS catat_sheets (
+  kunci TEXT PRIMARY KEY,
+  penanda TEXT, -- versi yang sudah tertulis; NULL = perlu ditulis (lagi)
+  urai_penanda TEXT, -- versi laporan yang diurai di urai_json, supaya model tidak dipanggil ulang
+  urai_json TEXT,
+  cek_json TEXT, -- hal yang ditulis bot di tab Perlu Dicek
+  gagal INTEGER NOT NULL DEFAULT 0,
+  coba_lagi_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

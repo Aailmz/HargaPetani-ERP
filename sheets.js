@@ -239,6 +239,7 @@ async function sisipBaris(namaTab, startRow1Based, jumlah = 1) {
 }
 
 module.exports = {
+  getSheets,
   appendRow,
   updateRow,
   updateCell,

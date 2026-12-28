@@ -71,6 +71,18 @@ Lewat chat pribadi, langsung berlaku tanpa restart. Setelah tiap perubahan bot m
 
 Datanya di tabel `jadwal_tetap` dan `jadwal_khusus`, mengalahkan nilai di `.env`.
 
+### Catat otomatis ke Google Sheets
+
+Isi `SHEET_DATA_ID` dengan ID (atau link) sheet data bot, dan share sheet-nya sebagai Editor ke `client_email` di file `GOOGLE_SERVICE_ACCOUNT_PATH`. **Isi di satu bot saja** (yang di VPS). Kosong = mati.
+
+- **Yang dicatat:** laporan yang sudah terkirim lewat chat pribadi bot, dan semua tugas kecuali pengingat untuk diri sendiri. Dicek tiap menit. Pesan yang diketik langsung di grup tidak ikut.
+- **Laporan:** AI menyalin isinya ke tab PO, Pengiriman, Pembayaran, Produksi & Stok, Rusak & RB, atau Catatan Lain. Angka, nomor, dan tanggal yang tidak ada di laporannya dikosongkan dan ditulis di Perlu Dicek. Semua laporan punya satu baris di Log Sumber.
+- **Koreksi dan tarik:** baris lamanya diganti atau dihapus. Isian orang di baris itu ikut tertimpa kalau laporannya dikoreksi lewat bot.
+- **PO dan kiriman** ditautkan otomatis kalau pasangannya pasti satu. Kalau ragu, masuk Perlu Dicek.
+- **Dobel:** nomor PO atau surat jalan yang sama untuk toko yang sama tidak ditulis dua kali.
+- **Boleh diubah orang:** isi sel, urutan, filter, dan Status di Perlu Dicek. **Jangan diubah:** nama tab, judul kolom, dan kolom Sumber. Kalau berubah, bot berhenti mencatat dan alasannya tertulis di log.
+- **Kalau Sheets atau AI bermasalah,** laporan ke grup tetap jalan. Pencatatannya menyusul sendiri.
+
 ---
 
 # Mode ERP dan dump (`MODE_BOT=erp`)

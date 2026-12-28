@@ -3,9 +3,10 @@
 const lapLib = require('./laporan');
 const { bandingkanAngka } = require('./angka');
 const { JENIS, BELUM_JELAS, jenisBolehDilihat, labelTujuan } = require('./konfig');
-const { TOOLS_TUGAS, buatEksekutorTugas } = require('./tugas-tools');
+const { TOOLS_TUGAS, FILE_DARI, ambilFile, buatEksekutorTugas } = require('./tugas-tools');
 const { TOOLS_SIARAN, TOOLS_BALAS_SIARAN, buatEksekutorSiaran } = require('./siaran-tools');
 const { TOOLS_JADWAL, buatEksekutorJadwal } = require('./jadwal-tools');
+const { TANDA_TERUSAN } = require('./pengirim');
 const { TOOLS_ERP, buatEksekutorErp } = require('../erp/tools');
 const { punyaPeran } = require('../erp/pengguna');
 const { parseTanggalIndo, hariIniWIB, geserHari } = require('../utils');
@@ -50,8 +51,14 @@ const TOOLS_LAPORAN = [
   tool('tarik_laporan', 'Hapus laporan yang SUDAH terkirim dari grup, misalnya salah kirim. Untuk isi yang salah, lebih baik ubah_laporan.', { id: ID }, ['id']),
   tool(
     'balas_laporan',
-    'Kirim balasan untuk laporan yang sudah terkirim. Dari pengirim laporan: masuk ke grupnya. Dari orang lain (misalnya operator): masuk ke chat pribadi pengirim laporan. Langsung terkirim tanpa pratinjau.',
-    { id: ID, teks: { type: 'string', description: 'Isi balasan, dirapikan tanpa mengubah maksud.' }, dengan_lampiran: { type: 'boolean', description: 'true kalau lampiran di pesan ini ikut dikirim.' } },
+    'Kirim balasan untuk laporan yang sudah terkirim. Dari pengirim laporan: masuk ke grupnya. Dari orang lain (misalnya operator): masuk ke chat pribadi pengirim laporan. Langsung terkirim tanpa pratinjau, jadi hanya untuk pesan yang membalas (reply) pesan tentang laporan itu, atau setelah pengirim ditanya dan menjawab bahwa ini memang balasan.',
+    {
+      id: ID,
+      teks: { type: 'string', description: 'Isi balasan, dirapikan tanpa mengubah maksud.' },
+      dengan_lampiran: { type: 'boolean', description: 'true kalau lampiran di pesan ini ikut dikirim.' },
+      lampiran_dari: { ...FILE_DARI, description: 'Isi kalau filenya dikirim di pesan SEBELUMNYA (sebelum kamu bertanya) dan sekarang ada di draf laporan, contoh "LAP-0003".' },
+      sudah_ditanya: { type: 'boolean', description: 'true HANYA kalau kamu sudah bertanya ini balasan atau bukan, dan pengirim sudah menjawab bahwa ini balasan.' },
+    },
     ['id', 'teks'],
   ),
   tool('daftar_laporan', 'Cari laporan yang sudah terkirim, terbaru dulu ("PO hari ini apa aja?", "laporan saya minggu ini").', {
@@ -71,6 +78,12 @@ function toolsUntuk(ctx) {
   // tugas di grup hanya untuk grup tim, dan hanya untuk orang yang terdaftar
   if (ctx.grup) return ctx.grup.tim.length && ctx.peran.length ? [...TOOLS_GRUP, ...TOOLS_TUGAS] : TOOLS_GRUP;
   return [...TOOLS_LAPORAN, ...TOOLS_TUGAS, ...(punyaPeran(ctx.peran, 'OPERATOR') ? TOOLS_OPERATOR : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
+}
+
+/** Pesan terakhir bot ke orang ini adalah pertanyaan "ini balasan, laporan, atau tugas?", bukan terusan dari orang lain. */
+function baruDitanyaBalasan(ctx) {
+  const akhir = ctx.riwayat.at(-1);
+  return akhir?.role === 'assistant' && !akhir.content.startsWith(TANDA_TERUSAN) && /\bbalas/i.test(akhir.content) && akhir.content.includes('?');
 }
 
 /** Peringatan untuk pratinjau: angka di hasil rapi yang tidak ada di pesan pengirim. */
@@ -180,13 +193,19 @@ function buatEksekutor(ctx) {
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },
 
-    async balas_laporan({ id, teks, dengan_lampiran }) {
+    async balas_laporan({ id, teks, dengan_lampiran, lampiran_dari, sudah_ditanya }) {
       const a = ambil(id);
       if (a.error) return a;
       if (!String(teks || '').trim()) return { error: 'Isi balasannya kosong.' };
-      const files = dengan_lampiran ? ctx.konten.lampiran.filter((l) => l.path && !l.dipakai) : [];
+      // tanpa reply, model cuma menebak ini untuk siapa, padahal balasan langsung terbaca satu grup
+      if (ctx.rujukan?.id !== a.lap.id && !(sudah_ditanya && baruDitanyaBalasan(ctx))) {
+        return { error: `Belum dikirim: pesan ini tidak membalas (reply) pesan tentang ${lapLib.formatId(a.lap.id)}, jadi belum pasti ini balasan. Kalau isinya kerjaan yang belum selesai, itu tugas (lihat aturan tugas). Selain itu tanya dulu dalam satu kalimat, sebut isinya: mau dikirim sebagai balasan ke ${a.lap.pengirim_nomor === pengirim.nomor ? labelTujuan(a.lap.jenis) : lapLib.namaPengirim(db, a.lap)}, dijadikan laporan baru, atau dicatat sebagai tugas?` };
+      }
+      const { files, error } = dengan_lampiran || lampiran_dari ? ambilFile(ctx, lampiran_dari) : { files: [] };
+      if (error) return { error };
       const r = await wa.balas({ lap: a.lap, dariNomor: pengirim.nomor, teks: String(teks).trim(), files, pesanPribadi: ctx.rujukanPesan });
       if (!r.ok) return r;
+      for (const f of files) f.ikut = true; // supaya tidak ditawarkan lagi sebagai laporan
       ctx.kabar.push(`✅ Balasanmu untuk ${lapLib.formatId(a.lap.id)} sudah dikirim ke ${r.tujuan}.`);
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
     },

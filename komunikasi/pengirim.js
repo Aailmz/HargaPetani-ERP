@@ -24,6 +24,9 @@ function muatanFile(f, caption) {
   return { document: isi, fileName: f.nama_asli || f.namaAsli || path.basename(f.path), mimetype: mimetype || 'application/octet-stream', caption };
 }
 
+/** Awalan di riwayat untuk pesan orang lain yang diteruskan bot, supaya beda dengan ucapan bot sendiri. */
+const TANDA_TERUSAN = '[Kuteruskan ke pengirim ini]';
+
 function buatPengirim({ db, getSock, riwayat }) {
   /** Pesan bot terakhir ke tiap nomor, supaya "ok" tidak dianggap menyetujui draf yang sudah tertimpa pesan lain. */
   const terakhir = new Map();
@@ -31,7 +34,7 @@ function buatPengirim({ db, getSock, riwayat }) {
   /** Pesan yang masuk ke chat pribadi seseorang bukan sebagai jawaban agent: ingat supaya agent paham kalau orang itu menanggapinya. */
   function masukKe(nomor, ringkas) {
     terakhir.set(normalNomor(nomor), null);
-    riwayat?.simpan(`lap:${normalNomor(nomor)}`, 'assistant', `[Kuteruskan ke pengirim ini] ${ringkas}`);
+    riwayat?.simpan(`lap:${normalNomor(nomor)}`, 'assistant', `${TANDA_TERUSAN} ${ringkas}`);
   }
 
   async function kirimPribadi(nomor, muatan, { catat, jid } = {}) {
@@ -267,4 +270,4 @@ function buatPengirim({ db, getSock, riwayat }) {
   return { terakhir, kirimTugas, kirimSiaran, tarikSiaran, anggotaGrup, kirimDaftarTugas, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
 }
 
-module.exports = { buatPengirim };
+module.exports = { buatPengirim, TANDA_TERUSAN };

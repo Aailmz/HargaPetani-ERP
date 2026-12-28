@@ -166,6 +166,49 @@ describe('Tanya stok dan balasan dua arah', () => {
     assert.match(S.permintaan.at(-2).messages.at(-1).content, /ada 200 botol/);
   });
 
+  it('pesan tanpa reply tidak langsung masuk grup: ditanya dulu, baru terkirim setelah pengirim bilang itu balasan', async () => {
+    await buatPo();
+    await chat({ dari: FIKRI, teks: 'ok' });
+    await chat({ dari: SUGENG, teks: 'kirim jam berapa? balas ya', grup: G.PO, balas: kutip(ke(G.PO)[0]) });
+    const diGrup = () => ke(G.PO).filter((k) => !k.isi.react).length;
+    const awal = diGrup();
+    const balas = (tambahan) => [['balas_laporan', { id: lapLib.formatId(lapTerakhir().id), teks: 'Jam 9.', ...tambahan }]];
+
+    // mengaku sudah bertanya pun ditolak: yang terakhir di riwayat pertanyaan Sugeng, bukan pertanyaan bot
+    await chat({ dari: FIKRI, teks: 'jam 9' }, balas(), balas({ sudah_ditanya: true }), 'Jam 9 ini mau dikirim sebagai balasan ke grup PO, laporan baru, atau tugas?');
+    assert.match(S.permintaan.at(-2).messages.at(-1).content, /tidak membalas \(reply\)/);
+    assert.match(S.permintaan.at(-1).messages.at(-1).content, /tidak membalas \(reply\)/);
+    assert.equal(diGrup(), awal);
+    assert.match(ke(FIKRI).at(-1).isi.text, /balasan ke grup PO/);
+
+    await chat({ dari: FIKRI, teks: 'balasan' }, balas({ sudah_ditanya: true }), '[SELESAI]');
+    assert.equal(diGrup(), awal + 1);
+    assert.match(ke(G.PO).at(-1).isi.text, /\*Fikri\*[\s\S]*Jam 9\./);
+  });
+
+  it('foto yang dikirim sebelum ditanya tetap ikut balasan, dan tidak ditawarkan lagi sebagai laporan', async () => {
+    await buatPo();
+    await chat({ dari: FIKRI, teks: 'ok' });
+    const id = lapLib.formatId(lapTerakhir().id);
+    const foto = () => ({ imageMessage: { mimetype: 'image/jpeg', fileLength: 8, caption: 'ini fotonya' } });
+    await chat({ dari: FIKRI, isi: foto }, [['balas_laporan', { id, teks: 'Ini fotonya.', dengan_lampiran: true }]], 'Foto ini mau dikirim sebagai balasan, laporan baru, atau tugas?');
+    const draf = lapLib.drafTerbuka(db, FIKRI);
+    assert.equal(draf.length, 1, 'fotonya disimpan dulu');
+    await chat({ dari: FIKRI, teks: 'balasan' }, [['balas_laporan', { id, teks: 'Ini fotonya.', lampiran_dari: lapLib.formatId(draf[0].id), sudah_ditanya: true }]], '[SELESAI]');
+    assert.ok(ke(G.PO).at(-1).isi.image);
+    assert.equal(lapLib.drafTerbuka(db, FIKRI).length, 0);
+
+    // reply berisi foto: langsung terkirim, tidak muncul sebagai draf
+    const kabar = ke(FIKRI).at(-1);
+    await chat({ dari: SUGENG, teks: 'kurang jelas', grup: G.PO, balas: kutip(ke(G.PO)[0]) });
+    const jumlah = ke(G.PO).length;
+    await chat({ dari: FIKRI, isi: (ci) => ({ imageMessage: { mimetype: 'image/jpeg', fileLength: 8, caption: 'nih', contextInfo: { ...ci, ...kutip(ke(FIKRI).at(-1)) } } }) }, [['balas_laporan', { id, teks: 'Nih.', dengan_lampiran: true }]], '[SELESAI]');
+    assert.notEqual(ke(FIKRI).at(-1), kabar);
+    assert.ok(ke(G.PO).length > jumlah);
+    assert.ok(ke(G.PO).at(-1).isi.image);
+    assert.equal(lapLib.drafTerbuka(db, FIKRI).length, 0);
+  });
+
   it('balasan berupa file ikut diteruskan; obrolan lain di grup diabaikan', async () => {
     await buatPo();
     await chat({ dari: FIKRI, teks: 'ok' });

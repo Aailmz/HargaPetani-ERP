@@ -162,3 +162,10 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - Kolom Foto ditulis ulang kalau daftar tautan, laporan yang tercatat, atau `SHEET_DATA_ID` berubah (sidiknya di `catat_sheets`, kunci `FOTO`).
 - `SHEET_DATA_ID` boleh diganti ke salinan sheet: saat bot nyala, `susulkan` menulis laporan dan tugas yang belum ada di sheet baru, dari `urai_json` yang tersimpan.
 - Baris baru meniru format baris pertama lewat `updateCells` (dibaca `api.format`), bukan `copyPaste`: Google menolak copyPaste kalau ada baris yang tersembunyi oleh filter, dan tim memang memakai filter.
+
+## Mode Komunikasi: tugas pending dan balasan tanpa reply (2026-12-28)
+
+- `balas_laporan` hanya langsung terkirim kalau pesannya me-reply pesan tentang laporan itu. Selain itu ditolak kode sampai bot bertanya dulu (`sudah_ditanya`, dicek ke pesan terakhir di riwayat oleh `baruDitanyaBalasan`), karena balasan tidak punya pratinjau dan langsung terbaca satu grup.
+- File yang dikirim sebelum bot bertanya tetap bisa ikut balasan lewat `lampiran_dari`. File balasan ditandai `ikut`, jadi tidak lagi ditawarkan sebagai laporan kosong.
+- Kalimat seperti "tugas pending ..." atau "tugas Rani: ..." dicatat sebagai tugas (tenggat ditanyakan dulu). Bagian "pending" di dalam laporan kerja tetap ikut laporannya.
+- Diuji dengan AI sungguhan untuk 6 percakapan, termasuk balasan dengan reply, koreksi laporan, dan laporan sore biasa.

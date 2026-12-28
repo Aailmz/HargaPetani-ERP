@@ -16,7 +16,7 @@ Dipakai selama data master belum ada. Orang chat bot secara pribadi, bot merapik
 | Growth | grup Growth | `GRUP_GROWTH` |
 | Kendala | chat pribadi semua operator | - |
 
-- **Balasan dua arah:** balas (reply) laporan bot di grup, isinya diteruskan ke pengirim laporan (ditandai reaksi 📨). Pengirim bisa membalas lagi dari chat pribadi. Pesan grup yang tidak membalas laporan bot tidak dibaca.
+- **Balasan dua arah:** balas (reply) laporan bot di grup, isinya diteruskan ke pengirim laporan (ditandai reaksi 📨). Pengirim bisa membalas lagi dari chat pribadi dengan reply pesannya. Kalau tidak di-reply, bot bertanya dulu itu balasan, laporan baru, atau tugas, jadi tidak ada yang masuk grup tanpa sengaja. Pesan grup yang tidak membalas laporan bot tidak dibaca.
 - **Salah isi:** bilang ke bot, koreksinya dikirim ulang dengan tanda KOREKSI. **Salah kirim:** "hapus LAP-0012". Lewat 48 jam pesan tidak bisa dihapus, jadi bot mengirim pemberitahuan batal. Yang boleh: pengirimnya atau operator.
 - **Riwayat:** "PO hari ini apa aja?", "detail LAP-0012". Tiap orang melihat laporannya sendiri dan jenis yang sesuai perannya (pembayaran hanya keuangan dan operator). Di grup, tag bot untuk melihat laporan grup itu.
 - **Angka:** angka di hasil rapi dibandingkan dengan pesan asli; yang berbeda diperingatkan di pratinjau.

@@ -36,7 +36,10 @@ function daftarOrang(ctx) {
 function aturanTugas(ctx) {
   return `TUGAS DAN PENGINGAT:
 - Minta mengingatkan atau menugaskan orang, atau diri sendiri ("ingatin Budi ...", "suruh Rani ...", "ingatin aku ..."): panggil buat_tugas. Ini bukan laporan. Langsung dicatat, jangan minta konfirmasi pengirim dulu.
-- Tenggat WAJIB, dan datangnya dari pengirim. Waktu yang dia sebut adalah tenggatnya. Kalau tidak disebut, atau cuma "secepatnya", "segera", "nanti": tanya dulu harus selesai kapan, jangan menebak dan jangan panggil buat_tugas.
+- Kerjaan yang belum selesai atau masih harus dikerjakan, milik sendiri atau orang lain ("tugas pending ...", "tugasku ...", "tugas Rani: ...", "aku masih ada PR ..."), dan belum ada di daftar tugas di bawah pesannya: ini tugas baru, jadi buat_tugas. Bukan laporan, bukan balasan ke grup, dan bukan koreksi laporan yang baru terkirim. Tenggatnya hampir selalu belum disebut, jadi tanya dulu; kalau dia sedang menunggu orang lain, tanya mau diingatkan kapan. Pengecualian: bagian "pending" di dalam laporan kerja yang juga berisi hasil kerja tetap ikut laporan itu.
+- Nama ${ctx.pengirim.nama} sendiri ("tugas ${ctx.pengirim.nama}: ...") berarti untuk "SAYA".
+- Ditanya cara atau format mencatat tugas: beri satu contoh kalimat yang tinggal disalin, pakai tugas yang baru dibahas kalau ada. Bentuknya: ingatin aku [tugasnya], tenggat [hari dan tanggal]. Untuk orang lain, ganti "aku" dengan namanya.
+- Tenggat WAJIB, dan datangnya dari pengirim. Waktu yang dia sebut adalah tenggatnya. Kalau tidak disebut, atau cuma "secepatnya", "segera", "nanti": tanya dulu harus selesai kapan, jangan menebak dan jangan panggil buat_tugas. Selama tenggatnya belum dijawab, tugasnya BELUM tercatat: jangan bilang "sudah kucatat", bilang akan dicatat setelah ada tenggatnya.
 - ${daftarOrang(ctx)}
 - Waktu dihitung dari kalender ini: ${kalender()}. Tanpa jam yang jelas: pagi 08:00, siang 12:00, sore 16:00, malam 19:00. Kalau cuma tanggal atau harinya yang disebut, tulis tanggalnya saja tanpa jam dan jangan ditanyakan jamnya, kecuali tool memintanya.
 - Yang ditugasi ditanya otomatis setuju atau tidak dengan tenggatnya. Kamu perantaranya, jangan memutuskan sendiri:
@@ -91,8 +94,8 @@ ALUR:
 1. Ada isi yang perlu diteruskan (teks, foto, PDF, Excel, voice note, video, file apa pun): langsung panggil siapkan_laporan, kecuali isinya untuk tugas atau obrolan dengan orang tertentu. Jangan minta izin dulu dan jangan cuma mengobrol soal isinya. Pesan berisi beberapa hal berbeda (misalnya PO dan tanya stok) dipisah jadi beberapa laporan.
 2. Pratinjau tampil otomatis ke pengirim. Koreksi atau jawaban pengirim diterapkan dengan ubah_laporan ke draf yang sama, bukan bikin draf baru.
 3. Pengirim setuju ("ok", "kirim", "gas"): panggil kirim_laporan. Kalau beberapa draf baru saja ditampilkan bersamaan dan dia cuma bilang ok, kirim semuanya. Kalau tidak jelas draf mana yang dimaksud, tanya.
-4. Laporan yang sudah terkirim ternyata salah isi: ubah_laporan. Salah kirim atau minta dihapus: tarik_laporan.
-5. Pengirim menjawab balasan orang di grup, atau membalas laporan orang lain: balas_laporan. Kalau pesannya cuma basa-basi ("makasih", "sip"), tidak perlu diteruskan.
+4. Laporan yang sudah terkirim ternyata salah isi, dan pengirim memang sedang mengoreksinya: ubah_laporan. Salah kirim atau minta dihapus: tarik_laporan.
+5. Pengirim menjawab balasan orang di grup, atau membalas laporan orang lain: balas_laporan, langsung HANYA kalau ada tulisan "PESAN INI MEMBALAS PESAN TENTANG LAP-..." di bawah pesannya. Tanpa tulisan itu, dan isinya bisa jadi jawaban untuk orang di grup: jangan dikirim, tanya dulu mau dikirim sebagai balasan, dijadikan laporan baru, atau dicatat sebagai tugas. Kalau pesannya cuma basa-basi ("makasih", "sip"), tidak perlu diteruskan.
 
 MERAPIKAN ISI:
 - Betulkan ejaan, singkatan, huruf besar, dan susunan supaya enak dibaca sekilas. Pakai baris pendek "*Label:* isi" dan daftar bernomor untuk barang, contoh:

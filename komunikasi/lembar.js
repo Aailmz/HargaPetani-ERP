@@ -37,6 +37,8 @@ function sel(v) {
   return { userEnteredValue: typeof v === 'number' ? { numberValue: v } : { stringValue: String(v) } };
 }
 
+const huruf = (n) => String.fromCharCode(64 + n);
+
 function buatApi(id) {
   const s = () => getSheets().spreadsheets;
   return {
@@ -48,14 +50,20 @@ function buatApi(id) {
       const r = await s().values.batchGet({ spreadsheetId: id, ranges, valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' }, BATAS_WAKTU);
       return r.data.valueRanges.map((v) => v.values || []);
     },
+    /** Format dan pilihan sel di baris data pertama tiap tab, untuk ditiru baris baru. */
+    async format(nama) {
+      const r = await s().get({ spreadsheetId: id, ranges: nama.map((n) => `'${n}'!A2:${huruf(KOLOM[n].length)}2`), fields: 'sheets(properties.title,data.rowData.values(userEnteredFormat,dataValidation))' }, BATAS_WAKTU);
+      return new Map(r.data.sheets.map((x) => [x.properties.title, x.data?.[0]?.rowData?.[0]?.values || []]));
+    },
     ubah: (requests) => s().batchUpdate({ spreadsheetId: id, requestBody: { requests } }, BATAS_WAKTU),
   };
 }
 
 class Lembar {
-  constructor(meta, tab) {
+  constructor(meta, tab, format) {
     this.meta = meta;
     this.tab = tab;
+    this.format = format;
     this.requests = [];
     this.hapusan = [];
   }
@@ -65,14 +73,13 @@ class Lembar {
     const nama = Object.keys(KOLOM);
     const hilang = [...nama, RINGKASAN].filter((n) => !meta.has(n));
     if (hilang.length) throw new Error(`Tab ${hilang.join(', ')} tidak ada di sheet. Kembalikan nama tabnya.`);
-    const huruf = (n) => String.fromCharCode(64 + n);
-    const isi = await api.baca([...nama.map((n) => `'${n}'!A:${huruf(KOLOM[n].length + (TAB_FOTO.includes(n) ? 1 : 0))}`), `'${RINGKASAN}'!A1:B3`]);
+    const [format, isi] = await Promise.all([api.format(nama), api.baca([...nama.map((n) => `'${n}'!A:${huruf(KOLOM[n].length + (TAB_FOTO.includes(n) ? 1 : 0))}`), `'${RINGKASAN}'!A1:B3`])]);
     const tab = new Map([...nama, RINGKASAN].map((n, i) => [n, isi[i].map((b) => [...b])]));
     for (const n of nama) {
       const beda = KOLOM[n].findIndex((k, i) => String(tab.get(n)[0]?.[i] ?? '').trim() !== k);
       if (beda >= 0) throw new Error(`Judul kolom ${huruf(beda + 1)} di tab ${n} seharusnya "${KOLOM[n][beda]}". Kembalikan dulu supaya datanya tidak salah kolom.`);
     }
-    return new Lembar(meta, tab);
+    return new Lembar(meta, tab, format);
   }
 
   /** Nomor baris (dari 0, header = 0) yang cocok. */
@@ -84,12 +91,12 @@ class Lembar {
     return this.tab.get(tab)[i]?.[kolom] ?? '';
   }
 
-  /** Tulis mulai kolom tertentu di satu baris. */
-  tulis(tab, i, nilai, kolom = 0) {
+  /** Tulis mulai kolom tertentu di satu baris. format: ikut menulis format dan pilihan selnya. */
+  tulis(tab, i, nilai, kolom = 0, format = null) {
     const baris = this.tab.get(tab);
     baris[i] = baris[i] || [];
     nilai.forEach((v, k) => { baris[i][kolom + k] = nilaiSel(v); });
-    this.requests.push({ updateCells: { start: { sheetId: this.meta.get(tab).sheetId, rowIndex: i, columnIndex: kolom }, rows: [{ values: nilai.map(sel) }], fields: 'userEnteredValue' } });
+    this.requests.push({ updateCells: { start: { sheetId: this.meta.get(tab).sheetId, rowIndex: i, columnIndex: kolom }, rows: [{ values: nilai.map((v, k) => ({ ...format?.[kolom + k], ...sel(v) })) }], fields: format ? 'userEnteredValue,userEnteredFormat,dataValidation' : 'userEnteredValue' } });
   }
 
   /** Tab yang punya kolom Foto. */
@@ -124,9 +131,8 @@ class Lembar {
       this.requests.push({ appendDimension: { sheetId: m.sheetId, dimension: 'ROWS', length: TAMBAH_BARIS } });
       m.jumlahBaris += TAMBAH_BARIS;
     }
-    this.tulis(tab, i, buat(i + 1));
-    const rentang = (a) => ({ sheetId: m.sheetId, startRowIndex: a, endRowIndex: a + 1, startColumnIndex: 0, endColumnIndex: KOLOM[tab].length });
-    if (i > 1) this.requests.push({ copyPaste: { source: rentang(1), destination: rentang(i), pasteType: 'PASTE_FORMAT' } });
+    // formatnya ditulis langsung, bukan lewat copyPaste, karena Google menolak copyPaste di tab yang sedang difilter
+    this.tulis(tab, i, buat(i + 1), 0, i > 1 ? this.format.get(tab) : null);
     return i;
   }
 

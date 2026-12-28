@@ -388,3 +388,11 @@ test('sheet diganti: yang belum ada di sheet baru disusulkan tanpa memanggil AI 
     process.env.SHEET_DATA_ID = '';
   }
 });
+
+test('baris baru meniru format baris pertama tanpa copyPaste, yang ditolak Google di tab berfilter', async () => {
+  kirim('PO Maju', { po: [po({ barang: [brg(RTD, 12), brg('Jeruk', 6)] })] });
+  await bot.cek();
+  const sel = sheet.S.permintaan.flat().filter((q) => q.updateCells?.start.columnIndex === 0 && q.updateCells.fields.includes('userEnteredFormat')).map((q) => q.updateCells.rows[0].values);
+  assert.ok(sel.some((v) => v[7].userEnteredFormat.contoh === 'PO/Produk' && v[7].userEnteredValue.stringValue === 'Jeruk'));
+  assert.ok(!sheet.S.permintaan.flat().some((q) => q.copyPaste));
+});

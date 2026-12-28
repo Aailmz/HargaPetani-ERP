@@ -31,6 +31,9 @@ function buatSheetTiruan(isiAwal = {}, { jumlahBaris = 1000, hariIni = 46384, ko
         return baris;
       });
     },
+    async format(daftar) {
+      return new Map(daftar.map((n) => [n, KOLOM[n].map((k) => ({ userEnteredFormat: { contoh: `${n}/${k}` } }))]));
+    },
     async ubah(requests) {
       if (S.gagalTulis) throw S.gagalTulis;
       S.permintaan.push(requests);
@@ -47,7 +50,7 @@ function buatSheetTiruan(isiAwal = {}, { jumlahBaris = 1000, hariIni = 46384, ko
           const { sheetId, startIndex, endIndex } = q.deleteDimension.range;
           tab.get(dari(sheetId)).splice(startIndex, endIndex - startIndex);
         } else if (q.appendDimension) grid[dari(q.appendDimension.sheetId)] += q.appendDimension.length;
-        else if (!q.copyPaste) throw new Error(`permintaan tidak dikenal: ${Object.keys(q)}`);
+        else throw new Error(`permintaan tidak dikenal: ${Object.keys(q)}`);
       }
     },
   };

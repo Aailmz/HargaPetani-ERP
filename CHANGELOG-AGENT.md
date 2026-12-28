@@ -161,3 +161,4 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - `KOLOM` di `lembar.js` tidak memuat Foto. Kolom itu opsional dan ditulis terpisah (`tulisTautan`), jadi menulis ulang baris laporan tidak menghapus tautannya.
 - Kolom Foto ditulis ulang kalau daftar tautan, laporan yang tercatat, atau `SHEET_DATA_ID` berubah (sidiknya di `catat_sheets`, kunci `FOTO`).
 - `SHEET_DATA_ID` boleh diganti ke salinan sheet: saat bot nyala, `susulkan` menulis laporan dan tugas yang belum ada di sheet baru, dari `urai_json` yang tersimpan.
+- Baris baru meniru format baris pertama lewat `updateCells` (dibaca `api.format`), bukan `copyPaste`: Google menolak copyPaste kalau ada baris yang tersembunyi oleh filter, dan tim memang memakai filter.

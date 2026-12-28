@@ -13,6 +13,7 @@ const { buatJadwal } = require('./jadwal');
 const { kabarTerkirim, kabarBatal } = require('./tools');
 const { buatPengirim } = require('./pengirim');
 const { buatPencatat } = require('./catat-sheets');
+const { buatPengunggah } = require('./unggah-drive');
 const { BELUM_JELAS, jenisDiGrup, timDiGrup, statusGrup, JENIS } = require('./konfig');
 const { peranPengguna, normalNomor, getPengguna } = require('../erp/pengguna');
 const { nomorDariJid, potong } = require('../utils');
@@ -38,6 +39,7 @@ function buatHandler(dep) {
   const wa = buatPengirim({ db, getSock, riwayat });
   const jadwal = buatJadwal({ db, wa });
   const pencatat = buatPencatat({ db });
+  const pengunggah = buatPengunggah({ db });
   const tunggu = new Map(); // chat pribadi -> { items, timer, mulai, terakhir }
   const ditolak = new Map();
   const fileGrup = new Map(); // pertanyaan bot di grup -> file yang menunggu jawabannya
@@ -379,6 +381,7 @@ function buatHandler(dep) {
       for (const s of statusGrup()) console.log(`  ${s}`);
       console.log(jadwal.mulai());
       console.log(pencatat.mulai());
+      console.log(pengunggah.mulai());
     },
     menunggu: () => tunggu.size,
     wa,

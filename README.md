@@ -83,6 +83,21 @@ Isi `SHEET_DATA_ID` dengan ID (atau link) sheet data bot, dan share sheet-nya se
 - **Boleh diubah orang:** isi sel, urutan, filter, dan Status di Perlu Dicek. **Jangan diubah:** nama tab, judul kolom, dan kolom Sumber. Kalau berubah, bot berhenti mencatat dan alasannya tertulis di log.
 - **Kalau Sheets atau AI bermasalah,** laporan ke grup tetap jalan. Pencatatannya menyusul sendiri.
 
+### Foto dan file di Google Drive
+
+Lampiran laporan yang sudah terkirim, dan file dari dump lama, diunggah ke Google Drive. Tautannya ditulis di kolom **Foto** pada setiap baris laporan itu. File aslinya tetap ada di folder `data`.
+
+Pemasangan, sekali saja:
+
+1. Buka [script.google.com](https://script.google.com) dengan akun yang Drive-nya dipakai menyimpan foto, buat project baru, lalu tempel isi `scripts/penerima-foto.gs`. Ganti `KUNCI` dengan teks acak yang panjang.
+2. Klik Deploy > New deployment > Web app. Isi *Execute as: Me* dan *Who has access: Anyone*, lalu izinkan aksesnya.
+3. Isi `DRIVE_FOTO_URL` (alamat Web app) dan `DRIVE_FOTO_KUNCI` di `.env`, lalu restart bot. **Isi di satu bot saja** (yang di VPS). Kosong = mati.
+
+- Foto disimpan di folder "Foto Bot Aljabar", dipisah per bulan. Foldernya boleh dipindah atau diganti namanya. Yang bisa membuka foto cuma orang yang diberi akses ke folder itu.
+- Diperiksa tiap menit, paling banyak 10 file sekali jalan. Yang gagal dicoba lagi sendiri.
+- Tab tanpa kolom Foto dilewati. Kolomnya harus tepat setelah kolom terakhir yang diisi bot.
+- Laporan yang ditarik tidak menghapus fotonya di Drive.
+
 ---
 
 # Mode ERP dan dump (`MODE_BOT=erp`)

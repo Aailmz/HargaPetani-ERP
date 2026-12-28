@@ -529,13 +529,24 @@ CREATE TABLE IF NOT EXISTS jadwal_khusus (
   PRIMARY KEY (tanggal, kunci)
 );
 
--- Yang sudah tercatat di Google Sheets (lihat komunikasi/catat-sheets.js). kunci: LAP-0012, TUGAS, atau TANGGAL.
+-- Yang sudah tercatat di Google Sheets (lihat komunikasi/catat-sheets.js). kunci: LAP-0012, TUGAS, TANGGAL, atau FOTO.
 CREATE TABLE IF NOT EXISTS catat_sheets (
   kunci TEXT PRIMARY KEY,
   penanda TEXT, -- versi yang sudah tertulis; NULL = perlu ditulis (lagi)
   urai_penanda TEXT, -- versi laporan yang diurai di urai_json, supaya model tidak dipanggil ulang
   urai_json TEXT,
   cek_json TEXT, -- hal yang ditulis bot di tab Perlu Dicek
+  gagal INTEGER NOT NULL DEFAULT 0,
+  coba_lagi_at TEXT
+);
+
+-- Lampiran yang diunggah ke Google Drive (lihat komunikasi/unggah-drive.js). url NULL = belum berhasil.
+CREATE TABLE IF NOT EXISTS unggah_drive (
+  path TEXT PRIMARY KEY,
+  sumber TEXT NOT NULL, -- LAP-0012 atau DUMP-0012
+  tipe TEXT,
+  urut INTEGER,
+  url TEXT,
   gagal INTEGER NOT NULL DEFAULT 0,
   coba_lagi_at TEXT
 );

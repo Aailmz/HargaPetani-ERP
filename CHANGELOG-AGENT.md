@@ -152,3 +152,12 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - Nama produk sendiri (Elowrie, Frozen) disamakan ke daftar di sheet lewat kode (`produkSerupa`), karena dipakai untuk mencocokkan PO dan kiriman. Nama toko yang tidak tertulis di laporan masuk Perlu Dicek.
 - Diuji ke 28 laporan asli (28 Des 2026), dibandingkan dengan hasil manual: sekitar 103 dari 110 baris sama persis. Sisanya beda ejaan, tanggal PO, atau harga yang tidak tertulis di laporan.
 - PO yang baru masuk setelah kirimannya dicocokkan ulang (kiriman 14 hari terakhir), hanya kolom PO terkait dan Qty di PO yang ditulis.
+
+## Mode Komunikasi: lampiran ke Google Drive (2026-12-28)
+
+- `unggah-drive.js` mengunggah lampiran di latar belakang (putaran sendiri, tidak menahan pencatatan) dan menyimpan tautannya di tabel `unggah_drive`. `catatFoto` di `catat-sheets.js` menulisnya di kolom Foto, supaya yang menulis ke sheet tetap satu proses.
+- Lewat skrip Apps Script (`scripts/penerima-foto.gs`), bukan Drive API: akun layanan Google tidak punya ruang simpan, dan izin OAuth yang tidak hangus butuh website dengan domain terverifikasi.
+- Skrip mengenali file dari namanya, jadi kiriman ulang tidak dobel. Bot cuma bisa menambah file lewat skrip itu.
+- `KOLOM` di `lembar.js` tidak memuat Foto. Kolom itu opsional dan ditulis terpisah (`tulisTautan`), jadi menulis ulang baris laporan tidak menghapus tautannya.
+- Kolom Foto ditulis ulang kalau daftar tautan, laporan yang tercatat, atau `SHEET_DATA_ID` berubah (sidiknya di `catat_sheets`, kunci `FOTO`).
+- `SHEET_DATA_ID` boleh diganti ke salinan sheet: saat bot nyala, `susulkan` menulis laporan dan tugas yang belum ada di sheet baru, dari `urai_json` yang tersimpan.

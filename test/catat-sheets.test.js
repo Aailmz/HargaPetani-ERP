@@ -358,3 +358,33 @@ test('kiriman toko lain yang cuma ada di chat asli tidak ikut, beda dengan surat
   assert.deepEqual(periksa({ kiriman }, { ...o, pertanyaan: ['Di surat jalan 3 kg, yang benar mana?'] }).cek, []);
   assert.deepEqual(periksa({ kiriman: [kiriman[1]] }, o).kiriman.map((k) => k.toko), ['Apotek Wellings Meruya Utara']);
 });
+
+test('sheet diganti: yang belum ada di sheet baru disusulkan tanpa memanggil AI lagi', async () => {
+  const a = kirim('PO Maju', { po: [po()] });
+  await bot.cek();
+  const lama = Object.fromEntries(['PO', 'Toko', 'Log Sumber'].map((t) => [t, sheet.tab.get(t).slice(1).map((b) => [...b])]));
+  const b = kirim('SJ Maju', { kiriman: [sj()] }, { jenis: 'PENGIRIMAN', pertanyaan: ['Yang terima siapa?'] });
+  T.buatTugas(db, { isi: 'Cek stok', untuk: { nomor: SUGENG, nama: 'Sugeng' }, dari: { nomor: FIKRI, nama: 'Fikri' } }, KINI);
+  await bot.cek();
+  assert.equal(panggilan.length, 2);
+  const isiTugas = sheet.lihat('Tugas').length;
+
+  const baru = buatSheetTiruan(lama); // disalin sebelum SJ dan tugasnya masuk
+  process.env.SHEET_DATA_ID = 'sheet-baru';
+  try {
+    const botPindah = botBaru(baru.api);
+    await botPindah.cek();
+    await botPindah.cek();
+    assert.equal(panggilan.length, 2);
+    assert.deepEqual(baru.lihat('Log Sumber').map((x) => x.Sumber), [LAP(a), LAP(b)]);
+    assert.deepEqual(baru.lihat('PO').map((x) => x['Status kirim']), ['Terkirim']);
+    assert.equal(baru.lihat('Pengiriman').length, 1);
+    assert.deepEqual(baru.lihat('Perlu Dicek').map((x) => x['Yang ditemukan']), ['Yang terima siapa?']);
+    assert.equal(baru.lihat('Tugas').length, isiTugas);
+    const tulis = baru.S.tulis;
+    await botBaru(baru.api).cek();
+    assert.equal(baru.S.tulis, tulis);
+  } finally {
+    process.env.SHEET_DATA_ID = '';
+  }
+});

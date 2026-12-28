@@ -16,6 +16,10 @@ const KOLOM = {
   'Perlu Dicek': ['No.', 'Prioritas', 'Hal', 'Yang ditemukan', 'Sumber', 'Yang perlu dilakukan', 'Status'],
 };
 const RINGKASAN = 'Ringkasan';
+// Tautan lampiran, satu kolom setelah kolom terakhir di KOLOM. Boleh tidak ada: tautannya dilewati di tab itu.
+const KOLOM_FOTO = 'Foto';
+const TAB_FOTO = ['PO', 'Pengiriman', 'Pembayaran', 'Produksi & Stok', 'Rusak & RB', 'Catatan Lain', 'Log Sumber'];
+const WARNA_TAUTAN = { rgbColor: { red: 0.067, green: 0.333, blue: 0.8 } };
 const TAMBAH_BARIS = 200;
 const BATAS_WAKTU = { timeout: 30000 };
 
@@ -62,7 +66,7 @@ class Lembar {
     const hilang = [...nama, RINGKASAN].filter((n) => !meta.has(n));
     if (hilang.length) throw new Error(`Tab ${hilang.join(', ')} tidak ada di sheet. Kembalikan nama tabnya.`);
     const huruf = (n) => String.fromCharCode(64 + n);
-    const isi = await api.baca([...nama.map((n) => `'${n}'!A:${huruf(KOLOM[n].length)}`), `'${RINGKASAN}'!A1:B3`]);
+    const isi = await api.baca([...nama.map((n) => `'${n}'!A:${huruf(KOLOM[n].length + (TAB_FOTO.includes(n) ? 1 : 0))}`), `'${RINGKASAN}'!A1:B3`]);
     const tab = new Map([...nama, RINGKASAN].map((n, i) => [n, isi[i].map((b) => [...b])]));
     for (const n of nama) {
       const beda = KOLOM[n].findIndex((k, i) => String(tab.get(n)[0]?.[i] ?? '').trim() !== k);
@@ -86,6 +90,27 @@ class Lembar {
     baris[i] = baris[i] || [];
     nilai.forEach((v, k) => { baris[i][kolom + k] = nilaiSel(v); });
     this.requests.push({ updateCells: { start: { sheetId: this.meta.get(tab).sheetId, rowIndex: i, columnIndex: kolom }, rows: [{ values: nilai.map(sel) }], fields: 'userEnteredValue' } });
+  }
+
+  /** Tab yang punya kolom Foto. */
+  get tabFoto() {
+    return TAB_FOTO.filter((n) => this.isi(n, 0, KOLOM[n].length) === KOLOM_FOTO);
+  }
+
+  /** Satu sel berisi beberapa tautan: "Foto 1, Foto 2". daftar: [{ teks, url }] */
+  tulisTautan(tab, i, daftar) {
+    const kolom = KOLOM[tab].length;
+    const teks = daftar.map((d) => d.teks).join(', ');
+    const runs = [];
+    let dari = 0;
+    for (const { teks: label, url } of daftar) {
+      runs.push({ startIndex: dari, format: { link: { uri: url }, underline: true, foregroundColorStyle: WARNA_TAUTAN } });
+      dari += label.length;
+      if (dari < teks.length) runs.push({ startIndex: dari, format: {} });
+      dari += 2;
+    }
+    this.tab.get(tab)[i][kolom] = teks;
+    this.requests.push({ updateCells: { start: { sheetId: this.meta.get(tab).sheetId, rowIndex: i, columnIndex: kolom }, rows: [{ values: [{ userEnteredValue: { stringValue: teks }, textFormatRuns: runs }] }], fields: 'userEnteredValue,textFormatRuns' } });
   }
 
   /** Baris baru di bawah data terakhir, dengan format seperti baris data pertama. buat(nomor baris di Sheets) -> isi baris. */
@@ -130,4 +155,4 @@ class Lembar {
   }
 }
 
-module.exports = { Lembar, buatApi, KOLOM, RINGKASAN, serial, rumus };
+module.exports = { Lembar, buatApi, KOLOM, KOLOM_FOTO, TAB_FOTO, RINGKASAN, serial, rumus };

@@ -1,9 +1,10 @@
 // Spreadsheet tiruan di memori untuk komunikasi/catat-sheets.js: mengerti permintaan batchUpdate yang dipakai bot.
-const { KOLOM, RINGKASAN } = require('../komunikasi/lembar');
+const { KOLOM, KOLOM_FOTO, TAB_FOTO, RINGKASAN } = require('../komunikasi/lembar');
 
 /** isiAwal: { tab: [[...], ...] } tanpa baris judul. */
-function buatSheetTiruan(isiAwal = {}, { jumlahBaris = 1000, hariIni = 46384 } = {}) {
-  const tab = new Map(Object.entries(KOLOM).map(([nama, judul]) => [nama, [judul, ...(isiAwal[nama] || [])].map((b) => [...b])]));
+function buatSheetTiruan(isiAwal = {}, { jumlahBaris = 1000, hariIni = 46384, kolomFoto = true } = {}) {
+  const judulFoto = (nama) => (kolomFoto && TAB_FOTO.includes(nama) ? [KOLOM_FOTO] : []);
+  const tab = new Map(Object.entries(KOLOM).map(([nama, judul]) => [nama, [[...judul, ...judulFoto(nama)], ...(isiAwal[nama] || [])].map((b) => [...b])]));
   tab.set(RINGKASAN, [['Data bot'], ['Sumber'], ['Data per', hariIni]]);
   const nama = [...tab.keys()];
   const grid = Object.fromEntries(nama.map((n) => [n, jumlahBaris]));
@@ -52,7 +53,8 @@ function buatSheetTiruan(isiAwal = {}, { jumlahBaris = 1000, hariIni = 46384 } =
   };
   /** Baris tab (tanpa judul) sebagai objek, status rumus sudah dihitung. */
   const lihat = (n) => tab.get(n).slice(1).map((b) => Object.fromEntries(KOLOM[n].map((k, i) => [k, hitung(b[i], b)])));
-  return { api, S, tab, lihat, grid };
+  const foto = (n) => tab.get(n).slice(1).map((b) => b[KOLOM[n].length] ?? '');
+  return { api, S, tab, lihat, foto, grid };
 }
 
 module.exports = { buatSheetTiruan };

@@ -5,7 +5,8 @@
 const crypto = require('crypto');
 const lapLib = require('./laporan');
 const T = require('./tugas');
-const { Lembar, buatApi, RINGKASAN, serial, rumus } = require('./lembar');
+const { Lembar, buatApi, KOLOM, RINGKASAN, serial, rumus } = require('./lembar');
+const { tautanPerSumber } = require('./unggah-drive');
 const { uraiLaporan, kunciNama, TOKO_KOSONG } = require('./urai');
 const { potong, rupiah } = require('../utils');
 
@@ -13,6 +14,7 @@ const JEDA_CEK_MS = 60 * 1000;
 const MAKS_SEKALI = 10; // laporan per putaran
 const MAKS_GAGAL_URAI = 5; // setelah ini laporannya masuk Catatan Lain apa adanya
 const JEDA_GAGAL_MENIT = [1, 5, 15, 30];
+const JEDA_FOTO_GAGAL_MENIT = 15;
 const MAKS_JEDA_LAPORAN = 6; // 2^6 = 64 menit
 const COCOK_ULANG_HARI = 14; // kiriman setua ini masih dicocokkan lagi kalau PO-nya baru masuk
 const UMUR_PO_HARI = 60;
@@ -300,6 +302,7 @@ function buatPencatat({ db, api = null, urai = uraiLaporan, refDate = () => new 
   let mati = null; // alasan berhenti sampai bot dinyalakan ulang
   let gagalBeruntun = 0;
   let jedaSampai = 0;
+  let jedaFotoSampai = 0;
   const sheet = () => (api = api || buatApi(idSheet()));
   const keadaan = (kunci) => db.prepare('SELECT * FROM catat_sheets WHERE kunci = ?').get(kunci) || {};
   function simpanKeadaan(kunci, kolom) {
@@ -307,17 +310,34 @@ function buatPencatat({ db, api = null, urai = uraiLaporan, refDate = () => new 
     db.prepare(`INSERT INTO catat_sheets (kunci, ${k.join(', ')}) VALUES (?, ${k.map(() => '?').join(', ')}) ON CONFLICT(kunci) DO UPDATE SET ${k.map((x) => `${x} = excluded.${x}`).join(', ')}`).run(kunci, ...k.map((x) => kolom[x]));
   }
 
+  const namaSheet = () => idSheet() || 'tanpa ID';
+
+  /** Sheet-nya diganti: laporan yang tercatat di sheet lama tapi belum ada di sheet ini ditulis lagi, dari hasil urai yang tersimpan. */
+  function susulkan(ada) {
+    db.transaction(() => {
+      const kurang = db.prepare("SELECT kunci FROM catat_sheets WHERE kunci LIKE 'LAP-%' AND penanda LIKE 'TERKIRIM|%'").all().filter((x) => !ada.has(x.kunci));
+      for (const { kunci } of kurang) simpanKeadaan(kunci, { penanda: null });
+      simpanKeadaan('TUGAS', { penanda: null });
+      simpanKeadaan('SHEET', { penanda: namaSheet() });
+      console.log(`📊 Sheet data diganti, ${kurang.length} laporan yang belum ada di sana akan ditulis.`);
+    })();
+  }
+
   /** Pertama kali: laporan yang sudah ada di sheet ditandai beres, setelah dipastikan sheet dan database ini memang sepasang. */
   async function siapkan() {
     const lembar = await Lembar.baca(sheet());
-    if (db.prepare('SELECT 1 FROM catat_sheets LIMIT 1').get()) return;
     const diSheet = lembar.cari('Log Sumber', (b) => /^LAP-\d+$/.test(b[0])).map((i) => ({ sumber: lembar.isi('Log Sumber', i, 0), judul: lembar.isi('Log Sumber', i, 5) }));
+    if (db.prepare('SELECT 1 FROM catat_sheets LIMIT 1').get()) {
+      if (keadaan('SHEET').penanda !== namaSheet()) susulkan(new Set(diSheet.map((x) => x.sumber)));
+      return;
+    }
     const pasangan = diSheet.map((x) => ({ ...x, lap: lapLib.getLaporan(db, lapLib.parseId(x.sumber)) }));
     if (pasangan.filter((x) => x.lap?.judul === x.judul).length < diSheet.length * 0.8) {
       mati = 'isi database bot ini beda dengan yang tercatat di sheet (SHEET_DATA_ID cuma boleh diisi di satu bot)';
       return;
     }
     db.transaction(() => {
+      simpanKeadaan('SHEET', { penanda: namaSheet() });
       simpanKeadaan('MULAI', { penanda: wib(refDate().toISOString().slice(0, 19).replace('T', ' ')) });
       for (const { sumber, lap } of pasangan) if (lap) simpanKeadaan(sumber, { penanda: lap.updated_at <= EKSPOR_AWAL ? penanda(lap) : null });
     })();
@@ -455,6 +475,37 @@ function buatPencatat({ db, api = null, urai = uraiLaporan, refDate = () => new 
     if (jumlah) console.log(`📊 ${jumlah} tugas diperbarui di Sheets`);
   }
 
+  /** Tautan file di Drive ditulis di kolom Foto pada semua baris milik sumbernya. Gagal di sini tidak menahan laporan. */
+  async function catatFoto() {
+    const daftar = tautanPerSumber(db);
+    if (!daftar.size || Date.now() < jedaFotoSampai) return;
+    // laporan yang baru ditulis bisa menambah baris yang belum ada tautannya
+    const tertulis = db.prepare("SELECT kunci, penanda FROM catat_sheets WHERE kunci LIKE 'LAP-%' ORDER BY kunci").all();
+    const sidik = crypto.createHash('sha1').update(JSON.stringify([idSheet(), [...daftar], tertulis])).digest('hex');
+    if (keadaan('FOTO').penanda === sidik) return;
+    try {
+      const lembar = await Lembar.baca(sheet());
+      let jumlah = 0;
+      for (const tab of lembar.tabFoto) {
+        for (const i of lembar.cari(tab, (b) => daftar.has(b[0]))) {
+          const tautan = daftar.get(lembar.isi(tab, i, 0));
+          if (lembar.isi(tab, i, KOLOM[tab].length) === tautan.map((t) => t.teks).join(', ')) continue;
+          lembar.tulisTautan(tab, i, tautan);
+          jumlah++;
+        }
+      }
+      if (jumlah) {
+        denyut(lembar);
+        await lembar.simpan(sheet());
+        console.log(`📊 Tautan foto ditulis di ${jumlah} baris Sheets`);
+      }
+      simpanKeadaan('FOTO', { penanda: sidik });
+    } catch (err) {
+      jedaFotoSampai = Date.now() + JEDA_FOTO_GAGAL_MENIT * 60000;
+      console.error(`❌ Tautan foto belum tertulis di Sheets, dicoba lagi ${JEDA_FOTO_GAGAL_MENIT} menit lagi: ${err.message}`);
+    }
+  }
+
   async function cek() {
     if (sibuk || mati || Date.now() < jedaSampai) return;
     sibuk = true;
@@ -476,6 +527,7 @@ function buatPencatat({ db, api = null, urai = uraiLaporan, refDate = () => new 
           tunda(lap, err);
         }
       }
+      await catatFoto();
       gagalBeruntun = 0;
     } catch (err) {
       const menit = JEDA_GAGAL_MENIT[Math.min(gagalBeruntun++, JEDA_GAGAL_MENIT.length - 1)];

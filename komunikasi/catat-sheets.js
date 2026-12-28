@@ -42,6 +42,7 @@ const penanda = (lap) => `${lap.status}|${lap.versi}|${lap.updated_at}`;
 const sama = (a, b) => kunciNama(a) === kunciNama(b);
 const tanpaNomor = 'Tanpa nomor';
 const tanpaPo = 'Tidak ada PO';
+const denganPo = (no) => (/^PO\b/i.test(no) ? no : `PO ${no}`); // sebagian nomor sudah diawali PO
 const HAL = { poMana: (toko) => `Kiriman ${toko} untuk PO yang mana?`, bedaPo: (toko) => `Kiriman ${toko} beda dengan PO` };
 const buktiKirim = (sumber, noSj) => (noSj && noSj !== tanpaNomor ? `SJ ${noSj}` : sumber);
 const sudahTercatat = (asal) => `sudah tercatat di ${asal}, tidak ditulis dobel.`;
@@ -102,8 +103,8 @@ function tulisLaporan(lembar, { sumber, lap, tanggal, waktu, pengirim, urai }) {
       const satuToko = kembar.filter((i) => sama(lembar.isi('PO', i, 4), p.toko));
       if (satuToko.length) {
         const asal = lembar.isi('PO', satuToko[0], 0);
-        keterangan.push(`PO ${p.no_po} ${sudahTercatat(asal)}`);
-        if (daftarBarang('PO', satuToko) !== daftarBaru(barang)) tandai('Tinggi', `PO ${p.no_po} dikirim ulang dengan isi berbeda`, `Di ${asal}: ${daftarBarang('PO', satuToko)}. Di laporan ini: ${daftarBaru(barang)}.`, `Tanya ${pengirim} yang mana yang berlaku, lalu betulkan baris ${asal}.`);
+        keterangan.push(`${denganPo(p.no_po)} ${sudahTercatat(asal)}`);
+        if (daftarBarang('PO', satuToko) !== daftarBaru(barang)) tandai('Tinggi', `${denganPo(p.no_po)} dikirim ulang dengan isi berbeda`, `Di ${asal}: ${daftarBarang('PO', satuToko)}. Di laporan ini: ${daftarBaru(barang)}.`, `Tanya ${pengirim} yang mana yang berlaku, lalu betulkan baris ${asal}.`);
         continue;
       }
       if (kembar.length) tandai('Sedang', 'Nomor PO dipakai dua kali', `${p.no_po} juga dipakai untuk ${lembar.isi('PO', kembar[0], 4)}.`, 'Ganti salah satu nomornya.');
@@ -254,7 +255,7 @@ function tautkanPo(lembar, k, tandai) {
     else if (kirim.jelas && (kirim.qty !== qty.get(kunciNama(b.produk)) || !setara)) beda.push(`${b.produk}: PO ${qty.get(kunciNama(b.produk))} ${b.satuan || ''}, dikirim ${kirim.qty} ${kirim.satuan || ''}`.replace(/\s+(?=,|$)/g, ''));
   }
   for (const b of g.baris) lembar.tulis('PO', b.i, [beda.length ? 'Terkirim, jumlah beda' : 'Terkirim', k.bukti], 13);
-  if (beda.length) tandai('Tinggi', HAL.bedaPo(k.toko), `PO ${g.nama}. ${beda.join('. ')}.`, 'Pastikan memang sengaja, atau susulkan kekurangannya.');
+  if (beda.length) tandai('Tinggi', HAL.bedaPo(k.toko), `${denganPo(g.nama)}. ${beda.join('. ')}.`, 'Pastikan memang sengaja, atau susulkan kekurangannya.');
   return { nama: g.nama, qty };
 }
 

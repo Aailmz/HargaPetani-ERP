@@ -6,7 +6,7 @@ const lapLib = require('../komunikasi/laporan');
 const T = require('../komunikasi/tugas');
 const { buatPencatat } = require('../komunikasi/catat-sheets');
 const { serial } = require('../komunikasi/lembar');
-const { periksa } = require('../komunikasi/urai');
+const { periksa, tanpaFotoRak } = require('../komunikasi/urai');
 
 const KINI = new Date('2026-12-29T03:00:00Z');
 const RTD = 'Elowrie RTD Lemon Madu 250 ml';
@@ -94,7 +94,7 @@ test('kiriman menandai PO-nya terkirim, dan jumlah yang beda masuk Perlu Dicek',
   assert.deepEqual(sheet.lihat('PO').map((p) => [p['Status kirim'], p['Bukti kirim']]), [['Terkirim', 'SJ 001050'], ['Terkirim, jumlah beda', LAP(s1 + 1)]]);
   assert.deepEqual(sheet.lihat('Pengiriman').map((k) => [k['PO terkait'], k['Qty di PO']]), [['FR001-261228', 12], ['FR002-261228', 12]]);
   assert.deepEqual(terbuka(), ['Kiriman Toko Jaya beda dengan PO']);
-  assert.match(sheet.lihat('Perlu Dicek')[0]['Yang ditemukan'], /PO 12 botol, dikirim 10 botol/);
+  assert.match(sheet.lihat('Perlu Dicek')[0]['Yang ditemukan'], /^PO FR002-261228\. .*PO 12 botol, dikirim 10 botol/);
 });
 
 test('PO yang baru masuk setelah kirimannya tetap tertaut, tanpa menimpa isian orang di sheet', async () => {
@@ -313,4 +313,48 @@ test('tabel di luar jenis laporannya diabaikan, isian rusak tidak membuat error'
   assert.equal(periksa({ po: [{ toko: 'X', barang: [] }] }, { ...opsi, jenis: 'CANVASSING' }).po.length, 0);
   assert.deepEqual(periksa(null, opsi).po, []);
   assert.deepEqual(periksa({ po: 'x', catatan: [null, {}] }, opsi).catatan, []);
+});
+
+test('foto rak toko dibuang, surat jalan dan chat di sekitarnya tetap', () => {
+  const asli = [
+    '[12:11 Fikri]: RTD 250ml : 38 botol [lampiran 2: gambar]', '',
+    '[Lampiran 1: gambar]', 'DESKRIPSI: Dokumen surat jalan untuk Wellings.', 'TEKS:', 'NO NOTA 001042', '',
+    '[Lampiran 2: gambar]', 'DESKRIPSI: Foto rak kulkas dengan label harga.', 'TEKS:', 'ELOWRIE 250 ML / Rp. 25.000 / BTL',
+    '--- Tambahan 24 Des 2026, 13:00 ---', 'Tambahin harganya 15.000',
+  ].join('\n');
+  const h = tanpaFotoRak(asli);
+  assert.doesNotMatch(h, /25\.000/);
+  assert.match(h, /38 botol[\s\S]*001042[\s\S]*Tambahan[\s\S]*15\.000/);
+  assert.match(tanpaFotoRak('[Lampiran 1: gambar]\nDESKRIPSI: Surat jalan ditempel di kulkas.\nTEKS:\nSURAT JALAN 001'), /001/);
+});
+
+test('nama produk sendiri disamakan ke daftar kalau pasti satu', () => {
+  const daftarProduk = [['Frozen', 'Jeruk Peras Frozen 500 ml'], ['Frozen', 'Kelapa Muda Frozen'], ['Elowrie RTD', RTD], ['Elowrie RTD', 'Elowrie RTD Lemon Madu 500 ml'], ['Elowrie RTD', 'Elowrie RTD (ukuran tidak disebut)'], ['Elowrie Pure', 'Elowrie Pure Lemon 250 ml']].map(([kategori, produk]) => ({ kategori, produk }));
+  const nama = (produk, kategori) => periksa({ po: [{ toko: 'Toko Maju', barang: [{ produk, kategori, qty: 10 }] }] }, { ...opsi, daftarProduk }).po[0].barang[0].produk;
+  assert.equal(nama('Jeruk Peras Frozen 500 gram', 'Frozen'), 'Jeruk Peras Frozen 500 ml');
+  assert.equal(nama('Jeruk frozen', 'Frozen'), 'Jeruk Peras Frozen 500 ml');
+  assert.equal(nama('Kelapa Frozen (per pack)', 'Frozen'), 'Kelapa Muda Frozen');
+  assert.equal(nama('Elowrie RTD 250ml', 'Elowrie RTD'), RTD);
+  assert.equal(nama('Elowrie RTD 330 ml', 'Elowrie RTD'), 'Elowrie RTD 330 ml');
+  assert.equal(nama('Elowrie RTD Lemon Madu', 'Elowrie RTD'), 'Elowrie RTD Lemon Madu');
+  assert.equal(nama('Jeruk peras', 'Sayur & bumbu'), 'Jeruk peras');
+});
+
+test('nama toko yang tidak tertulis di laporan ditandai', () => {
+  const h = periksa({ rusak: [{ toko: 'Wellings Harapan Indah', produk: '250 ml', kondisi: 'Masa RB', botol: 5 }, { toko: 'Wellings STR', produk: '250 ml', kondisi: 'Masa RB', botol: 5 }] }, { ...opsi, jenis: 'PENGIRIMAN', sumber: 'Wellings HPI 250 ml 5 botol. Wellings STR 250 ml 5 botol' });
+  assert.deepEqual(h.rusak.map((x) => x.toko), ['Apotek Wellings Harapan Indah', 'Apotek Wellings STR']);
+  assert.deepEqual(h.cek.map((c) => c.hal), ['Nama toko Apotek Wellings Harapan Indah meragukan']);
+});
+
+test('kiriman toko lain yang cuma ada di chat asli tidak ikut, beda dengan surat jalan ditandai', () => {
+  const kiriman = [
+    { toko: 'Bing Kambing JGC', pengirim: 'Fikri & Arob', beda_surat_jalan: 'Di surat jalan 3 kg, di laporan 2 kg', barang: [{ produk: 'Kol', qty: 10 }] },
+    { toko: 'Welling cab. Meruya Utara', barang: [{ produk: RTD, qty: 10 }] },
+  ];
+  const o = { ...opsi, jenis: 'PENGIRIMAN', daftarToko: ['Apotek Wellings Meruya Utara'], sumber: 'Bing Kambing JGC kol 10 kg. Chat: Wellings Meruya Utara 10 botol', isiLaporan: 'Bing Kambing JGC kol 10 kg' };
+  const h = periksa({ kiriman }, o);
+  assert.deepEqual(h.kiriman.map((k) => [k.toko, k.pengirim]), [['Bing Kambing JGC', 'Fikri, Arob']]);
+  assert.deepEqual(h.cek.map((c) => c.hal), ['Kiriman Bing Kambing JGC: surat jalan beda dengan laporan']);
+  assert.deepEqual(periksa({ kiriman }, { ...o, pertanyaan: ['Di surat jalan 3 kg, yang benar mana?'] }).cek, []);
+  assert.deepEqual(periksa({ kiriman: [kiriman[1]] }, o).kiriman.map((k) => k.toko), ['Apotek Wellings Meruya Utara']);
 });

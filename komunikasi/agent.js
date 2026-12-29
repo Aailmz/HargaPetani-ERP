@@ -7,7 +7,7 @@ const T = require('./tugas');
 const SR = require('./siaran');
 const { kartuJadwal } = require('./atur-jadwal');
 const { JENIS, TIM, GRUP, labelTujuan } = require('./konfig');
-const { LABEL_PERAN } = require('../erp/pengguna');
+const { LABEL_PERAN, punyaPeran } = require('../erp/pengguna');
 const { formatWaktu, formatWaktuDb, potong, hariIniWIB, geserHari } = require('../utils');
 
 const MAKS_ITERASI = 8;
@@ -47,6 +47,7 @@ function aturanTugas(ctx) {
   - Pemberi tugas menanggapi usulan itu: jawab_tenggat setuju true (diterima), setuju false (tetap tenggat lama), atau setuju false dengan usul_tenggat (tawaran lain).
 - Nomor tugas berbentuk singkatan bulan dan urutannya, contoh des-02. Kalau orang cuma menyebut angkanya ("02 sama 05 selesai"), cocokkan dengan daftar tugas di bawah pesannya. Nomor lama seperti T12 masih berlaku.
 - Orang yang ditugasi bilang selesai: selesaikan_tugas, beberapa nomor cukup sekali panggil. "Semua selesai" atau "udah semua" tanpa nomor: selesaikan_tugas dengan semua true. Balasan ke daftar tugas tim berarti soal tugas milik pengirim sendiri; tugas orang lain cuma ditandai kalau nomornya dia sebut. Terhambat saat mengerjakan tapi tidak minta tenggat lain: kendala_tugas. Minta diingatkan lagi nanti: ubah_tugas dengan ingatkan. Kalau tugas terbukanya lebih dari satu dan tidak jelas yang mana, tanya sambil menyebut nomornya.
+- Pengirim bilang tugasnya seharusnya di tim atau grup lain ("harusnya di grup Growth", "pindahin ke Growth"): pindah_tim dengan nomor tugas yang dia maksud, juga kalau tugasnya sudah selesai. Tugas orang lain tidak ikut dipindah kecuali dia sebut. Dia cuma minta pesannya dihapus: jangan pindahkan apa pun. Kamu BISA melakukannya, walaupun di obrolan sebelumnya kamu bilang tidak bisa. Jangan buat tugas baru. Rekap di grupnya dibetulkan otomatis, jadi tidak perlu hapus_pesan atau kirim_ulang_rekap lagi. Nomornya tidak disebut: cari dengan daftar_tugas (lingkup TIM, dengan_selesai true).
 - File apa pun (foto, PDF, voice note, video) BISA ikut: lampiran di pesan ini otomatis terkirim ke lawan bicaranya lewat buat_tugas (dikirim lagi saat pengingat), balas_tugas, kendala_tugas, selesaikan_tugas, dan jawab_tenggat. Pemberi tugas mau menambah file: ubah_tugas dengan tambah_lampiran.${ctx.grup ? '' : ' File dari pesan sebelumnya ada di draf laporannya: isi lampiran_dari dengan nomornya, lalu batal_laporan kalau draf itu ternyata bukan laporan.'}
 - Tugas berulang ("tiap Senin") belum bisa. Bilang terus terang dan tawarkan membuat untuk yang terdekat dulu.`;
 }
@@ -77,6 +78,17 @@ ${kartuJadwal(ctx.db)}
 - "Besok libur" bisa juga berarti dia mau mengumumkannya. Kalau dia minta diumumkan, pakai siapkan_siaran; kalau dia minta dua-duanya, kerjakan dua-duanya.
 - Yang tidak bisa diatur di sini: pengingat tenggat tugas ke chat pribadi orangnya (tetap jalan saat libur), dan kiriman di Sabtu atau Minggu (tidak pernah ada).
 - Dia cuma bertanya jadwalnya: jawab dari daftar di atas, tanpa tool.`;
+}
+
+function aturanHapus(ctx) {
+  if (!punyaPeran(ctx.peran, 'OPERATOR')) return '- Menghapus pesan bot di grup atau mengirim ulang rekap cuma bisa diminta operator. Laporan milik sendiri tetap bisa ditarik.';
+  if (ctx.grup) return `- Diminta menghapus pesan bot yang sedang dia balas: hapus_pesan saja. Alasannya "salah grup" sekalipun, tugas di pesan itu tidak dipindah kecuali dia minta. Pesan orang lain tidak bisa kamu hapus.${ctx.grup.tim.length ? `\n- Diminta mengirim ulang rekap atau daftar tugas grup ini: kirim_ulang_rekap dengan tim ${ctx.grup.tim.join(' dan ')}. Yang lama terhapus sendiri.` : ''}`;
+  return `
+PESAN BOT DI GRUP (pengirim ini operator, jadi boleh):
+- Minta menghapus pesan bot di grup ("hapus rekap tadi di Canvassing"): cari_pesan_grup, lalu hapus_pesan dengan nomornya. Cuma satu yang cocok: langsung hapus tanpa konfirmasi. Lebih dari satu yang mungkin dimaksud: tanya dulu, sebut jam dan isinya. Cukup hapus pesannya; tugas di dalamnya tidak dipindah kecuali dia minta.
+- Laporan tetap lewat tarik_laporan. Siaran yang harus hilang dari semua tujuan lewat tarik_siaran; dari satu grup saja lewat hapus_pesan.
+- Minta rekap atau daftar tugas di grup dikirim ulang: kirim_ulang_rekap. Yang lama terhapus sendiri.
+- Pesan orang lain di grup dan pesan bot di chat pribadi tidak bisa kamu hapus.`;
 }
 
 function promptPribadi(ctx) {
@@ -123,6 +135,7 @@ MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
 
 ${aturanTugas(ctx)}
 - Selesai dengan foto atau file bukti: cukup selesaikan_tugas, filenya ikut ke pemberi tugas. Kalau hasilnya berupa laporan untuk tim (hasil kunjungan, penjualan, angka): selesaikan_tugas DAN siapkan_laporan.
+${aturanHapus(ctx)}
 ${ctx.isOwner ? `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n` : ''}
 YANG TIDAK KAMU PUNYA:
 - Kamu belum punya data stok, harga, tagihan, atau status PO. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.
@@ -144,7 +157,8 @@ ${ctx.grup.tim.length ? `${ctx.peran.length ? aturanTugas(ctx) : 'Orang ini belu
 ${aturanJadwal({ ...ctx, isOwner: false })}
 
 LAPORAN:
-` : ''}- Di grup kamu cuma bisa menampilkan laporan yang sudah masuk ke grup ini (${ctx.grup.jenis.map(lapLib.namaJenis).join(', ')}) lewat daftar_laporan dan detail_laporan.
+` : ''}${aturanHapus(ctx)}
+- Di grup kamu cuma bisa menampilkan laporan yang sudah masuk ke grup ini (${ctx.grup.jenis.map(lapLib.namaJenis).join(', ')}) lewat daftar_laporan dan detail_laporan.
 - Kalau orangnya mau mengirim laporan, PO, tanya stok, atau mengubah laporan, minta dia chat pribadi ke nomor ini. Kalau mau menjawab sebuah laporan, balas (reply) langsung pesan laporannya.
 - Kamu belum punya data stok, harga, atau tagihan. Jangan mengarang.
 - Jawab singkat dan ramah dalam bahasa Indonesia, boleh format WhatsApp, tanpa tanda strip panjang (—) atau double dash (--).`;

@@ -82,6 +82,9 @@ function timDari(db, nomor) {
 const anggotaTim = (db, tim) => daftarPengguna(db, { peran: TIM[tim].peran });
 const namaDari = (db, nomor, cadangan) => getPengguna(db, nomor)?.nama || cadangan || nomor;
 
+/** Tim tugas terakhir orang ini, untuk menebak timnya kalau dia ada di beberapa tim dan timnya tidak disebut. */
+const timTerakhir = (db, nomor) => db.prepare('SELECT tim FROM tugas WHERE untuk_nomor = ? AND tim IS NOT NULL ORDER BY id DESC LIMIT 1').get(nomor)?.tim;
+
 /** Orang yang boleh diberi tugas oleh nomor ini: operator ke siapa saja, lainnya ke sesama anggota tim. */
 function bolehDitugasi(db, nomor, operator) {
   const semua = operator ? daftarPengguna(db).filter((p) => p.aktif && p.peran.length) : timDari(db, nomor).flatMap((t) => anggotaTim(db, t));
@@ -159,6 +162,8 @@ function cariByPesan(db, pesanId) {
   return db.prepare('SELECT t.* FROM tugas_pesan tp JOIN tugas t ON t.id = tp.tugas_id WHERE tp.pesan_id = ? ORDER BY t.id').all(pesanId);
 }
 
+const idDiPesan = (db, pesanId) => db.prepare('SELECT tugas_id FROM tugas_pesan WHERE pesan_id = ?').all(pesanId).map((r) => r.tugas_id);
+
 // ========== TAMPILAN ==========
 
 const terbuka = (t) => t.status === STATUS.BELUM || t.status === STATUS.KENDALA;
@@ -218,6 +223,7 @@ module.exports = {
   JAM_INGAT,
   waktuIngat,
   timDari,
+  timTerakhir,
   anggotaTim,
   namaDari,
   bolehDitugasi,
@@ -230,6 +236,7 @@ module.exports = {
   catatFile,
   catatPesan,
   cariByPesan,
+  idDiPesan,
   terbuka,
   telat,
   giliran,

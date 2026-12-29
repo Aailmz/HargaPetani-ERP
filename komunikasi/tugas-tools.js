@@ -4,6 +4,7 @@ const T = require('./tugas');
 const lapLib = require('./laporan');
 const { ada, salinFile } = require('./berkas');
 const { TIM, BELUM_JELAS } = require('./konfig');
+const { pindahTim } = require('./kirim-rekap');
 
 const ID = { type: 'string', description: 'Nomor tugas, ditulis lengkap dengan bulannya, contoh "des-02".' };
 const WAKTU = '"YYYY-MM-DD HH:MM" (WIB), atau "YYYY-MM-DD" kalau jamnya tidak disebut';
@@ -54,6 +55,10 @@ const TOOLS_TUGAS = [
     lampiran_dari: FILE_DARI,
     buka_lagi: { type: 'boolean', description: 'true kalau tugas yang sudah ditandai selesai ternyata belum.' },
   }, ['id']),
+  tool('pindah_tim', 'Pindahkan tugas yang tercatat di tim (grup) yang keliru ke tim lain, juga yang sudah selesai. Rekap terakhir yang telanjur memuatnya dibetulkan otomatis: di grup lama dan grup barunya dikirim ulang dengan isi yang benar, dan yang salah dihapus.', {
+    id: { type: 'array', items: { type: 'string' }, description: 'Semua nomor tugasnya sekaligus, ditulis lengkap dengan bulannya, contoh ["des-02", "des-05"].' },
+    tim: { type: 'string', enum: Object.keys(TIM), description: 'Tim tujuannya.' },
+  }, ['id', 'tim']),
   tool('batalkan_tugas', 'Batalkan tugas (pemberi tugas atau operator).', { id: ID }, ['id']),
   tool('daftar_tugas', 'Lihat tugas ("tugasku apa aja?", "tugas tim growth", "yang aku suruh udah kelar belum?").', {
     lingkup: { type: 'string', enum: ['TUGAS_SAYA', 'DARI_SAYA', 'TIM'], description: 'Default TUGAS_SAYA.' },
@@ -167,13 +172,15 @@ function buatEksekutorTugas(ctx) {
       const baris = [];
       for (const o of orang.values()) {
         const calonTim = T.timDari(db, o.nomor).filter((x) => operator || timSaya.includes(x));
-        const milik = pribadi && o.nomor === saya ? null : [tim, ...(timGrup || []), ...calonTim].find((x) => x && calonTim.includes(x)) || null;
+        const milik = pribadi && o.nomor === saya ? null : [tim, ...(timGrup || []), T.timTerakhir(db, o.nomor), ...calonTim].find((x) => x && calonTim.includes(x)) || null;
         const sendiri = o.nomor === saya;
         const t = sentuh(T.buatTugas(db, { isi: tugas, untuk: o, dari: { nomor: saya, nama: pengirim.nama }, tim: milik, tenggat: batas, ingatkanAt: ingat || T.waktuIngat(batas, sendiri), persetujuan: sendiri ? T.SEPAKAT.SETUJU : T.SEPAKAT.MENUNGGU }));
         T.catatFile(db, t.id, files);
         let kabar = `kuingatkan ${T.tampilWaktu(t.ingatkan_at)}`;
         if (!sendiri) kabar = (await tanyaTenggat(ctx, t, '📌 *Tugas baru*', null, files)) ? 'sudah kutanya, menunggu dia setuju' : 'GAGAL dihubungi lewat chat, coba hubungi langsung';
-        baris.push(`*${T.formatId(t)}* ${sendiri ? 'Kamu' : o.nama || o.nomor}: ${kabar}`);
+        // anggota beberapa tim: timnya bisa hasil tebakan, jadi harus kelihatan
+        const infoTim = milik && calonTim.length > 1 ? ` (tim ${TIM[milik].nama})` : '';
+        baris.push(`*${T.formatId(t)}* ${sendiri ? 'Kamu' : o.nama || o.nomor}${infoTim}: ${kabar}`);
       }
       ctx.kabar.push(`📌 *${String(tugas).trim()}*\nTenggat: ${T.tampilWaktu(batas)}${files.length ? `\nLampiran: ${lapLib.ringkasFile(files)}` : ''}\n${baris.join('\n')}`);
       return { ok: true, pesan: 'Tercatat. Kabarnya sudah ditampilkan otomatis.' };
@@ -275,6 +282,27 @@ function buatEksekutorTugas(ctx) {
       }
       ctx.kabar.push(`✏️ ${T.formatId(t)} diperbarui: *${t.isi}*${files.length ? `\nLampiran ditambah: ${lapLib.ringkasFile(files)}` : ''}${t.tenggat ? `\nTenggat: ${T.tampilWaktu(t.tenggat)}` : ''}${t.ingatkan_at && !t.diingatkan_at ? `\nDiingatkan: ${T.tampilWaktu(t.ingatkan_at)}` : ''}${info}`);
       return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.' };
+    },
+
+    async pindah_tim({ id, tim }) {
+      if (!TIM[tim]) return { error: `Tim yang mana: ${Object.keys(TIM).join(' atau ')}? Tanyakan.` };
+      const { nama } = TIM[tim];
+      if (!operator && !T.timDari(db, saya).includes(tim)) return { error: `Pengirim bukan anggota tim ${nama}, jadi tidak bisa memindahkan tugas ke sana.` };
+      const pindah = new Map();
+      const gagal = [];
+      for (const n of (Array.isArray(id) ? id : [id]).filter(Boolean)) {
+        const { t, error } = ambil(n);
+        if (error) gagal.push(error);
+        else if (t.status === T.STATUS.BATAL) gagal.push(`${n} sudah dibatalkan.`);
+        else if (t.tim === tim) gagal.push(`${n} memang sudah di tim ${nama}.${operator ? ' Kalau rekapnya yang belum benar, pakai kirim_ulang_rekap.' : ''}`);
+        else if (!T.timDari(db, t.untuk_nomor).includes(tim)) gagal.push(`${n} tidak bisa dipindah: ${T.namaDari(db, t.untuk_nomor, t.untuk_nama)} belum terdaftar di tim ${nama}. Operator bisa menambahkan perannya dulu.`);
+        else pindah.set(t.id, t);
+      }
+      if (!pindah.size) return { error: gagal.join(' ') || 'Tugas yang mana? Tanyakan nomornya.' };
+      const daftar = [...pindah.values()];
+      const rekap = await pindahTim(db, wa, daftar, tim);
+      ctx.kabar.push([`🔀 *${daftar.length === 1 ? 'Tugas' : `${daftar.length} tugas`} pindah ke tim ${nama}*\n${daftar.map((t) => `• *${T.formatId(t)}* ${t.isi}`).join('\n')}`, ...rekap].join('\n\n'));
+      return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis.', ...(gagal.length ? { gagal, lanjut: 'Beri tahu pengirim nomor yang gagal ini.' } : {}) };
     },
 
     async batalkan_tugas({ id }) {

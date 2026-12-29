@@ -18,6 +18,7 @@ Dipakai selama data master belum ada. Orang chat bot secara pribadi, bot merapik
 
 - **Balasan dua arah:** balas (reply) laporan bot di grup, isinya diteruskan ke pengirim laporan (ditandai reaksi 📨). Pengirim bisa membalas lagi dari chat pribadi dengan reply pesannya. Kalau tidak di-reply, bot bertanya dulu itu balasan, laporan baru, atau tugas, jadi tidak ada yang masuk grup tanpa sengaja. Pesan grup yang tidak membalas laporan bot tidak dibaca.
 - **Salah isi:** bilang ke bot, koreksinya dikirim ulang dengan tanda KOREKSI. **Salah kirim:** "hapus LAP-0012". Lewat 48 jam pesan tidak bisa dihapus, jadi bot mengirim pemberitahuan batal. Yang boleh: pengirimnya atau operator.
+- **Hapus pesan bot di grup:** operator membalas (reply) pesannya di grup dengan "hapus", atau lewat chat pribadi: "hapus rekap tadi di grup Canvassing". Berlaku untuk rekap, siaran, jawaban, dan laporan (laporannya ikut tercatat ditarik; pengirimnya sendiri juga boleh). Maksimal 48 jam, dan hanya pesan bot, bukan pesan orang lain.
 - **Riwayat:** "PO hari ini apa aja?", "detail LAP-0012". Tiap orang melihat laporannya sendiri dan jenis yang sesuai perannya (pembayaran hanya keuangan dan operator). Di grup, tag bot untuk melihat laporan grup itu.
 - **Angka:** angka di hasil rapi dibandingkan dengan pesan asli; yang berbeda diperingatkan di pratinjau.
 - **Ringkasan operator:** Senin sampai Jumat 17:00 WIB ke chat pribadi, termasuk tanya stok dan kendala yang belum dibalas (`RINGKASAN_OPERATOR`).
@@ -35,6 +36,8 @@ Anggota tim = orang dengan peran sales (Canvassing) atau growth (Growth). Perint
 - **Persetujuan tenggat:** yang ditugasi langsung ditanya lewat chat pribadi. Dia balas "setuju", atau menolak dengan usulan waktu lain atau alasannya. Pemberi tugas lalu menerima usulan itu, minta tetap, atau menawarkan waktu lain, dan bot menyampaikan bolak-balik sampai sepakat. Selama belum sepakat, tenggat yang lama tetap berlaku. Minta mundur setelah setuju lewat jalur yang sama. Tugas untuk diri sendiri tidak perlu persetujuan.
 - **Pengingat pribadi:** satu kali, 1 jam sebelum tenggat, atau 08:00 di hari itu kalau tenggatnya tanpa jam (juga di akhir pekan). Untuk diri sendiri tepat pada jamnya. Bisa diminta jam lain.
 - **Siapa ke siapa:** sesama anggota tim; operator ke siapa saja yang terdaftar. Tugas ke orang di luar dua tim itu tidak tampil di grup mana pun. Pengingat urusan pribadi untuk diri sendiri juga tidak tampil di grup.
+- **Salah tim:** "des-67 dan des-68 harusnya di grup Growth" memindahkan tugasnya, juga yang sudah selesai. Rekap terakhir yang telanjur memuatnya (maksimal 48 jam) dikirim ulang dengan benar di grup lama dan grup barunya, lalu yang salah dihapus. Yang boleh: pemberi tugas, yang ditugasi, atau operator, dan orang yang ditugasi harus anggota tim tujuannya. Untuk anggota dua tim, tugas baru yang timnya tidak disebut mengikuti tim tugas terakhirnya, dan nama timnya ditulis di kabarnya.
+- **Kirim ulang rekap:** operator bilang "kirim ulang rekap sore Growth" lewat chat pribadi, atau men-tag bot di grup timnya. Isinya diperbarui dan yang lama dihapus otomatis. Bisa untuk daftar pagi dan rekap sore dalam 48 jam terakhir.
 - **Perkembangan:** balas "selesai", "des-02 dan des-05 selesai", atau "semua selesai" (hanya kena tugas milik yang membalas), atau ceritakan kendalanya; pemberi tugas dikabari dan bisa menanggapi lewat bot. Yang ditugasi boleh menunda pengingatnya, tapi mengubah tenggat atau membatalkan hanya pemberi tugas atau operator.
 - **Pagi 08:00, Senin sampai Jumat, chat pribadi:** satu pesan per orang berisi tugasnya hari ini dan yang telat, tenggat dari hari sebelumnya yang menunggu jawabannya, dan tugas darinya yang lewat tenggat tapi tidak tampil di grup mana pun. Pengingat jam 08:00 untuk tugas yang sudah tertulis di sini tidak dikirim lagi.
 - **Pagi 08:00, Senin sampai Jumat, grup:** cuma tugas yang sudah lewat tenggat dan belum selesai, per orang dengan tag nama. Tugas hari ini hanya masuk ke chat pribadi orangnya. Bisa dibalas langsung ("des-02 selesai"). Tidak dikirim kalau tidak ada yang lewat, atau kalau bot baru nyala setelah jam 12.
@@ -44,7 +47,7 @@ Anggota tim = orang dengan peran sales (Canvassing) atau growth (Growth). Perint
 - **File:** foto, PDF, voice note, video, atau file apa pun di pesan yang sama ikut ke orangnya saat memberi tugas, membalas, melapor kendala, atau selesai. File tugas dikirim lagi saat pengingat dan bisa diminta ("mana foto des-02?"). File yang dikirim lebih dulu, sebelum bilang itu tugas, tetap bisa dipakai. Di grup, file ikut kalau menempel di pesan yang men-tag bot atau kalau men-tag bot sambil membalas file itu.
 - Tugas berulang ("tiap Senin") belum ada. Pengingat yang gagal terkirim dicoba 5 kali, lalu pemberi tugas diberi tahu.
 
-Datanya di tabel `tugas`, `tugas_pesan`, dan `tugas_file` (filenya di `data/laporan/`). Jam bawaannya dari `JAM_TUGAS_PAGI` dan `JAM_TUGAS_SORE`.
+Datanya di tabel `tugas`, `tugas_pesan`, `tugas_file` (filenya di `data/laporan/`), dan `pesan_grup` (semua pesan bot di grup). Jam bawaannya dari `JAM_TUGAS_PAGI` dan `JAM_TUGAS_SORE`.
 
 ### Siaran (khusus owner)
 

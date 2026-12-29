@@ -180,3 +180,12 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - `susunSoreHr` di `rekap-tugas.js` mengelompokkan per orang: Belum, Selesai (dengan judul tugasnya), lalu jumlah laporan masuk. Sebelumnya yang selesai cuma deretan nomor di satu baris.
 - Orang yang masih punya tugas belum selesai tampil lebih dulu dan hanya mereka yang ditag.
 - Opsi `tagih` di `barisTugas` sekarang memakai poin biasa, karena tandanya sudah ada di judul Belum. Format Canvassing tidak berubah.
+
+## Mode Komunikasi: pindah tim, kirim ulang rekap, hapus pesan grup (2026-12-29)
+
+- Penyebab awal: anggota dua tim yang timnya tidak disebut selalu dapat tim pertama di `TIM` (Canvassing). Sekarang mengikuti tim tugas terakhirnya (`timTerakhir`), dan nama timnya ditulis di kabar tugas.
+- `pindah_tim` memindahkan tugas, termasuk yang sudah selesai, lalu membetulkan rekap terakhir yang memuatnya di grup lama dan grup barunya. Rekap baru dikirim dulu, baru yang lama dihapus.
+- `kirim-rekap.js` baru: dipakai jadwal dan kirim ulang. Rekap yang dikirim ulang memakai waktu kirim aslinya, jadi tanggalnya tidak berubah dan laporan yang masuk sesudahnya tidak ikut dihitung.
+- Tabel baru `pesan_grup` mencatat semua pesan bot di grup. Pesan dari sebelum ini tidak tercatat, jadi menghapusnya lewat balasan "hapus" di grupnya.
+- `hapus_pesan`, `cari_pesan_grup`, dan `kirim_ulang_rekap` hanya untuk operator. Di grup tim, kirim ulang terbatas untuk tim grup itu. Balasan "hapus" di grup ditangani tanpa model.
+- Diuji dengan AI sungguhan untuk 17 percakapan. Temuannya: "hapus rekap ini, salah grup" sempat ikut memindahkan tugasnya, jadi aturannya dipertegas.

@@ -478,6 +478,19 @@ CREATE TABLE IF NOT EXISTS tugas_pesan (
   PRIMARY KEY (pesan_id, chat_jid, tugas_id)
 );
 
+-- Semua pesan bot di grup (lihat komunikasi/pesan-grup.js). rekap: "TUGAS_SORE:GROWTH 2026-12-29", NULL untuk pesan lain
+CREATE TABLE IF NOT EXISTS pesan_grup (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_jid TEXT NOT NULL,
+  pesan_id TEXT NOT NULL,
+  teks TEXT,
+  rekap TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  dihapus_at TEXT,
+  UNIQUE (chat_jid, pesan_id)
+);
+CREATE INDEX IF NOT EXISTS idx_pesan_grup_rekap ON pesan_grup(rekap) WHERE rekap IS NOT NULL;
+
 -- File yang ikut di tugas, dikirim lagi saat pengingat. Satu file bisa dipakai beberapa tugas (tugas untuk semua tim).
 CREATE TABLE IF NOT EXISTS tugas_file (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

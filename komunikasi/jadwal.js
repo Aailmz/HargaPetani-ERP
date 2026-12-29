@@ -3,15 +3,14 @@
 
 const T = require('./tugas');
 const A = require('./atur-jadwal');
-const { susunPagi, susunSore, susunPagiPribadi } = require('./rekap-tugas');
+const { susunPagiPribadi } = require('./rekap-tugas');
+const { kirimRekap, sejakTerakhir } = require('./kirim-rekap');
 const { kirimRingkasan } = require('./ringkasan');
 const { TIM, grupUntuk } = require('./konfig');
 const { waktuWib } = require('../erp/pengingat');
-const { geserHari } = require('../utils');
 
 const MAKS_GAGAL = 5;
 const SIANG = '12:00'; // bot baru nyala siang: daftar pagi sudah tidak berguna
-const REKAP_MAKS_HARI = 14; // setelah lama berhenti, rekap tidak menumpuk lebih dari ini
 
 const keUtc = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
 
@@ -59,18 +58,6 @@ function buatJadwal({ db, wa }) {
     }
   }
 
-  /**
-   * Kapan rekap ini terakhir jalan. Dibaca dari catatannya, bukan dihitung dari jam: jamnya bisa berubah dan bisa ada libur.
-   * Belum pernah jalan: hari kerja sebelumnya di jam yang sama.
-   */
-  function sejakTerakhir(kunci, tanggal, refDate) {
-    const r = db.prepare("SELECT waktu FROM pengingat_log WHERE jenis = ? AND nomor = 'jadwal' AND periode < ? ORDER BY periode DESC LIMIT 1").get(kunci, tanggal);
-    if (r) return new Date(Math.max(Date.parse(`${r.waktu.replace(' ', 'T')}Z`), refDate - REKAP_MAKS_HARI * 86400000));
-    let sebelum = geserHari(tanggal, -1);
-    while (!A.hariKerja(sebelum)) sebelum = geserHari(sebelum, -1);
-    return new Date(`${sebelum}T${A.jamPada(db, kunci, tanggal)}:00+07:00`);
-  }
-
   async function cek(refDate = new Date()) {
     if (sibuk) return;
     sibuk = true;
@@ -93,17 +80,10 @@ function buatJadwal({ db, wa }) {
       await kalauWaktunya('TUGAS_PRIBADI', () => kirimPagiPribadi(refDate));
       await kirimPengingat(refDate);
       for (const tim of Object.keys(TIM)) {
-        const grup = grupUntuk(tim);
-        if (!grup) continue;
-        const kirim = async (susun) => {
-          const isi = susun(await wa.anggotaGrup(grup));
-          if (isi) await wa.kirimDaftarTugas(grup, isi);
-          if (isi) console.log(`🗓️ Daftar tugas ${TIM[tim].nama} terkirim ke grup (${isi.ids.length} tugas).`);
-        };
-        await kalauWaktunya(`TUGAS_PAGI:${tim}`, () => kirim((a) => susunPagi(db, tim, a, refDate)));
-        await kalauWaktunya(`TUGAS_SORE:${tim}`, () => kirim((a) => susunSore(db, tim, sejakTerakhir(`TUGAS_SORE:${tim}`, tanggal, refDate), a, refDate)));
+        if (!grupUntuk(tim)) continue;
+        for (const pesan of ['TUGAS_PAGI', 'TUGAS_SORE']) await kalauWaktunya(`${pesan}:${tim}`, () => kirimRekap(db, wa, { tim, pesan, tanggal, refDate }));
       }
-      await kalauWaktunya('RINGKASAN', () => kirimRingkasan(db, wa, sejakTerakhir('RINGKASAN', tanggal, refDate), refDate));
+      await kalauWaktunya('RINGKASAN', () => kirimRingkasan(db, wa, sejakTerakhir(db, 'RINGKASAN', tanggal, refDate), refDate));
     } catch (err) {
       console.error('❌ Jadwal gagal:', err.message);
     } finally {

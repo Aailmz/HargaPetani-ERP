@@ -20,12 +20,13 @@ function perOrang(db, rows, anggota, refDate) {
   return { bagian, mentions };
 }
 
-const laporanSejak = (db, tim, sejak) => lapLib.daftarLaporan(db, { jenis: [tim], sejakUtc: sejak.toISOString().slice(0, 19).replace('T', ' '), limit: 100 });
+const keUtc = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+const laporanSejak = (db, tim, sejak, sampai) => lapLib.daftarLaporan(db, { jenis: [tim], sejakUtc: keUtc(sejak), sampaiUtc: sampai && keUtc(sampai), limit: 100 });
 
 /** Jumlah laporan tim per orang: "Budi (2), Rani (1)", atau null kalau tidak ada. */
-function laporanMasuk(db, tim, sejak) {
+function laporanMasuk(db, tim, sejak, sampai) {
   const hitung = new Map();
-  for (const l of laporanSejak(db, tim, sejak)) hitung.set(lapLib.namaPengirim(db, l), (hitung.get(lapLib.namaPengirim(db, l)) || 0) + 1);
+  for (const l of laporanSejak(db, tim, sejak, sampai)) hitung.set(lapLib.namaPengirim(db, l), (hitung.get(lapLib.namaPengirim(db, l)) || 0) + 1);
   return hitung.size ? [...hitung].map(([n, j]) => `${n} (${j})`).join(', ') : null;
 }
 
@@ -33,10 +34,10 @@ function laporanMasuk(db, tim, sejak) {
  * Tim dengan `hr`: per orang, tugas yang belum selesai (tenggatnya sampai hari ini), yang selesai sejak rekap sebelumnya,
  * dan jumlah laporannya. Yang ditag cuma yang masih punya tugas belum selesai. null kalau tidak ada apa-apa.
  */
-function susunSoreHr(db, tim, sejak, anggota, refDate) {
+function susunSoreHr(db, tim, sejak, anggota, refDate, sampai) {
   const { tanggal } = waktuWib(refDate);
   const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: tanggal, selesaiSejak: T.sekarang(sejak), limit: 200 });
-  const laporan = laporanSejak(db, tim, sejak);
+  const laporan = laporanSejak(db, tim, sejak, sampai);
   if (!rows.length && !laporan.length) return null;
 
   const orang = new Map(); // nomor -> { nama, belum, selesai, laporan }
@@ -77,12 +78,15 @@ function susunPagi(db, tim, anggota = new Map(), refDate = new Date()) {
   return { teks, mentions, ids: rows.map((t) => t.id) };
 }
 
-/** Yang selesai sejak rekap sebelumnya (Date), dan yang masih terbuka. null kalau tidak ada apa-apa. */
-function susunSore(db, tim, sejak, anggota = new Map(), refDate = new Date()) {
-  if (TIM[tim].hr) return susunSoreHr(db, tim, sejak, anggota, refDate);
+/**
+ * Yang selesai sejak rekap sebelumnya (Date), dan yang masih terbuka. null kalau tidak ada apa-apa.
+ * `sampai` diisi saat rekap lama dikirim ulang, supaya laporan yang masuk sesudahnya tidak ikut dihitung.
+ */
+function susunSore(db, tim, sejak, anggota = new Map(), refDate = new Date(), sampai) {
+  if (TIM[tim].hr) return susunSoreHr(db, tim, sejak, anggota, refDate, sampai);
   const w = waktuWib(refDate);
   const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: w.tanggal, selesaiSejak: T.sekarang(sejak), limit: 200 }).sort((a, b) => (a.status !== 'SELESAI') - (b.status !== 'SELESAI'));
-  const laporan = laporanMasuk(db, tim, sejak);
+  const laporan = laporanMasuk(db, tim, sejak, sampai);
   if (!rows.length && !laporan) return null;
 
   const selesai = rows.filter((t) => t.status === 'SELESAI').length;

@@ -8,10 +8,11 @@ const { jidDariNomor } = require('../erp/notif');
 const { grupUntuk, JENIS } = require('./konfig');
 const tugasLib = require('./tugas');
 const siaranLib = require('./siaran');
+const PG = require('./pesan-grup');
 const { nomorDariJid } = require('../utils');
 
 const MAKS_CAPTION = 1000;
-const TARIK_MAKS_JAM = 48; // setelah ini WhatsApp tidak bisa lagi menghapus pesan untuk semua orang
+const TARIK_MAKS_JAM = PG.HAPUS_MAKS_JAM;
 const JEDA_MS = Number(process.env.JEDA_KIRIM_MS ?? 400);
 const tunggu = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -45,6 +46,18 @@ function buatPengirim({ db, getSock, riwayat }) {
     return r;
   }
 
+  /** Hapus satu pesan bot untuk semua orang. false kalau gagal. */
+  async function hapusPesan(jid, pesanId) {
+    try {
+      await getSock().sendMessage(jid, { delete: { remoteJid: jid, fromMe: true, id: pesanId } });
+      PG.tandaiDihapus(db, jid, pesanId);
+      return true;
+    } catch (err) {
+      console.error('❌ Hapus pesan gagal:', err.message);
+      return false;
+    }
+  }
+
   /**
    * Teks + file ke satu chat. Teks jadi caption file pertama kalau muat, sisanya menyusul.
    * Melempar error hanya kalau pesan utamanya gagal; file yang gagal dihitung saja.
@@ -52,6 +65,10 @@ function buatPengirim({ db, getSock, riwayat }) {
   async function kirimPaket(jid, teks, files, opsi, saatTerkirim) {
     const urut = [...files].sort((a, b) => (a.tipe === 'voice') - (b.tipe === 'voice'));
     const gagal = [];
+    const catat = (terkirim, isi) => {
+      PG.catat(db, jid, terkirim?.key?.id, isi);
+      saatTerkirim(terkirim, isi);
+    };
     let mulai = 0;
     let utama = null;
     if (urut[0] && urut[0].tipe !== 'voice' && teks.length <= MAKS_CAPTION) {
@@ -63,11 +80,11 @@ function buatPengirim({ db, getSock, riwayat }) {
       }
     }
     if (!utama) utama = await getSock().sendMessage(jid, { text: teks }, opsi);
-    saatTerkirim(utama, teks);
+    catat(utama, teks);
     for (const f of urut.slice(mulai)) {
       await tunggu(JEDA_MS);
       try {
-        saatTerkirim(await getSock().sendMessage(jid, muatanFile(f)), f.nama_asli || f.namaAsli || `[${f.tipe}]`);
+        catat(await getSock().sendMessage(jid, muatanFile(f)), f.nama_asli || f.namaAsli || `[${f.tipe}]`);
       } catch (err) {
         gagal.push(f.nama_asli || f.namaAsli || f.tipe);
         console.error('❌ Kirim file laporan gagal:', err.message);
@@ -125,18 +142,11 @@ function buatPengirim({ db, getSock, riwayat }) {
     const pesan = lapLib.pesanLaporan(db, id);
     let berhasil = 0;
     if (bisaHapus) {
-      for (const p of pesan) {
-        try {
-          await getSock().sendMessage(p.chat_jid, { delete: { remoteJid: p.chat_jid, fromMe: true, id: p.pesan_id } });
-          berhasil++;
-        } catch (err) {
-          console.error('❌ Tarik pesan gagal:', err.message);
-        }
-      }
+      for (const p of pesan) if (await hapusPesan(p.chat_jid, p.pesan_id)) berhasil++;
     }
     if (berhasil < pesan.length) {
       const perChat = new Map(pesan.map((p) => [p.chat_jid, p]).reverse());
-      for (const [jid, p] of perChat) await getSock().sendMessage(jid, { text: `🚫 *DIBATALKAN* · ${lapLib.formatId(id)}\n${lap.judul}\nDibatalkan oleh ${olehNama}. Abaikan laporan ini.` }, { quoted: lapLib.untukDikutip(p) });
+      for (const [jid, p] of perChat) await kirimPaket(jid, `🚫 *DIBATALKAN* · ${lapLib.formatId(id)}\n${lap.judul}\nDibatalkan oleh ${olehNama}. Abaikan laporan ini.`, [], { quoted: lapLib.untukDikutip(p) }, () => {});
     }
     db.prepare(`UPDATE laporan SET status = 'DITARIK', isi_lama_json = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(id);
     return { ok: true, dihapus: berhasil === pesan.length };
@@ -239,13 +249,8 @@ function buatPengirim({ db, getSock, riwayat }) {
     const gagal = new Set();
     // di mode percobaan satu pesan mewakili beberapa grup, cukup dihapus sekali
     for (const x of new Map(rows.map((r) => [`${r.chat_jid} ${r.pesan_id}`, r])).values()) {
-      try {
-        await getSock().sendMessage(x.chat_jid, { delete: { remoteJid: x.chat_jid, fromMe: true, id: x.pesan_id } });
-        await tunggu(JEDA_MS);
-      } catch (err) {
-        console.error('❌ Tarik siaran gagal:', err.message);
-        gagal.add(x.sasaran);
-      }
+      if (await hapusPesan(x.chat_jid, x.pesan_id)) await tunggu(JEDA_MS);
+      else gagal.add(x.sasaran);
     }
     db.prepare("UPDATE siaran SET status = 'DITARIK' WHERE id = ?").run(id);
     return { gagal: [...gagal] };
@@ -262,12 +267,14 @@ function buatPengirim({ db, getSock, riwayat }) {
     }
   }
 
-  async function kirimDaftarTugas(grupJid, { teks, mentions, ids }) {
+  /** rekap: kode rekapnya, supaya nanti bisa diganti (lihat kirim-rekap.js). */
+  async function kirimDaftarTugas(grupJid, { teks, mentions, ids }, rekap) {
     const r = await getSock().sendMessage(grupJid, { text: teks, mentions });
+    PG.catat(db, grupJid, r?.key?.id, teks, rekap);
     tugasLib.catatPesan(db, grupJid, r?.key?.id, ids);
   }
 
-  return { terakhir, kirimTugas, kirimSiaran, tarikSiaran, anggotaGrup, kirimDaftarTugas, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
+  return { terakhir, kirimTugas, kirimSiaran, tarikSiaran, anggotaGrup, kirimDaftarTugas, hapusPesan, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
 }
 
 module.exports = { buatPengirim, TANDA_TERUSAN };

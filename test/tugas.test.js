@@ -505,13 +505,15 @@ describe('Daftar pagi dan rekap sore', () => {
     assert.equal(ke(G.GROWTH).length, 0);
   });
 
-  it('sore Growth: tagih yang lewat dan yang jatuh hari ini, tanya mana yang selesai; yang sudah selesai cukup satu baris', async () => {
-    S.anggota[G.GROWTH] = [{ id: '999@lid', phoneNumber: jid(BUDI) }];
+  it('sore Growth: per orang, yang belum lalu yang selesai; yang ditag cuma yang masih punya tugas', async () => {
+    S.anggota[G.GROWTH] = [{ id: '999@lid', phoneNumber: jid(BUDI) }, { id: '888@lid', phoneNumber: jid(RANI) }];
     const a = langsung({ isi: 'Beres Sabtu', untuk: { nomor: RANI, nama: 'Rani' } });
     T.perbarui(db, a.id, { status: 'SELESAI', selesai_at: '2027-01-02 10:00' });
     const b = langsung({ isi: 'Kirim laporan', tenggat: '2027-01-01' });
     const c = langsung({ isi: 'Cetak brosur', tenggat: SENIN });
-    langsung({ isi: 'Nanti malam', tenggat: `${SENIN} 19:00` });
+    const d = langsung({ isi: 'Pesan banner' });
+    T.perbarui(db, d.id, { status: 'SELESAI', selesai_at: '2027-01-02 11:00' });
+    const e = langsung({ isi: 'Nanti malam', tenggat: `${SENIN} 19:00` });
     langsung({ isi: 'Besok', tenggat: '2027-01-05' });
     await jadwal.cek(wib(SENIN, '16:59'));
     S.kiriman = [];
@@ -520,10 +522,10 @@ describe('Daftar pagi dan rekap sore', () => {
     assert.equal(ke(G.GROWTH).length, 1);
     const [ib, ic] = [b, c].map(T.formatId);
     assert.equal(ke(G.GROWTH)[0].isi.text, [
-      '🌇 *Tugas Growth yang sudah lewat* · Senin, 4 Januari 2027',
-      `*Budi Santoso* @999\n🔴 *${ib}* Kirim laporan (tenggat Jumat, 1 Jan)\n🔴 *${ic}* Cetak brosur (hari ini)\n▫️ *${T.formatId(tugas(c.id + 1))}* Nanti malam (hari ini jam 19:00)`,
-      `Mana yang sudah selesai? Balas pesan ini, misalnya "${ib} dan ${ic} selesai".`,
-      `_✅ Selesai: ${T.formatId(a)} (Rani)_`,
+      '🌇 *Rekap tugas Growth* · Senin, 4 Januari 2027\n✅ Selesai 2 · 🔴 Belum 3',
+      `*Budi Santoso* @999\n🔴 *Belum (3)*\n• ${ib} Kirim laporan (tenggat Jumat, 1 Jan)\n• ${ic} Cetak brosur (hari ini)\n• ${T.formatId(e)} Nanti malam (hari ini jam 19:00)\n✅ *Selesai (1)*\n• ${T.formatId(d)} Pesan banner`,
+      `*Rani*\n✅ *Selesai (1)*\n• ${T.formatId(a)} Beres Sabtu`,
+      `Ada yang sebenarnya sudah selesai? Balas pesan ini, misalnya "${ib} dan ${ic} selesai".`,
     ].join('\n\n'));
     assert.deepEqual(ke(G.GROWTH)[0].isi.mentions, ['999@lid']);
   });
@@ -535,8 +537,8 @@ describe('Daftar pagi dan rekap sore', () => {
     T.perbarui(db, langsung({ isi: 'x' }).id, { status: 'SELESAI', selesai_at: '2027-01-05 10:00' });
     T.perbarui(db, tugas(tugas().id - 1).id, { tenggat: '2027-01-08' });
     await jadwal.cek(wib('2027-01-05', '17:00'));
-    assert.match(teksKe(G.GROWTH), /^🌇 \*Tugas Growth\* · Selasa, 5 Januari 2027\n\n👍 Tidak ada tugas yang lewat\.\n\n_✅ Selesai: /);
-    assert.doesNotMatch(teksKe(G.GROWTH), /Mana yang/);
+    assert.match(teksKe(G.GROWTH), /^🌇 \*Rekap tugas Growth\* · Selasa, 5 Januari 2027\n👍 Tidak ada tugas yang lewat\.\n\n\*Budi Santoso\*\n✅ \*Selesai \(1\)\*\n• [a-z]{3}-\d+ x$/);
+    assert.doesNotMatch(teksKe(G.GROWTH), /Ada yang sebenarnya/);
   });
 
   it('sore Canvassing: selesai dan belum, termasuk yang selesai sejak rekap Jumat; tugas yang belum selesai muncul lagi besok', async () => {

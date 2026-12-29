@@ -174,3 +174,9 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 
 - `susunPagi` di `rekap-tugas.js` sekarang satu untuk semua tim dan hanya memuat tugas yang sudah lewat tenggat. `susunPagiHr` dihapus; `hr` di `konfig.js` tinggal menentukan format sore.
 - Tugas hari ini dan tugas lama tanpa tenggat tetap dikirim ke orangnya lewat `susunPagiPribadi`. Tugas yang tenggatnya masih nanti minggu itu tidak dikirim otomatis pagi-pagi, tapi bisa ditanyakan ke bot.
+
+## Mode Komunikasi: rekap sore Growth per orang (2026-12-29)
+
+- `susunSoreHr` di `rekap-tugas.js` mengelompokkan per orang: Belum, Selesai (dengan judul tugasnya), lalu jumlah laporan masuk. Sebelumnya yang selesai cuma deretan nomor di satu baris.
+- Orang yang masih punya tugas belum selesai tampil lebih dulu dan hanya mereka yang ditag.
+- Opsi `tagih` di `barisTugas` sekarang memakai poin biasa, karena tandanya sudah ada di judul Belum. Format Canvassing tidak berubah.

@@ -178,13 +178,13 @@ describe('Rekap setelah libur atau ganti jam', () => {
     S.kiriman = [];
     for (const tgl of [SELASA, RABU, KAMIS]) await jadwal.cek(wib(tgl, '17:00'));
     assert.equal(ke(G.GROWTH).length, 1);
-    assert.match(teksKe(G.GROWTH), new RegExp(`Selesai: ${T.formatId(libur)} \\(Budi Santoso\\) · 📝 Laporan masuk: Budi Santoso \\(1\\)`));
+    assert.match(teksKe(G.GROWTH), new RegExp(`✅ \\*Selesai \\(1\\)\\*\\n• ${T.formatId(libur)} Beres pas libur\\n📝 Laporan masuk: 1`));
     assert.match(teksKe(ADMIN), /Laporan pas libur/);
   });
 
   it('jam digeser: tidak ada yang terlewat dan tidak ada yang dobel', async () => {
     await jadwal.cek(wib(SENIN, '17:00'));
-    const ada = (t) => teksKe(G.GROWTH).includes(`${T.formatId(t)} (`);
+    const ada = (t) => teksKe(G.GROWTH).includes(`• ${T.formatId(t)} ${t.isi}`);
     const sebelum = beres('Sebelum rekap Senin', `${SENIN} 16:00`);
     const sesudah = beres('Sesudah rekap Senin', `${SENIN} 17:30`);
     A.ubahJam(db, { kunci: ['TUGAS_SORE:GROWTH'], jam: '15:00', dari: SELASA, sampai: SELASA });

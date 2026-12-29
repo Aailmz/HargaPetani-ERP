@@ -167,8 +167,8 @@ const telat = (t, refDate) => terbuka(t) && !!t.tenggat && sudahLewat(t.tenggat,
 const giliran = (t) => (!terbuka(t) || t.persetujuan === SEPAKAT.SETUJU ? null : t.persetujuan === SEPAKAT.MENUNGGU ? t.untuk_nomor : t.dari_nomor);
 
 /**
- * Satu baris di daftar. `untukSiapa`: tulis juga nama orangnya. `tagih`: untuk daftar yang isinya sudah lewat semua,
- * jadi cukup tenggatnya, dan yang jatuh hari ini tanpa jam ikut ditandai merah.
+ * Satu baris di daftar. `untukSiapa`: tulis juga nama orangnya. `tagih`: untuk daftar di bawah judul "Belum",
+ * jadi cukup poin biasa dan tenggatnya, tanpa pemberi tugas.
  */
 function barisTugas(db, t, { untukSiapa = false, tagih = false, refDate } = {}) {
   const hariIni = sekarang(refDate).slice(0, 10);
@@ -185,8 +185,8 @@ function barisTugas(db, t, { untukSiapa = false, tagih = false, refDate } = {}) 
   if (t.status === STATUS.KENDALA) info.push(`kendala: ${t.kendala}`);
   if (t.status === STATUS.SELESAI && t.catatan) info.push(t.catatan);
   if (terbuka(t) && fileTugas(db, t.id).length) info.push('📎 ada file');
-  const tanda = t.status === STATUS.SELESAI ? '✅' : t.status === STATUS.KENDALA ? '⚠️' : t.status === STATUS.BATAL ? '🚫' : telat(t, refDate) || (tagih && t.tenggat === hariIni) ? '🔴' : '▫️';
-  return `${tanda} *${formatId(t)}* ${t.isi}${info.length ? ` (${info.join(' · ')})` : ''}`;
+  const tanda = tagih ? '•' : t.status === STATUS.SELESAI ? '✅' : t.status === STATUS.KENDALA ? '⚠️' : t.status === STATUS.BATAL ? '🚫' : telat(t, refDate) ? '🔴' : '▫️';
+  return `${tanda} ${tagih ? formatId(t) : `*${formatId(t)}*`} ${t.isi}${info.length ? ` (${info.join(' · ')})` : ''}`;
 }
 
 const PENUTUP_KARTU = {

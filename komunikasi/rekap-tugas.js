@@ -8,43 +8,61 @@ const { waktuWib } = require('../erp/pengingat');
 const judulTanggal = (tanggal) => new Date(`${tanggal}T00:00:00Z`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** Kelompokkan per orang; yang ada di grup ditag, yang tidak cukup disebut namanya. */
-function perOrang(db, rows, anggota, refDate, opsi = {}) {
+function perOrang(db, rows, anggota, refDate) {
   const grup = new Map();
   for (const t of rows) grup.set(t.untuk_nomor, [...(grup.get(t.untuk_nomor) || []), t]);
   const mentions = [];
   const bagian = [...grup].map(([nomor, milik]) => {
     const jid = anggota.get(nomor);
     if (jid) mentions.push(jid);
-    return `*${T.namaDari(db, nomor, milik[0].untuk_nama)}*${jid ? ` @${jid.split('@')[0]}` : ''}\n${milik.map((t) => T.barisTugas(db, t, { ...opsi, refDate })).join('\n')}`;
+    return `*${T.namaDari(db, nomor, milik[0].untuk_nama)}*${jid ? ` @${jid.split('@')[0]}` : ''}\n${milik.map((t) => T.barisTugas(db, t, { refDate })).join('\n')}`;
   });
   return { bagian, mentions };
 }
 
+const laporanSejak = (db, tim, sejak) => lapLib.daftarLaporan(db, { jenis: [tim], sejakUtc: sejak.toISOString().slice(0, 19).replace('T', ' '), limit: 100 });
+
 /** Jumlah laporan tim per orang: "Budi (2), Rani (1)", atau null kalau tidak ada. */
 function laporanMasuk(db, tim, sejak) {
   const hitung = new Map();
-  for (const l of lapLib.daftarLaporan(db, { jenis: [tim], sejakUtc: sejak.toISOString().slice(0, 19).replace('T', ' '), limit: 100 })) hitung.set(lapLib.namaPengirim(db, l), (hitung.get(lapLib.namaPengirim(db, l)) || 0) + 1);
+  for (const l of laporanSejak(db, tim, sejak)) hitung.set(lapLib.namaPengirim(db, l), (hitung.get(lapLib.namaPengirim(db, l)) || 0) + 1);
   return hitung.size ? [...hitung].map(([n, j]) => `${n} (${j})`).join(', ') : null;
 }
 
 /**
- * Tim dengan `hr`: tagih semua yang tenggatnya sampai hari ini dan tanyakan mana yang sudah selesai. Yang selesai sejak
- * rekap sebelumnya dan jumlah laporan masuk cukup satu baris. null kalau tidak ada apa-apa.
+ * Tim dengan `hr`: per orang, tugas yang belum selesai (tenggatnya sampai hari ini), yang selesai sejak rekap sebelumnya,
+ * dan jumlah laporannya. Yang ditag cuma yang masih punya tugas belum selesai. null kalau tidak ada apa-apa.
  */
 function susunSoreHr(db, tim, sejak, anggota, refDate) {
   const { tanggal } = waktuWib(refDate);
   const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: tanggal, selesaiSejak: T.sekarang(sejak), limit: 200 });
-  const laporan = laporanMasuk(db, tim, sejak);
-  if (!rows.length && !laporan) return null;
-  const lewat = rows.filter(T.terbuka);
-  const selesai = rows.filter((t) => !T.terbuka(t)).map((t) => `${T.formatId(t)} (${T.namaDari(db, t.untuk_nomor, t.untuk_nama)})`);
-  const { bagian, mentions } = perOrang(db, lewat, anggota, refDate, { tagih: true });
-  const ringkas = [selesai.length ? `✅ Selesai: ${selesai.join(', ')}` : null, laporan ? `📝 Laporan masuk: ${laporan}` : null].filter(Boolean).join(' · ');
+  const laporan = laporanSejak(db, tim, sejak);
+  if (!rows.length && !laporan.length) return null;
+
+  const orang = new Map(); // nomor -> { nama, belum, selesai, laporan }
+  const milik = (nomor, nama) => orang.get(nomor) || orang.set(nomor, { nama, belum: [], selesai: [], laporan: 0 }).get(nomor);
+  const belum = rows.filter(T.terbuka);
+  const selesai = rows.filter((t) => !T.terbuka(t)).sort((a, b) => a.id - b.id);
+  // yang belum didahulukan, jadi orang yang masih ditunggu ada di atas
+  for (const t of belum) milik(t.untuk_nomor, T.namaDari(db, t.untuk_nomor, t.untuk_nama)).belum.push(t);
+  for (const t of selesai) milik(t.untuk_nomor, T.namaDari(db, t.untuk_nomor, t.untuk_nama)).selesai.push(t);
+  for (const l of laporan) milik(l.pengirim_nomor, lapLib.namaPengirim(db, l)).laporan += 1;
+
+  const mentions = [];
+  const bagian = [...orang].map(([nomor, o]) => {
+    const jid = o.belum.length ? anggota.get(nomor) : null;
+    if (jid) mentions.push(jid);
+    return [
+      `*${o.nama}*${jid ? ` @${jid.split('@')[0]}` : ''}`,
+      ...(o.belum.length ? [`🔴 *Belum (${o.belum.length})*`, ...o.belum.map((t) => T.barisTugas(db, t, { tagih: true, refDate }))] : []),
+      ...(o.selesai.length ? [`✅ *Selesai (${o.selesai.length})*`, ...o.selesai.map((t) => `• ${T.formatId(t)} ${t.isi}`)] : []),
+      o.laporan ? `📝 Laporan masuk: ${o.laporan}` : null,
+    ].filter(Boolean).join('\n');
+  });
   const teks = [
-    `🌇 *Tugas ${TIM[tim].nama}${lewat.length ? ' yang sudah lewat' : ''}* · ${judulTanggal(tanggal)}`,
-    ...(lewat.length ? bagian : ['👍 Tidak ada tugas yang lewat.']),
-    lewat.length ? `Mana yang sudah selesai? Balas pesan ini, misalnya "${lewat.slice(0, 2).map(T.formatId).join(' dan ')} selesai".` : null,
-    ringkas ? `_${ringkas}_` : null,
+    `🌇 *Rekap tugas ${TIM[tim].nama}* · ${judulTanggal(tanggal)}\n${belum.length ? `✅ Selesai ${selesai.length} · 🔴 Belum ${belum.length}` : '👍 Tidak ada tugas yang lewat.'}`,
+    ...bagian,
+    belum.length ? `Ada yang sebenarnya sudah selesai? Balas pesan ini, misalnya "${belum.slice(0, 2).map(T.formatId).join(' dan ')} selesai".` : null,
   ].filter(Boolean).join('\n\n');
   return { teks, mentions, ids: rows.map((t) => t.id) };
 }

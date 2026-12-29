@@ -13,7 +13,7 @@ const JENIS = {
   KENDALA: { label: 'Kendala', emoji: '⚠️', env: null, tujuan: 'operator', keterangan: 'masalah yang perlu diputuskan operator; dikirim ke chat pribadi operator, bukan ke grup' },
 };
 // Tim yang memakai tugas. Anggotanya = orang dengan peran ini; daftar pagi dan rekap sore masuk ke grup laporan jenisnya.
-// hr: sorenya menagih tugas yang sudah lewat, bukan rekap biasa (lihat rekap-tugas.js).
+// hr: rekap sorenya memisahkan yang belum dan yang selesai per orang, lalu menagih yang belum (lihat rekap-tugas.js).
 const TIM = {
   CANVASSING: { peran: 'SALES', nama: 'Canvassing' },
   GROWTH: { peran: 'GROWTH', nama: 'Growth', hr: true },

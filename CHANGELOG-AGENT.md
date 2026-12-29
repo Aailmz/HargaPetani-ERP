@@ -169,3 +169,8 @@ Semua asumsi di bawah diterapkan di kode dan ditempatkan terpusat agar mudah diu
 - File yang dikirim sebelum bot bertanya tetap bisa ikut balasan lewat `lampiran_dari`. File balasan ditandai `ikut`, jadi tidak lagi ditawarkan sebagai laporan kosong.
 - Kalimat seperti "tugas pending ..." atau "tugas Rani: ..." dicatat sebagai tugas (tenggat ditanyakan dulu). Bagian "pending" di dalam laporan kerja tetap ikut laporannya.
 - Diuji dengan AI sungguhan untuk 6 percakapan, termasuk balasan dengan reply, koreksi laporan, dan laporan sore biasa.
+
+## Mode Komunikasi: daftar pagi grup cuma yang terlewat (2026-12-29)
+
+- `susunPagi` di `rekap-tugas.js` sekarang satu untuk semua tim dan hanya memuat tugas yang sudah lewat tenggat. `susunPagiHr` dihapus; `hr` di `konfig.js` tinggal menentukan format sore.
+- Tugas hari ini dan tugas lama tanpa tenggat tetap dikirim ke orangnya lewat `susunPagiPribadi`. Tugas yang tenggatnya masih nanti minggu itu tidak dikirim otomatis pagi-pagi, tapi bisa ditanyakan ke bot.

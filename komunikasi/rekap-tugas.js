@@ -4,7 +4,6 @@ const T = require('./tugas');
 const lapLib = require('./laporan');
 const { TIM } = require('./konfig');
 const { waktuWib } = require('../erp/pengingat');
-const { geserHari } = require('../utils');
 
 const judulTanggal = (tanggal) => new Date(`${tanggal}T00:00:00Z`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -26,27 +25,6 @@ function laporanMasuk(db, tim, sejak) {
   const hitung = new Map();
   for (const l of lapLib.daftarLaporan(db, { jenis: [tim], sejakUtc: sejak.toISOString().slice(0, 19).replace('T', ' '), limit: 100 })) hitung.set(lapLib.namaPengirim(db, l), (hitung.get(lapLib.namaPengirim(db, l)) || 0) + 1);
   return hitung.size ? [...hitung].map(([n, j]) => `${n} (${j})`).join(', ') : null;
-}
-
-/** Hari Minggu di minggu yang sama. */
-const akhirMinggu = (tanggal) => geserHari(tanggal, (7 - new Date(`${tanggal}T00:00:00Z`).getUTCDay()) % 7);
-
-/** Tim dengan `hr`: semua tugas terbuka yang terlewat, hari ini, dan sampai akhir minggu. null kalau kosong. */
-function susunPagiHr(db, tim, anggota, refDate) {
-  const { tanggal } = waktuWib(refDate);
-  const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: akhirMinggu(tanggal), limit: 200 });
-  if (!rows.length) return null;
-  const kelompok = { '🔴 *TERLEWAT, BELUM SELESAI*': [], '📅 *HARI INI*': [], '🗓️ *MINGGU INI*': [], '📌 *TANPA TENGGAT*': [] };
-  const [lewat, hariIni, mingguIni, tanpa] = Object.values(kelompok);
-  for (const t of rows) (!t.tenggat ? tanpa : T.telat(t, refDate) ? lewat : t.tenggat.startsWith(tanggal) ? hariIni : mingguIni).push(t);
-  const mentions = new Set();
-  const isi = Object.entries(kelompok).filter(([, r]) => r.length).map(([judul, r]) => {
-    const p = perOrang(db, r, anggota, refDate);
-    p.mentions.forEach((m) => mentions.add(m));
-    return [judul, ...p.bagian].join('\n\n');
-  });
-  const teks = [`☀️ *Tugas tim ${TIM[tim].nama}* · ${judulTanggal(tanggal)}`, ...isi, `_Sudah selesai atau ada kendala? Balas pesan ini, misalnya "${T.formatId(rows[0])} selesai", atau chat pribadi ke nomor ini._`].join('\n\n');
-  return { teks, mentions: [...mentions], ids: rows.map((t) => t.id) };
 }
 
 /**
@@ -71,14 +49,13 @@ function susunSoreHr(db, tim, sejak, anggota, refDate) {
   return { teks, mentions, ids: rows.map((t) => t.id) };
 }
 
-/** Tugas terbuka yang tenggatnya hari ini atau sudah telat (tugas lama tanpa tenggat ikut). null kalau kosong. */
+/** Pagi di grup cuma tugas yang sudah lewat tenggat; tugas hari ini dikirim ke orangnya (susunPagiPribadi). null kalau kosong. */
 function susunPagi(db, tim, anggota = new Map(), refDate = new Date()) {
-  if (TIM[tim].hr) return susunPagiHr(db, tim, anggota, refDate);
   const { tanggal } = waktuWib(refDate);
-  const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: tanggal, limit: 200 });
+  const rows = T.daftarTugas(db, { tim: [tim], sampaiTanggal: tanggal, limit: 200 }).filter((t) => T.telat(t, refDate));
   if (!rows.length) return null;
   const { bagian, mentions } = perOrang(db, rows, anggota, refDate);
-  const teks = [`☀️ *Tugas tim ${TIM[tim].nama}* · ${judulTanggal(tanggal)}`, ...bagian, `_Sudah selesai atau ada kendala? Balas pesan ini, misalnya "${T.formatId(rows[0])} selesai", atau chat pribadi ke nomor ini._`].join('\n\n');
+  const teks = [`☀️ *Tugas tim ${TIM[tim].nama}* · ${judulTanggal(tanggal)}`, '🔴 *TERLEWAT, BELUM SELESAI*', ...bagian, `_Sudah selesai atau ada kendala? Balas pesan ini, misalnya "${T.formatId(rows[0])} selesai", atau chat pribadi ke nomor ini._`].join('\n\n');
   return { teks, mentions, ids: rows.map((t) => t.id) };
 }
 

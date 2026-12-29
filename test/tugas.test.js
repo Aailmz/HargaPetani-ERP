@@ -429,48 +429,45 @@ describe('File', () => {
 describe('Daftar pagi dan rekap sore', () => {
   const SENIN = '2027-01-04';
 
-  it('pagi Canvassing: per orang dengan tag, yang telat ditandai, yang belum waktunya tidak ikut, sekali sehari', async () => {
-    S.anggota[G.CANVASSING] = [{ id: '999@lid', phoneNumber: jid(BUDI) }, { id: jid('6281000000000') }];
-    langsung({ tim: 'CANVASSING', isi: 'Telat', tenggat: '2027-01-01' });
-    langsung({ tim: 'CANVASSING', isi: 'Hari ini', tenggat: `${SENIN} 15:00` });
-    langsung({ tim: 'CANVASSING', isi: 'Tanpa tenggat', // tugas lama, sebelum tenggat diwajibkan
-      untuk: { nomor: RANI, nama: 'Rani' } });
-    langsung({ tim: 'CANVASSING', isi: 'Minggu depan', tenggat: '2027-01-11' });
-    langsung({ tim: 'CANVASSING', isi: 'Lusa', tenggat: '2027-01-06' });
-    await jadwal.cek(wib(SENIN, '07:59'));
-    assert.equal(ke(G.CANVASSING).length, 0);
-    await jadwal.cek(wib(SENIN, '08:00'));
-    await jadwal.cek(wib(SENIN, '08:01'));
-    assert.equal(ke(G.CANVASSING).length, 1);
-    assert.equal(ke(G.GROWTH).length, 0);
-    const { text, mentions } = ke(G.CANVASSING)[0].isi;
-    assert.match(text, /Tugas tim Canvassing\* · Senin, 4 Januari 2027/);
-    assert.match(text, /\*Budi Santoso\* @999\n🔴 \*[a-z]{3}-\d\d\* Telat \(telat[^\n]*dari Rani\)\n▫️ \*[a-z]{3}-\d\d\* Hari ini \(jam 15:00/);
-    assert.match(text, /\*Rani\*\n▫️ \*[a-z]{3}-\d\d\* Tanpa tenggat/);
-    assert.doesNotMatch(text, /Minggu depan|Lusa/);
-    assert.deepEqual(mentions, ['999@lid']);
-  });
+  for (const [tim, nama] of [['CANVASSING', 'Canvassing'], ['GROWTH', 'Growth']]) {
+    it(`pagi ${nama} di grup: cuma yang sudah lewat, per orang dengan tag, sekali sehari`, async () => {
+      const buatTim = (t) => langsung({ tim, ...t });
+      S.anggota[G[tim]] = [{ id: '999@lid', phoneNumber: jid(BUDI) }, { id: jid('6281000000000') }];
+      const a = buatTim({ isi: 'Telat', tenggat: '2027-01-01' });
+      const b = buatTim({ isi: 'Jam tujuh', tenggat: `${SENIN} 07:00` });
+      const c = buatTim({ isi: 'Telat juga', tenggat: '2027-01-02', untuk: { nomor: RANI, nama: 'Rani' } });
+      buatTim({ isi: 'Hari ini', tenggat: SENIN });
+      buatTim({ isi: 'Nanti sore', tenggat: `${SENIN} 15:00` });
+      buatTim({ isi: 'Kamis', tenggat: '2027-01-07' });
+      buatTim({ isi: 'Tugas lama' }); // sebelum tenggat diwajibkan
+      T.perbarui(db, buatTim({ isi: 'Beres', tenggat: '2027-01-01' }).id, { status: 'SELESAI', selesai_at: '2027-01-03 10:00' });
+      await jadwal.cek(wib(SENIN, '07:59'));
+      assert.equal(ke(G[tim]).length, 0);
+      await jadwal.cek(wib(SENIN, '08:00'));
+      await jadwal.cek(wib(SENIN, '08:01'));
+      assert.equal(ke(G[tim]).length, 1);
+      assert.equal(ke(G[tim === 'GROWTH' ? 'CANVASSING' : 'GROWTH']).length, 0);
+      const { text, mentions } = ke(G[tim])[0].isi;
+      const [ia, ib, ic] = [a, b, c].map(T.formatId);
+      assert.equal(text, [
+        `☀️ *Tugas tim ${nama}* · Senin, 4 Januari 2027`,
+        '🔴 *TERLEWAT, BELUM SELESAI*',
+        `*Budi Santoso* @999\n🔴 *${ia}* Telat (telat, tenggat Jumat, 1 Jan 2027 · dari Rani)\n🔴 *${ib}* Jam tujuh (jam 07:00 · dari Rani)`,
+        `*Rani*\n🔴 *${ic}* Telat juga (telat, tenggat Sabtu, 2 Jan 2027)`,
+        `_Sudah selesai atau ada kendala? Balas pesan ini, misalnya "${ia} selesai", atau chat pribadi ke nomor ini._`,
+      ].join('\n\n'));
+      assert.deepEqual(mentions, ['999@lid']);
+    });
+  }
 
-  it('pagi Growth: terlewat, hari ini, dan sisa minggu ini sampai Minggu', async () => {
-    S.anggota[G.GROWTH] = [{ id: '999@lid', phoneNumber: jid(BUDI) }];
-    langsung({ isi: 'Telat', tenggat: '2027-01-01' });
-    langsung({ isi: 'Jam tujuh', tenggat: `${SENIN} 07:00` });
+  it('pagi tanpa tugas yang lewat: grup tidak dikirimi, tugas hari ini tetap sampai ke orangnya', async () => {
     langsung({ isi: 'Hari ini', tenggat: `${SENIN} 15:00` });
-    langsung({ isi: 'Hari Minggu', tenggat: '2027-01-10' });
-    langsung({ isi: 'Kamis', tenggat: '2027-01-07', untuk: { nomor: RANI, nama: 'Rani' } });
-    langsung({ isi: 'Minggu depan', tenggat: '2027-01-11' });
     langsung({ isi: 'Tugas lama' });
-    T.perbarui(db, langsung({ isi: 'Beres', tenggat: '2027-01-06' }).id, { status: 'SELESAI', selesai_at: '2027-01-03 10:00' });
+    langsung({ isi: 'Kamis', tenggat: '2027-01-07' });
     await jadwal.cek(wib(SENIN, '08:00'));
-    const { text, mentions } = ke(G.GROWTH)[0].isi;
-    const bagian = text.split(/\n\n(?=🔴 \*TERLEWAT|📅|🗓️|📌|_)/);
-    assert.match(bagian[0], /Tugas tim Growth\* · Senin, 4 Januari 2027$/);
-    assert.match(bagian[1], /TERLEWAT, BELUM SELESAI\*\n\n\*Budi Santoso\* @999\n🔴 [^\n]*Telat[^\n]*\n🔴 [^\n]*Jam tujuh[^\n]*$/);
-    assert.match(bagian[2], /HARI INI\*\n\n\*Budi Santoso\* @999\n▫️ [^\n]*Hari ini \(jam 15:00[^\n]*$/);
-    assert.match(bagian[3], /MINGGU INI\*\n\n\*Rani\*\n[^\n]*Kamis \([^\n]*\n\n\*Budi Santoso\* @999\n[^\n]*Hari Minggu \([^\n]*$/);
-    assert.match(bagian[4], /TANPA TENGGAT\*[\s\S]*Tugas lama/);
-    assert.doesNotMatch(text, /Minggu depan|Beres/);
-    assert.deepEqual(mentions, ['999@lid']);
+    assert.equal(ke(G.GROWTH).length, 0);
+    assert.match(teksKe(BUDI), /Tugasmu hari ini[\s\S]*Hari ini \(jam 15:00[\s\S]*Tugas lama/);
+    assert.doesNotMatch(teksKe(BUDI), /Kamis/);
   });
 
   it('pagi lewat chat pribadi: tiap orang cuma tugasnya sendiri, dan pengingat jam 08:00 tidak dobel', async () => {
@@ -548,7 +545,7 @@ describe('Daftar pagi dan rekap sore', () => {
     T.perbarui(db, a.id, { status: 'SELESAI', selesai_at: '2027-01-02 10:00', catatan: 'sudah dikirim' });
     const b = langsungC({ isi: 'Beres Kamis' });
     T.perbarui(db, b.id, { status: 'SELESAI', selesai_at: '2026-12-31 10:00' });
-    langsungC({ isi: 'Belum' });
+    langsungC({ isi: 'Belum', tenggat: SENIN });
     await jadwal.cek(wib(SENIN, '17:00'));
     const { text } = ke(G.CANVASSING)[0].isi;
     assert.match(text, /Rekap tim Canvassing[\s\S]*Selesai 1 · ⏳ Belum 1/);
@@ -560,7 +557,7 @@ describe('Daftar pagi dan rekap sore', () => {
   });
 
   it('grup gagal dikirimi: dicoba lagi menit berikutnya', async () => {
-    langsung({ isi: 'x' });
+    langsung({ isi: 'x', tenggat: '2027-01-01' });
     S.gagalKe = G.GROWTH;
     await jadwal.cek(wib(SENIN, '08:00'));
     S.gagalKe = null;
@@ -571,7 +568,7 @@ describe('Daftar pagi dan rekap sore', () => {
 
 describe('Tugas dari grup', () => {
   it('membalas daftar pagi: tugas ditandai selesai, basa-basi didiamkan', async () => {
-    const t = langsung({ isi: 'Kunjungi toko' });
+    const t = langsung({ isi: 'Kunjungi toko', tenggat: '2027-01-01' });
     await jadwal.cek(wib('2027-01-04', '08:00'));
     const daftar = ke(G.GROWTH)[0];
     S.kiriman = [];
@@ -605,8 +602,8 @@ describe('Tugas dari grup', () => {
 
   it('grup percobaan melayani kedua tim', async () => {
     process.env.GRUP_UJI = '88@g.us';
-    langsung({ isi: 'Tugas growth' });
-    langsung({ isi: 'Tugas canvassing', tim: 'CANVASSING', untuk: { nomor: FIKRI, nama: 'Fikri' } });
+    langsung({ isi: 'Tugas growth', tenggat: '2027-01-01' });
+    langsung({ isi: 'Tugas canvassing', tenggat: '2027-01-01', tim: 'CANVASSING', untuk: { nomor: FIKRI, nama: 'Fikri' } });
     await jadwal.cek(wib('2027-01-04', '08:00'));
     assert.equal(ke('88@g.us').length, 2);
     assert.equal(ke(G.GROWTH).length + ke(G.CANVASSING).length, 0);

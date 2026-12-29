@@ -20,7 +20,8 @@ const SENIN2 = geserHari(SENIN, 7);
 
 const KE_GRUP = ['TUGAS_PAGI:CANVASSING', 'TUGAS_PAGI:GROWTH', 'TUGAS_SORE:CANVASSING', 'TUGAS_SORE:GROWTH'];
 const SEMUA = A.DAFTAR.map((x) => x.kunci);
-const langsung = (t) => T.buatTugas(db, { dari: { nomor: RANI, nama: 'Rani' }, untuk: { nomor: BUDI, nama: 'Budi' }, tim: 'GROWTH', isi: 'Cetak brosur', ...t });
+// Bawaannya sudah lewat tenggat, supaya tampil di daftar pagi grup
+const langsung = (t) => T.buatTugas(db, { dari: { nomor: RANI, nama: 'Rani' }, untuk: { nomor: BUDI, nama: 'Budi' }, tim: 'GROWTH', isi: 'Cetak brosur', tenggat: geserHari(SENIN, -3), ...t });
 const atur = (nama, args, lain = {}) => chat({ dari: OWNER, teks: 'atur jadwal', ...lain }, [[nama, args]], '[SELESAI]');
 const hasilTool = () => S.permintaan.at(-1).messages.at(-1).content;
 const jam = (tgl, kunci = SEMUA) => kunci.map((k) => A.jamPada(db, k, tgl));

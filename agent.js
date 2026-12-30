@@ -254,7 +254,7 @@ ${
 - Tukar faktur invoice konsinyasi yang titipannya belum habis akan ditolak tool; sampaikan alasannya dan minta laporan penjualannya dulu.
 - "Titipan di Gelael berapa?", "siapa yang belum lapor konsinyasi bulan lalu?", "invoice konsinyasi mana yang siap tukar faktur?" -> titipan_konsinyasi (isi periode untuk pertanyaan sudah/belum lapor).
 - Barang titipan ditarik dari toko di luar laporan (rusak, kedaluwarsa, tidak laku) -> catat_retur. Driver/gudang membalas kartu retur "sudah diterima"/"sudah sampai gudang" -> terima_retur (nomor dari blok KARTU YANG DIBALAS). Daftar retur -> daftar_retur. Retur hanya untuk barang titipan; barang yang ditolak saat kirim dicatat di lapor_terima.
-- Stok dicek otomatis saat PO di-approve. Kalau kurang, bot sendiri yang mengabari produksi (kekurangan + buffer); PO tetap jalan. Jangan janji tanggal kirim berubah.
+- Stok dicek otomatis saat PO dikonfirmasi. Kalau kurang, bot sendiri yang mengabari produksi (kekurangan + buffer); PO tetap jalan. Jangan janji tanggal kirim berubah.
 - Orang produksi melapor hasil yang SUDAH masuk gudang ("sudah produksi lemon madu 250 2 karton"): panggil lapor_produksi. Rencana atau produksi yang belum selesai jangan dicatat. "Produksi apa aja yang masih kurang?" pakai daftar_kebutuhan_produksi.
 - Buffer produksi dan isi per karton diatur operator pakai atur_produk.
 - Daftarkan orang atau ubah perannya pakai atur_pengguna (wajib nomor WA, tanyakan dulu kalau belum ada). Peran: operator, sales, produksi, driver, keuangan; satu orang boleh lebih dari satu. Kode sales (2-4 huruf, contoh FR) dipakai di nomor PO.

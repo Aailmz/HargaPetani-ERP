@@ -1,10 +1,11 @@
-// Tahap 1: pesanan (PO) dengan status. Sales membuat PO dari draft, operator approve/tolak/ubah/batal.
+// Tahap 1: pesanan (PO) dengan status. Sales membuat PO, operator cukup mengonfirmasi (atau menolak, mengubah, membatalkan).
 // Modul ini hanya menulis database dan menyusun kartu; notifikasi dikirim oleh erp/tools.js.
 
 const { getDraft } = require('./po');
 const { getTokoById, lengkapiToko, logPerubahan, cariHarga } = require('./master');
 const { cocokkanProduk } = require('./match');
 const { normalNomor, punyaPeran, kodeSales } = require('./pengguna');
+const { rapikanSatuan, bulatQty, qtySah, tampilQty, hitungTotal, MAKS_QTY } = require('./satuan');
 const { rupiah, tglDMY, hariIniWIB, parseTanggalIndo } = require('../utils');
 
 const STATUS = {
@@ -17,8 +18,8 @@ const STATUS = {
 };
 
 const LABEL_STATUS = {
-  MENUNGGU_APPROVAL: 'Menunggu approval',
-  DISETUJUI: 'Disetujui',
+  MENUNGGU_APPROVAL: 'Menunggu konfirmasi',
+  DISETUJUI: 'Dikonfirmasi',
   DITOLAK: 'Ditolak',
   DIBATALKAN: 'Dibatalkan',
   DIKIRIM: 'Dalam pengiriman',
@@ -27,7 +28,8 @@ const LABEL_STATUS = {
 
 const LABEL_AKSI = {
   DIBUAT: 'dibuat',
-  DISETUJUI: 'di-approve',
+  DISETUJUI: 'dikonfirmasi',
+  PERLU_KONFIRMASI_ULANG: 'perlu dikonfirmasi lagi karena isinya berubah',
   DITOLAK: 'ditolak',
   DIUBAH: 'diubah',
   DIBATALKAN: 'dibatalkan',
@@ -132,7 +134,7 @@ function lengkapi(db, row) {
     const sudah = terpakai.get(it.produk_id) || 0;
     const terkirim = Math.min(it.qty, Math.max(0, total - sudah));
     terpakai.set(it.produk_id, sudah + terkirim);
-    return { ...it, terkirim, sisa: it.qty - terkirim };
+    return { ...it, terkirim, sisa: bulatQty(it.qty - terkirim) };
   });
   const dokumen = getDokumen(db, row.id);
   return {
@@ -206,13 +208,13 @@ function formatKartuPesanan(p, opts = {}) {
   if (p.no_po_toko) meta.push(`PO toko: ${p.no_po_toko}`);
   lines.push(meta.join(' · '));
   p.items.forEach((it, i) => {
-    lines.push(`${i + 1}. ${it.produk} · ${it.qty} ${it.satuan || 'Botol'} × ${rupiah(it.harga)} = ${rupiah(it.total)}`);
+    lines.push(`${i + 1}. ${it.produk} · ${tampilQty(it.qty)} ${it.satuan || 'Botol'} × ${rupiah(it.harga)} = ${rupiah(it.total)}`);
   });
   lines.push(`*Total: ${rupiah(p.subtotal)}*`);
   if (p.catatan) lines.push(`Catatan: ${p.catatan}`);
   for (const d of p.dokumen || []) lines.push(barisDokumen(d));
   if (p.ada_sisa && !p.sisa_ditutup) {
-    lines.push(`Sisa belum terkirim: ${p.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}`);
+    lines.push(`Sisa belum terkirim: ${p.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${tampilQty(it.sisa)}`).join(', ')}`);
   }
   if (opts.perubahan?.length) lines.push(`Perubahan: ${opts.perubahan.join('; ')}`);
   if (opts.riwayat?.length) {
@@ -232,7 +234,7 @@ function barisDokumen(d) {
   return `🧾 ${d.no_sj || d.no_inv}`;
 }
 
-const PETUNJUK_APPROVAL = 'Balas pesan ini: *ok* untuk approve, *tolak* + alasannya, atau tulis perubahannya.';
+const PETUNJUK_APPROVAL = 'Balas *ok* kalau sudah pas, *surat jalan* kalau mau langsung dibuatkan, atau tulis yang perlu dibetulkan. *Tolak* + alasannya kalau tidak jadi.';
 
 // ========== AKSES ==========
 
@@ -249,10 +251,72 @@ function bolehLihat(p, ctx = {}) {
   return infoAkses(p, ctx).pemilik;
 }
 
+// ========== SIMPAN ==========
+
+/**
+ * Simpan PO baru dalam satu transaksi. Pelakunya (ctx) operator = langsung terkonfirmasi, selain itu menunggu konfirmasi.
+ * d: { toko_id, tanggal, gudang, items: [{ produk_id, qty, satuan, harga }], no_po_toko, catatan, sales_nomor, sales_nama }
+ * sales_* bawaannya si pelaku. sebelum/sesudah ikut dalam transaksi yang sama.
+ */
+function simpanPesanan(db, d, ctx = {}, { sebelum, sesudah, afterInsertHook } = {}) {
+  const otomatis = punyaPeran(ctx.peran, 'OPERATOR');
+  const nomor = normalNomor(ctx.pengirimJid);
+  const oleh = ctx.pengirimNama || nomor || 'user';
+  const salesNomor = d.sales_nomor || nomor;
+  const salesNama = d.sales_nomor ? d.sales_nama || null : ctx.pengirimNama || null;
+  const tanggalPo = hariIniWIB(ctx.refDate || new Date());
+  const status = otomatis ? STATUS.DISETUJUI : STATUS.MENUNGGU_APPROVAL;
+  let pesananId = null;
+
+  db.transaction(() => {
+    sebelum?.();
+    const noPo = buatNomorPo(db, kodeSales(db, salesNomor, salesNama), tanggalPo);
+    const subtotal = d.items.reduce((acc, it) => acc + hitungTotal(it.qty, it.harga), 0);
+    const r = db
+      .prepare(`
+        INSERT INTO pesanan (no_po, no_po_toko, tanggal_po, tanggal_kirim, toko_id, gudang, subtotal, status,
+          sales_nomor, sales_nama, chat_asal, catatan, disetujui_oleh, disetujui_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        noPo,
+        d.no_po_toko || null,
+        tanggalPo,
+        d.tanggal,
+        d.toko_id,
+        d.gudang,
+        subtotal,
+        status,
+        salesNomor,
+        salesNama,
+        ctx.chatJid || null,
+        d.catatan || null,
+        otomatis ? oleh : null,
+        otomatis ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null
+      );
+    pesananId = Number(r.lastInsertRowid);
+    if (typeof afterInsertHook === 'function') afterInsertHook(pesananId);
+    simpanItem(db, pesananId, d.items);
+
+    catatEvent(db, pesananId, { aksi: 'DIBUAT', ke: STATUS.MENUNGGU_APPROVAL, ctx });
+    if (otomatis) {
+      catatEvent(db, pesananId, { aksi: 'DISETUJUI', dari: STATUS.MENUNGGU_APPROVAL, ke: STATUS.DISETUJUI, ctx, catatan: 'otomatis, dibuat operator' });
+    }
+    logPerubahan(db, { oleh, aksi: 'BUAT_PESANAN', tabel: 'pesanan', rec_id: pesananId, sebelum: null, sesudah: { no_po: noPo, status } });
+    sesudah?.(pesananId);
+  })();
+  return { pesanan: getPesanan(db, pesananId), otomatis };
+}
+
+function simpanItem(db, pesananId, items) {
+  const stmt = db.prepare('INSERT INTO pesanan_item (pesanan_id, produk_id, qty, satuan, harga, total) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const it of items) stmt.run(pesananId, it.produk_id, it.qty, it.satuan || 'Botol', it.harga, hitungTotal(it.qty, it.harga));
+}
+
 // ========== BUAT DARI DRAFT ==========
 
 /**
- * Simpan draft aktif sebagai pesanan. Dibuat oleh operator = langsung disetujui; selain itu menunggu approval.
+ * Simpan draft aktif sebagai pesanan. Dibuat oleh operator = langsung dikonfirmasi; selain itu menunggu konfirmasi.
  * Satu transaksi: kalau gagal di tengah, draft tetap ada dan tidak ada pesanan yang tersimpan.
  */
 function buatPesananDariDraft(db, chatKey, ctx = {}, opts = {}) {
@@ -269,76 +333,39 @@ function buatPesananDariDraft(db, chatKey, ctx = {}, opts = {}) {
   const kodeToko = toko.kode || draft.usul_kode;
   if (!kodeToko) return { ok: false, pesan: `Toko ${toko.nama} belum punya kode. Tentukan kodenya dulu ya.` };
 
-  const otomatis = punyaPeran(ctx.peran, 'OPERATOR');
-  const salesNomor = normalNomor(ctx.pengirimJid);
-  const salesNama = ctx.pengirimNama || null;
-  const oleh = salesNama || salesNomor || 'user';
-  const tanggalPo = hariIniWIB(ctx.refDate || new Date());
-  let pesananId = null;
-
-  const tx = db.transaction(() => {
-    if (!db.prepare('SELECT 1 FROM draft_pengiriman WHERE chat_key = ?').get(chatKey)) throw new Error('DRAFT_SUDAH_DIPROSES');
-
-    const updateMaster = {};
-    if (!toko.kode && draft.usul_kode) updateMaster.kode = draft.usul_kode;
-    if (draft.alamat_baru && !toko.alamat) updateMaster.alamat = draft.alamat_baru;
-    if (Object.keys(updateMaster).length) lengkapiToko(db, toko.id, updateMaster, { oleh });
-
-    const noPo = buatNomorPo(db, kodeSales(db, salesNomor, salesNama), tanggalPo);
-    const subtotal = draft.items.reduce((acc, it) => acc + it.qty * it.harga, 0);
-    const status = otomatis ? STATUS.DISETUJUI : STATUS.MENUNGGU_APPROVAL;
-    const r = db
-      .prepare(`
-        INSERT INTO pesanan (no_po, no_po_toko, tanggal_po, tanggal_kirim, toko_id, gudang, subtotal, status,
-          sales_nomor, sales_nama, chat_asal, catatan, disetujui_oleh, disetujui_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-      .run(
-        noPo,
-        draft.no_po_toko || null,
-        tanggalPo,
-        draft.tanggal,
-        toko.id,
-        draft.gudang,
-        subtotal,
-        status,
-        salesNomor,
-        salesNama,
-        ctx.chatJid || null,
-        draft.catatan || null,
-        otomatis ? oleh : null,
-        otomatis ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null
-      );
-    pesananId = Number(r.lastInsertRowid);
-    if (typeof opts.afterInsertHook === 'function') opts.afterInsertHook(pesananId);
-
-    const stmt = db.prepare('INSERT INTO pesanan_item (pesanan_id, produk_id, qty, satuan, harga, total) VALUES (?, ?, ?, ?, ?, ?)');
-    for (const it of draft.items) stmt.run(pesananId, it.produk_id, it.qty, it.satuan || 'Botol', it.harga, it.qty * it.harga);
-
-    catatEvent(db, pesananId, { aksi: 'DIBUAT', ke: STATUS.MENUNGGU_APPROVAL, ctx });
-    if (otomatis) {
-      catatEvent(db, pesananId, { aksi: 'DISETUJUI', dari: STATUS.MENUNGGU_APPROVAL, ke: STATUS.DISETUJUI, ctx, catatan: 'otomatis, dibuat operator' });
-    }
-    logPerubahan(db, { oleh, aksi: 'BUAT_PESANAN', tabel: 'pesanan', rec_id: pesananId, sebelum: null, sesudah: { no_po: noPo, status } });
-    db.prepare('DELETE FROM draft_pengiriman WHERE chat_key = ?').run(chatKey);
-  });
-
+  const oleh = ctx.pengirimNama || normalNomor(ctx.pengirimJid) || 'user';
+  let hasil;
   try {
-    tx();
+    hasil = simpanPesanan(
+      db,
+      { toko_id: toko.id, tanggal: draft.tanggal, gudang: draft.gudang, items: draft.items, no_po_toko: draft.no_po_toko, catatan: draft.catatan },
+      ctx,
+      {
+        afterInsertHook: opts.afterInsertHook,
+        sebelum() {
+          if (!db.prepare('SELECT 1 FROM draft_pengiriman WHERE chat_key = ?').get(chatKey)) throw new Error('DRAFT_SUDAH_DIPROSES');
+          const updateMaster = {};
+          if (!toko.kode && draft.usul_kode) updateMaster.kode = draft.usul_kode;
+          if (draft.alamat_baru && !toko.alamat) updateMaster.alamat = draft.alamat_baru;
+          if (Object.keys(updateMaster).length) lengkapiToko(db, toko.id, updateMaster, { oleh });
+        },
+        sesudah: () => db.prepare('DELETE FROM draft_pengiriman WHERE chat_key = ?').run(chatKey),
+      },
+    );
   } catch (err) {
     if (err.message === 'DRAFT_SUDAH_DIPROSES') return { ok: false, pesan: 'Draft ini barusan sudah diproses.' };
     throw err;
   }
 
-  const pesanan = getPesanan(db, pesananId);
+  const { pesanan, otomatis } = hasil;
   const kartu = formatKartuPesanan(pesanan, {
-    judul: otomatis ? '✅ *PO TERSIMPAN & DISETUJUI*' : '📨 *PO TERKIRIM KE OPERATOR*',
-    petunjuk: otomatis ? null : 'Kamu dapat kabar di sini begitu PO ini di-approve atau ditolak.',
+    judul: otomatis ? '✅ *PO TERSIMPAN*' : '📨 *PO TERKIRIM KE OPERATOR*',
+    petunjuk: otomatis ? null : 'Kamu dapat kabar di sini begitu PO ini dikonfirmasi atau ditolak.',
   });
   return { ok: true, pesanan, kartu, otomatis };
 }
 
-// ========== APPROVE / TOLAK / BATAL ==========
+// ========== KONFIRMASI / TOLAK / BATAL ==========
 
 function ubahStatus(db, p, { dari, ke, aksi, ctx, catatan, setujui = false }) {
   let berhasil = false;
@@ -363,22 +390,29 @@ function tidakKetemu(input) {
   return { ok: false, pesan: `PO "${input}" tidak ditemukan. Cek lagi nomornya, contoh FR001-261221.` };
 }
 
+/** Isi PO yang sudah dikonfirmasi berubah oleh selain operator: minta dilihat operator lagi. */
+function mintaKonfirmasiUlang(db, id, ctx = {}) {
+  const p = getPesanan(db, id);
+  ubahStatus(db, p, { dari: STATUS.DISETUJUI, ke: STATUS.MENUNGGU_APPROVAL, aksi: 'PERLU_KONFIRMASI_ULANG', ctx });
+  return getPesanan(db, id);
+}
+
 function setujuiPesanan(db, input, ctx = {}) {
   const p = getPesanan(db, input);
   if (!p) return tidakKetemu(input);
-  if (!infoAkses(p, ctx).operator) return { ok: false, ditolak: true, pesan: 'Yang bisa approve PO hanya operator.' };
+  if (!infoAkses(p, ctx).operator) return { ok: false, ditolak: true, pesan: 'Yang bisa mengonfirmasi PO hanya operator.' };
   if (p.status === STATUS.DISETUJUI) {
-    return { ok: false, sudah: true, pesanan: p, pesan: `PO ${p.no_po} sudah di-approve oleh ${p.disetujui_oleh || 'operator lain'}.` };
+    return { ok: false, sudah: true, pesanan: p, pesan: `PO ${p.no_po} sudah dikonfirmasi ${p.disetujui_oleh || 'operator lain'}.` };
   }
   if (p.status !== STATUS.MENUNGGU_APPROVAL) {
-    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} statusnya ${LABEL_STATUS[p.status]}, tidak bisa di-approve.` };
+    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} statusnya ${LABEL_STATUS[p.status]}, tidak bisa dikonfirmasi.` };
   }
   if (!ubahStatus(db, p, { dari: STATUS.MENUNGGU_APPROVAL, ke: STATUS.DISETUJUI, aksi: 'DISETUJUI', ctx, setujui: true })) {
     const kini = getPesanan(db, p.id);
     return { ok: false, sudah: true, pesanan: kini, pesan: `PO ${p.no_po} barusan sudah diproses (${LABEL_STATUS[kini.status]}).` };
   }
   const pesanan = getPesanan(db, p.id);
-  return { ok: true, pesanan, kartu: formatKartuPesanan(pesanan, { judul: '✅ *PO DI-APPROVE*' }) };
+  return { ok: true, pesanan, kartu: formatKartuPesanan(pesanan, { judul: '✅ *PO DIKONFIRMASI*' }) };
 }
 
 function tolakPesanan(db, input, alasan, ctx = {}) {
@@ -408,7 +442,7 @@ function batalkanPesanan(db, input, alasan, ctx = {}) {
   const bolehDari = operator ? [STATUS.MENUNGGU_APPROVAL, STATUS.DISETUJUI] : pemilik ? [STATUS.MENUNGGU_APPROVAL] : [];
   if (!bolehDari.length) return { ok: false, ditolak: true, pesan: 'PO ini hanya bisa dibatalkan oleh operator atau sales yang membuatnya.' };
   if (!bolehDari.includes(p.status)) {
-    const sebab = !operator && p.status === STATUS.DISETUJUI ? ' PO yang sudah di-approve hanya bisa dibatalkan operator.' : '';
+    const sebab = !operator && p.status === STATUS.DISETUJUI ? ' PO yang sudah dikonfirmasi hanya bisa dibatalkan operator.' : '';
     return { ok: false, pesanan: p, pesan: `PO ${p.no_po} statusnya ${LABEL_STATUS[p.status]}, tidak bisa dibatalkan.${sebab}` };
   }
   const catatan = alasan ? String(alasan).trim() : null;
@@ -421,10 +455,9 @@ function batalkanPesanan(db, input, alasan, ctx = {}) {
 
 // ========== UBAH ==========
 
-function validasiItem(raw) {
-  const qty = Number(raw.qty);
-  if (raw.qty != null && (!Number.isInteger(qty) || qty < 1 || qty > 9999)) {
-    return `Qty untuk "${raw.produk}" tidak valid (${raw.qty}). Harus bilangan bulat 1 sampai 9999.`;
+function validasiItem(raw, satuan) {
+  if (raw.qty != null && !qtySah(raw.qty, satuan)) {
+    return `Qty untuk "${raw.produk}" tidak valid (${raw.qty}). Harus lebih dari 0, paling banyak ${MAKS_QTY}, dan bilangan bulat kecuali kg, gram, atau liter.`;
   }
   if (raw.harga != null && raw.harga !== '' && (!Number.isFinite(Number(raw.harga)) || Number(raw.harga) <= 0)) {
     return `Harga untuk "${raw.produk}" harus lebih dari 0.`;
@@ -440,7 +473,7 @@ function cocokkanAtauPesan(db, nama) {
 }
 
 /**
- * Ubah isi PO. Operator: selama belum ada dokumen. Sales pembuat: hanya selama menunggu approval.
+ * Ubah isi PO. Operator: selama belum ada dokumen. Sales pembuat: hanya selama menunggu konfirmasi.
  * Mengembalikan daftar perubahan yang mudah dibaca untuk dikabarkan ke pihak lain.
  */
 function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
@@ -456,10 +489,14 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
 
   let items = p.items.map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.qty, satuan: it.satuan, harga: it.harga }));
   const daftarBaru = (perubahan.item || []).length ? perubahan.item : null;
+  const satuanDiPo = (nama) => {
+    const m = cocokkanProduk(db, nama).hasil;
+    return p.items.find((it) => it.produk_id === m?.id)?.satuan || m?.satuan;
+  };
 
   const semuaRaw = [...(daftarBaru || []), ...(perubahan.ubah_item || []), ...(perubahan.tambah_item || [])];
   for (const raw of semuaRaw) {
-    const salah = validasiItem(raw);
+    const salah = validasiItem(raw, raw.satuan || satuanDiPo(raw.produk));
     if (salah) return { ok: false, pesan: salah };
   }
 
@@ -473,7 +510,7 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
     for (const raw of daftarBaru) {
       const m = cocokkanAtauPesan(db, raw.produk);
       if (m.pesan) return { ok: false, pesan: m.pesan };
-      items.push({ produk_id: m.produk.id, produk: m.produk.nama, qty: Number(raw.qty), satuan: 'Botol', harga: isiHarga(m.produk, raw.harga) });
+      items.push({ produk_id: m.produk.id, produk: m.produk.nama, qty: Number(raw.qty), satuan: rapikanSatuan(raw.satuan) || satuanDiPo(raw.produk) || 'Botol', harga: isiHarga(m.produk, raw.harga) });
     }
   } else {
     for (const nama of perubahan.hapus_item || []) {
@@ -490,7 +527,7 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
         if (raw.harga != null && raw.harga !== '') ada.harga = Math.round(Number(raw.harga));
       } else {
         if (raw.qty == null) return { ok: false, pesan: `Qty untuk produk baru "${raw.produk}" belum disebut.` };
-        items.push({ produk_id: m.produk.id, produk: m.produk.nama, qty: Number(raw.qty), satuan: 'Botol', harga: isiHarga(m.produk, raw.harga) });
+        items.push({ produk_id: m.produk.id, produk: m.produk.nama, qty: Number(raw.qty), satuan: rapikanSatuan(raw.satuan) || m.produk.satuan || 'Botol', harga: isiHarga(m.produk, raw.harga) });
       }
     }
   }
@@ -510,6 +547,7 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
     if (!['DEPOK', 'KODAU'].includes(g)) return { ok: false, pesan: `Gudang "${perubahan.gudang}" tidak dikenal. Pilih DEPOK atau KODAU.` };
     if (g !== p.gudang) kolom.gudang = g;
   }
+  if (perubahan.toko_id && perubahan.toko_id !== p.toko_id) kolom.toko_id = perubahan.toko_id;
   if (perubahan.catatan !== undefined && (perubahan.catatan || null) !== p.catatan) kolom.catatan = perubahan.catatan || null;
   if (perubahan.no_po_toko !== undefined && (perubahan.no_po_toko || null) !== p.no_po_toko) kolom.no_po_toko = perubahan.no_po_toko || null;
 
@@ -519,21 +557,26 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
   const baru = new Map(items.map((it) => [it.produk_id, it]));
   for (const it of items) {
     const l = lama.get(it.produk_id);
-    if (!l) ringkas.push(`tambah ${it.produk} ${it.qty} × ${rupiah(it.harga)}`);
+    if (!l) ringkas.push(`tambah ${it.produk} ${tampilQty(it.qty)} ${it.satuan} × ${rupiah(it.harga)}`);
     else {
-      if (l.qty !== it.qty) ringkas.push(`${it.produk} qty ${l.qty} jadi ${it.qty}`);
+      if (l.qty !== it.qty) ringkas.push(`${it.produk} qty ${tampilQty(l.qty)} jadi ${tampilQty(it.qty)}`);
+      if (l.satuan !== it.satuan) ringkas.push(`${it.produk} satuan ${l.satuan} jadi ${it.satuan}`);
       if (l.harga !== it.harga) ringkas.push(`${it.produk} harga ${rupiah(l.harga)} jadi ${rupiah(it.harga)}`);
     }
   }
   for (const l of p.items) if (!baru.has(l.produk_id)) ringkas.push(`hapus ${l.produk}`);
+  // barang yang sama di dua baris tidak kelihatan dari perbandingan per produk di atas
+  const inti = (daftar) => JSON.stringify(daftar.map((it) => [it.produk_id, it.qty, it.satuan, it.harga]));
+  if (!ringkas.length && inti(items) !== inti(p.items)) ringkas.push('rincian barang');
+  if (kolom.toko_id) ringkas.push(`toko ${p.toko_nama} jadi ${getTokoById(db, kolom.toko_id).nama}`);
   if (kolom.tanggal_kirim) ringkas.push(`tanggal kirim ${tglDMY(p.tanggal_kirim)} jadi ${tglDMY(kolom.tanggal_kirim)}`);
   if (kolom.gudang) ringkas.push(`gudang ${p.gudang} jadi ${kolom.gudang}`);
   if ('catatan' in kolom) ringkas.push(`catatan: ${kolom.catatan || '(dikosongkan)'}`);
   if ('no_po_toko' in kolom) ringkas.push(`no PO toko: ${kolom.no_po_toko || '(dikosongkan)'}`);
 
-  if (!ringkas.length) return { ok: false, pesanan: p, pesan: 'Tidak ada yang berubah dari PO ini.' };
+  if (!ringkas.length) return { ok: false, sama: true, pesanan: p, pesan: 'Tidak ada yang berubah dari PO ini.' };
 
-  const subtotal = items.reduce((acc, it) => acc + it.qty * it.harga, 0);
+  const subtotal = items.reduce((acc, it) => acc + hitungTotal(it.qty, it.harga), 0);
   const tx = db.transaction(() => {
     const cek = db.prepare('SELECT status FROM pesanan WHERE id = ?').get(p.id);
     if (cek.status !== p.status) throw new Error('STATUS_BERUBAH');
@@ -545,8 +588,7 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
     }
     db.prepare(`UPDATE pesanan SET ${set.join(', ')} WHERE id = ?`).run(...val, p.id);
     db.prepare('DELETE FROM pesanan_item WHERE pesanan_id = ?').run(p.id);
-    const stmt = db.prepare('INSERT INTO pesanan_item (pesanan_id, produk_id, qty, satuan, harga, total) VALUES (?, ?, ?, ?, ?, ?)');
-    for (const it of items) stmt.run(p.id, it.produk_id, it.qty, it.satuan || 'Botol', it.harga, it.qty * it.harga);
+    simpanItem(db, p.id, items);
     catatEvent(db, p.id, {
       aksi: 'DIUBAH',
       dari: p.status,
@@ -643,6 +685,8 @@ module.exports = {
   formatKartuPesanan,
   bolehLihat,
   infoAkses,
+  simpanPesanan,
+  mintaKonfirmasiUlang,
   buatPesananDariDraft,
   setujuiPesanan,
   tolakPesanan,

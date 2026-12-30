@@ -1,5 +1,5 @@
 // Definisi tool ERP & eksekutornya untuk agent.js dan scripts/simulate.js.
-// Akses per peran (tahap 0), alur PO dengan approval operator (tahap 1), stok vs PO dan produksi (tahap 2),
+// Akses per peran (tahap 0), alur PO dengan konfirmasi operator (tahap 1), stok vs PO dan produksi (tahap 2),
 // surat jalan / barang diterima / invoice / tukar faktur (tahap 3), pembayaran / kwitansi / pengingat / mutasi bank (tahap 4),
 // konsinyasi (invoice saat terima, titipan per DO, tukar faktur setelah habis, laporan bulanan) dan retur yang memotong invoice (tahap 5).
 
@@ -18,6 +18,7 @@ const { cocokkanToko, cocokkanProduk, cariKandidatMaster } = require('./match');
 const { lengkapiToko, buatTokoBaru, getTokoById } = require('./master');
 const pesananLib = require('./pesanan');
 const produksiLib = require('./produksi');
+const { tampilQty } = require('./satuan');
 const { PERAN, LABEL_PERAN, peranPengguna, punyaPeran, normalNomor, aturPengguna, daftarPengguna, formatPengguna } = require('./pengguna');
 const { nomorDariJid, parseTanggalIndo, rupiah: rupiahSingkat } = require('../utils');
 
@@ -224,7 +225,7 @@ const TOOLS_ERP = [
     function: {
       name: 'konfirmasi_draft',
       description:
-        'Panggil HANYA setelah user jelas menyetujui draft ("ya", "ok", "gas", "lanjut", "benar"). Menyimpan draft jadi PO bernomor. PO dari sales dikirim ke operator untuk approval; PO dari operator langsung disetujui. TIDAK membuat invoice.',
+        'Panggil HANYA setelah user jelas menyetujui draft ("ya", "ok", "gas", "lanjut", "benar"). Menyimpan draft jadi PO bernomor. PO dari sales dikirim ke operator untuk dikonfirmasi; PO dari operator langsung jadi. TIDAK membuat invoice.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -240,7 +241,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'cek_stok',
-      description: 'Cek stok teoritis (belum opname) per gudang (DEPOK/KODAU) dan opsional per produk, termasuk qty yang sudah dipesan PO yang di-approve dan yang sedang diproduksi.',
+      description: 'Cek stok teoritis (belum opname) per gudang (DEPOK/KODAU) dan opsional per produk, termasuk qty yang sudah dipesan PO yang dikonfirmasi dan yang sedang diproduksi.',
       parameters: {
         type: 'object',
         properties: {
@@ -326,6 +327,7 @@ const TOOLS_ERP = [
         type: 'object',
         properties: {
           no_inv: { type: 'string', description: 'Nomor DO, nomor invoice, atau nomor PO' },
+          jenis: { type: 'string', enum: ['SURAT_JALAN', 'INVOICE'], description: 'Isi kalau cuma salah satu yang diminta.' },
         },
         required: ['no_inv'],
       },
@@ -335,7 +337,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'setujui_pesanan',
-      description: 'Approve PO yang menunggu approval (khusus operator). Pakai saat operator membalas kartu PO dengan "ok", "approve", "setuju", "acc", "gas".',
+      description: 'Konfirmasi PO yang menunggu (khusus operator). Pakai saat operator menanggapi PO dengan "ok", "setuju", "acc", "gas", "lanjut", atau sejenisnya. Kalau dia langsung minta surat jalan, cukup buat_do.',
       parameters: { type: 'object', properties: { no_po: ARG_NO_PO }, required: ['no_po'] },
     },
   },
@@ -343,7 +345,7 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'tolak_pesanan',
-      description: 'Tolak PO yang menunggu approval (khusus operator), sertakan alasannya kalau disebut.',
+      description: 'Tolak PO yang menunggu konfirmasi (khusus operator), sertakan alasannya kalau disebut.',
       parameters: {
         type: 'object',
         properties: { no_po: ARG_NO_PO, alasan: { type: 'string' } },
@@ -356,7 +358,7 @@ const TOOLS_ERP = [
     function: {
       name: 'ubah_pesanan',
       description:
-        'Ubah PO yang SUDAH tersimpan: qty, harga, tambah/hapus produk, tanggal kirim, gudang, catatan, no PO toko. Operator boleh selama dokumen belum dibuat; sales hanya PO miliknya yang masih menunggu approval.',
+        'Ubah PO yang SUDAH tersimpan: qty, harga, tambah/hapus produk, tanggal kirim, gudang, catatan, no PO toko. Operator boleh selama dokumen belum dibuat; sales hanya PO miliknya yang masih menunggu konfirmasi.',
       parameters: {
         type: 'object',
         properties: {
@@ -398,14 +400,14 @@ const TOOLS_ERP = [
     type: 'function',
     function: {
       name: 'daftar_pesanan',
-      description: 'Daftar PO dengan filter status, toko, sales, atau rentang tanggal kirim. Contoh: PO yang menunggu approval, PO Fikri minggu ini.',
+      description: 'Daftar PO dengan filter status, toko, sales, atau rentang tanggal kirim. Contoh: PO yang menunggu konfirmasi, PO Fikri minggu ini.',
       parameters: {
         type: 'object',
         properties: {
           status: {
             type: 'string',
             enum: ['MENUNGGU_APPROVAL', 'DISETUJUI', 'DIKIRIM', 'SELESAI', 'DITOLAK', 'DIBATALKAN', 'BERJALAN', 'SEMUA'],
-            description: 'BERJALAN = menunggu approval + disetujui + dalam pengiriman (default)',
+            description: 'BERJALAN = menunggu konfirmasi + dikonfirmasi + dalam pengiriman (default)',
           },
           toko: { type: 'string' },
           sales: { type: 'string', description: 'Nomor WA atau nama sales' },
@@ -421,7 +423,7 @@ const TOOLS_ERP = [
     function: {
       name: 'buat_do',
       description:
-        'Buat surat jalan / DO (PDF) untuk PO yang sudah di-approve; barang keluar gudang dan stok terpotong. Invoice BELUM dibuat (terbit otomatis saat barang diterima toko). Default semua sisa PO; isi item untuk kirim sebagian.',
+        'Buat surat jalan / DO (PDF) untuk satu PO; barang keluar gudang dan stok terpotong. PO yang masih menunggu otomatis dikonfirmasi kalau yang meminta operator. Invoice BELUM dibuat (terbit otomatis saat barang diterima toko). Default semua sisa PO; isi item untuk kirim sebagian.',
       parameters: {
         type: 'object',
         properties: {
@@ -1047,10 +1049,11 @@ function buatEksekutorErp(deps = {}) {
   };
 
   /**
-   * Tahap 2: setelah PO di-approve (atau PO yang sudah di-approve diubah), cek stok gudangnya.
+   * Tahap 2: setelah PO dikonfirmasi (atau PO yang sudah dikonfirmasi diubah), cek stok gudangnya.
    * Kalau kurang, kabari produksi. Mengembalikan baris ringkas untuk kartu.
    */
   const prosesStok = async (db, p, ctx) => {
+    if (deps.tanpaStok) return { ringkas: null, peringatan: null, hasil: null };
     let hasil;
     try {
       hasil = produksiLib.cekKebutuhanProduksi(db, p, ctx);
@@ -1122,14 +1125,14 @@ function buatEksekutorErp(deps = {}) {
       if (res.otomatis) {
         const stok = await prosesStok(db, p, ctx);
         tempelStok(res, stok);
-        const kartuOp = formatKartuPesanan(p, { judul: `🆕 *PO BARU* dibuat & disetujui oleh ${namaPengirim(ctx)}` });
+        const kartuOp = formatKartuPesanan(p, { judul: `🆕 *PO BARU* dari ${namaPengirim(ctx)} (operator, langsung jadi)` });
         await kabari(db, p, { peran: 'OPERATOR' }, stok.ringkas ? `${kartuOp}\n${stok.ringkas}` : kartuOp, ctx);
       } else {
         const terkirim = await kabari(
           db,
           p,
           { peran: 'OPERATOR' },
-          formatKartuPesanan(p, { judul: `🆕 *PO BARU dari ${namaPengirim(ctx)}*, menunggu approval`, petunjuk: PETUNJUK_APPROVAL }),
+          formatKartuPesanan(p, { judul: `🆕 *PO BARU dari ${namaPengirim(ctx)}*`, petunjuk: PETUNJUK_APPROVAL }),
           ctx
         );
         if (!terkirim.length) {
@@ -1158,8 +1161,8 @@ function buatEksekutorErp(deps = {}) {
       const stok = await prosesStok(db, p, ctx);
       tempelStok(res, stok);
       const ekor = stok.ringkas ? `\n${stok.ringkas}` : '';
-      await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `✅ *PO kamu di-approve* oleh ${namaPengirim(ctx)}` }) + ekor, ctx);
-      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `✅ PO ${p.no_po} (${p.toko_nama}) sudah di-approve oleh ${namaPengirim(ctx)}.${ekor}`, ctx);
+      await kabari(db, p, { nomor: p.sales_nomor }, formatKartuPesanan(p, { judul: `✅ *PO kamu sudah dikonfirmasi* ${namaPengirim(ctx)}` }) + ekor, ctx);
+      await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, `✅ PO ${p.no_po} (${p.toko_nama}) sudah dikonfirmasi ${namaPengirim(ctx)}.${ekor}`, ctx);
       sinkronPesanan(p);
       return res;
     }),
@@ -1192,7 +1195,7 @@ function buatEksekutorErp(deps = {}) {
       const menunggu = p.status === STATUS.MENUNGGU_APPROVAL;
       const teksOperator =
         !operator && menunggu
-          ? formatKartuPesanan(p, { judul: `✏️ *PO diubah oleh ${oleh}*, menunggu approval`, perubahan: res.perubahan, petunjuk: PETUNJUK_APPROVAL })
+          ? formatKartuPesanan(p, { judul: `✏️ *PO diubah oleh ${oleh}*`, perubahan: res.perubahan, petunjuk: PETUNJUK_APPROVAL })
           : `✏️ PO ${p.no_po} (${p.toko_nama}) diubah oleh ${oleh}: ${res.perubahan.join('; ')}.`;
       await kabari(db, p, { peran: 'OPERATOR', kecuali: [p.sales_nomor] }, teksOperator, ctx);
       sinkronPesanan(p);
@@ -1268,6 +1271,9 @@ function buatEksekutorErp(deps = {}) {
     buat_do: jaga('buat_do', async (args, ctx) => {
       const db = getDb();
       const { no_po: noPo, ...sisaArgs } = args;
+      // operator yang minta surat jalan jelas sudah setuju dengan PO-nya
+      const awal = pesananLib.getPesanan(db, noPo);
+      if (awal?.status === STATUS.MENUNGGU_APPROVAL && punyaPeran(peranDari(ctx), 'OPERATOR')) pesananLib.setujuiPesanan(db, awal.id, ctxPesanan(ctx));
       const res = await kirimLib.buatDo(db, noPo, sisaArgs, ctxPesanan(ctx), {
         dirDokumen: getDirDokumen(),
         skipPdf: ctx.skipPdf,
@@ -1323,8 +1329,8 @@ function buatEksekutorErp(deps = {}) {
       const iv = res.invoice;
       const ref = { pengirimanId: pg.id, invoiceId: iv?.id };
       const oleh = namaPengirim(ctx);
-      const selisih = res.selisih.length ? ` Tidak diterima: ${res.selisih.map((x) => `${x.produk} ${x.kirim - x.diterima}`).join(', ')} (kembali ke gudang).` : '';
-      const sisa = res.pesanan?.ada_sisa && !res.pesanan.sisa_ditutup ? ` Sisa PO belum terkirim: ${res.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}.` : '';
+      const selisih = res.selisih.length ? ` Tidak diterima: ${res.selisih.map((x) => `${x.produk} ${tampilQty(x.kirim - x.diterima)}`).join(', ')}${deps.tanpaStok ? '' : ' (kembali ke gudang)'}.` : '';
+      const sisa = res.pesanan?.ada_sisa && !res.pesanan.sisa_ditutup ? ` Sisa PO belum terkirim: ${res.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${tampilQty(it.sisa)}`).join(', ')}. Bilang "kirim sisanya" kalau mau disusulkan, atau "tutup sisanya" kalau tidak.` : '';
       if (iv) {
         const kartuInv = invoiceLib.formatKartuInvoice(invoiceLib.getInvoice(db, iv.id), { judul: `🧾 *INVOICE TERBIT* (barang diterima, dilaporkan ${oleh})` });
         await kabari(db, p, { peran: 'KEUANGAN', file: res.pdf_inv, ...ref }, kartuInv + (selisih ? `\n⚠️${selisih}` : ''), ctx);
@@ -1460,7 +1466,7 @@ function buatEksekutorErp(deps = {}) {
           const k = produksiLib.infoKomitmen(db, stok.gudang, it.produk_id);
           return { ...it, ...k, bebas: it.teoritis - k.dipesan_po };
         });
-        stok.keterangan = 'bebas = teoritis dikurangi qty PO yang sudah di-approve tapi belum dibuat dokumennya';
+        stok.keterangan = 'bebas = teoritis dikurangi qty PO yang sudah dikonfirmasi tapi belum dibuat dokumennya';
       }
       return { ok: true, ...stok };
     }),
@@ -1599,9 +1605,10 @@ function buatEksekutorErp(deps = {}) {
     kirim_ulang_dokumen: jaga('kirim_ulang_dokumen', async (args, ctx) => {
       const db = getDb();
       const res = await kirimLib.ambilDokumenPengiriman(db, args.no_inv, getDirDokumen());
+      if (res.ok && args.jenis === 'INVOICE' && !res.pdf_inv) return { ok: false, pesan: `Invoice untuk ${res.pengiriman.no_sj} belum terbit. Terbitnya setelah barang dilaporkan diterima toko.` };
       if (res.ok && ctx.kirimFile) {
-        if (res.pdf_sj) await ctx.kirimFile(res.pdf_sj);
-        if (res.pdf_inv && res.pdf_inv !== res.pdf_sj) await ctx.kirimFile(res.pdf_inv);
+        if (res.pdf_sj && args.jenis !== 'INVOICE') await ctx.kirimFile(res.pdf_sj);
+        if (res.pdf_inv && res.pdf_inv !== res.pdf_sj && args.jenis !== 'SURAT_JALAN') await ctx.kirimFile(res.pdf_inv);
       }
       return res;
     }),

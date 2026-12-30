@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer');
+const { rapikanSatuan, tampilQty, hitungTotal } = require('./satuan');
 const { rupiah, tglDMY, terbilang } = require('../utils');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -15,6 +16,9 @@ const LOGO_ALJABAR = path.join(ROOT, 'assets', 'logo-aljabar.png');
 const LOGO_ELOWRIE = path.join(ROOT, 'assets', 'logo-elowrie.png');
 
 let _browserPromise = null;
+
+/** BR-04: data lama menulis botol sebagai "Pouch". */
+const satuanCetak = (satuan) => (/^pouch$/i.test(satuan || '') ? 'Botol' : rapikanSatuan(satuan) || 'Botol');
 
 /** BR-14: Escape semua teks dari input user sebelum masuk template HTML. */
 function escapeHtml(str) {
@@ -48,14 +52,12 @@ function renderInvoiceHtml(data) {
   for (let i = 0; i < minRows; i++) {
     const it = items[i];
     if (it) {
-      // BR-04: satuan selalu Botol
-      const satuan = 'Botol';
-      const total = it.total != null ? it.total : it.qty * it.harga;
+      const total = it.total != null ? it.total : hitungTotal(it.qty, it.harga);
       rowsHtml.push(`<tr>
         <td class="c">${i + 1}</td>
         <td>${escapeHtml(it.produk || it.nama_produk || '')}</td>
-        <td class="c">${escapeHtml(it.qty)}</td>
-        <td class="c">${escapeHtml(satuan)}</td>
+        <td class="c">${escapeHtml(tampilQty(it.qty))}</td>
+        <td class="c">${escapeHtml(satuanCetak(it.satuan))}</td>
         <td class="r">${escapeHtml(rupiah(it.harga))}</td>
         <td class="r">${escapeHtml(rupiah(total))}</td>
       </tr>`);
@@ -73,7 +75,7 @@ function renderInvoiceHtml(data) {
 
   const subtotal = data.subtotal != null
     ? data.subtotal
-    : items.reduce((acc, it) => acc + (it.total != null ? it.total : it.qty * it.harga), 0);
+    : items.reduce((acc, it) => acc + (it.total != null ? it.total : hitungTotal(it.qty, it.harga)), 0);
 
   const tgl = tglDMY(data.tanggal);
   const namaToko = (data.nama_dokumen || data.toko_nama || '').toUpperCase();
@@ -102,16 +104,18 @@ function renderSuratJalanHtml(data) {
       ? 'PRODUCT CONSIGNMENT FRESH'
       : '';
 
+  // sel gabungan tidak bisa terpotong halaman: kalau barangnya banyak, tabelnya pindah semua dan halaman pertama kosong
+  const gabung = minRows <= 10 ? minRows : 1;
   const rowsHtml = [];
   for (let i = 0; i < minRows; i++) {
     const it = items[i];
-    const ketCell = i === 0 ? `<td class="ket" rowspan="${minRows}">${escapeHtml(keterangan)}</td>` : '';
+    const ketCell = i % gabung === 0 ? `<td class="ket" rowspan="${gabung}">${escapeHtml(keterangan)}</td>` : '';
     if (it) {
       rowsHtml.push(`<tr>
         <td class="c">${i + 1}</td>
         <td>${escapeHtml(it.produk || it.nama_produk || '')}</td>
-        <td class="c">${escapeHtml(it.qty)}</td>
-        <td class="c">Botol</td>
+        <td class="c">${escapeHtml(tampilQty(it.qty))}</td>
+        <td class="c">${escapeHtml(satuanCetak(it.satuan))}</td>
         ${ketCell}
       </tr>`);
     } else {
@@ -140,10 +144,15 @@ function renderSuratJalanHtml(data) {
 
 async function getBrowser() {
   if (!_browserPromise) {
+    // gagal dibuka atau tertutup sendiri: lupakan, supaya dokumen berikutnya membuka yang baru
+    const lupakan = () => {
+      _browserPromise = null;
+    };
     _browserPromise = puppeteer.launch({
       headless: true,
       args: ['--no-sandbox', '--disable-setuid-sandbox'],
     });
+    _browserPromise.then((b) => b.on('disconnected', lupakan), lupakan);
   }
   return _browserPromise;
 }

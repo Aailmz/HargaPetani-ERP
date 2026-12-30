@@ -1,5 +1,5 @@
 // Tahap 3: surat jalan (DO) terpisah dari invoice.
-// PO disetujui -> DO dibuat (barang keluar gudang, stok terpotong) -> driver lapor barang diterima (foto + qty aktual)
+// PO dikonfirmasi -> DO dibuat (barang keluar gudang, stok terpotong) -> driver lapor barang diterima (foto + qty aktual)
 // -> invoice terbit dengan qty yang diterima. PO boleh dikirim sebagian (beberapa DO); sisanya dikirim lagi atau ditutup.
 // (BR-01, BR-02, BR-03, BR-10, BR-11, BR-12)
 
@@ -11,6 +11,7 @@ const { buatNomorInvoice, buatNomorDo } = require('./nomor');
 const { buatDokumenPengiriman, buatPdfSuratJalan, buatPdfInvoice } = require('./dokumen');
 const { cocokkanProduk } = require('./match');
 const { normalNomor, punyaPeran, daftarPengguna } = require('./pengguna');
+const { bulatQty, tampilQty, qtySah, hitungTotal } = require('./satuan');
 const { rupiah, tglDMY, hariIniWIB, parseTanggalIndo } = require('../utils');
 
 const STATUS_KIRIM = { DIKIRIM: 'DIKIRIM', DITERIMA: 'DITERIMA' };
@@ -101,8 +102,8 @@ function formatKartuDo(pg, opts = {}) {
   if (opts.alamat) lines.push(`Alamat: ${opts.alamat}`);
   pg.items.forEach((it, i) => {
     const kirim = it.qty_kirim ?? it.qty;
-    const diterima = pg.status_kirim === STATUS_KIRIM.DITERIMA && it.qty !== kirim ? ` → diterima ${it.qty}` : '';
-    lines.push(`${i + 1}. ${it.produk} · ${kirim} ${it.satuan || 'Botol'}${diterima}`);
+    const diterima = pg.status_kirim === STATUS_KIRIM.DITERIMA && it.qty !== kirim ? ` → diterima ${tampilQty(it.qty)}` : '';
+    lines.push(`${i + 1}. ${it.produk} · ${tampilQty(kirim)} ${it.satuan || 'Botol'}${diterima}`);
   });
   if (pg.status_kirim === STATUS_KIRIM.DITERIMA) {
     lines.push(`Diterima ${tglDMY(pg.tanggal_terima)}${pg.penerima ? ` oleh ${pg.penerima}` : ''}${pg.dilaporkan_oleh ? ` · dilaporkan ${pg.dilaporkan_oleh}` : ''}`);
@@ -164,6 +165,18 @@ function sinkronStatusPesanan(db, pesananId, ctx = {}) {
 
 // ========== BUAT DO ==========
 
+/** Datanya sudah tersimpan saat PDF dibuat, jadi PDF yang gagal tidak boleh membuat semuanya terlihat gagal. */
+async function cobaPdf(buat) {
+  try {
+    return await buat();
+  } catch (err) {
+    console.error('❌ Buat PDF gagal:', err.message);
+    return null;
+  }
+}
+
+const pesanPdfGagal = (nomor) => `⚠️ Datanya sudah tercatat, tapi PDF-nya gagal dibuat. Coba minta "kirim ulang ${nomor}" sebentar lagi.`;
+
 function dataDokumen(toko, pg, items, extra = {}) {
   return {
     nama_dokumen: toko.nama_dokumen || toko.nama,
@@ -181,7 +194,7 @@ function dataDokumen(toko, pg, items, extra = {}) {
 }
 
 /**
- * Buat surat jalan (DO) dari PO yang disetujui. Default: semua sisa PO; args.item untuk kirim sebagian.
+ * Buat surat jalan (DO) dari PO yang sudah dikonfirmasi. Default: semua sisa PO; args.item untuk kirim sebagian.
  * Satu transaksi: pengiriman + item + histori harga + status PO.
  */
 async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
@@ -191,23 +204,23 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
     return { ok: false, pesanan: p, pesan: `Semua barang PO ${p.no_po} sudah ada surat jalannya (${p.dokumen.map((d) => d.no_sj).join(', ')}). Pakai kirim ulang dokumen kalau perlu PDF-nya lagi.` };
   }
   if (![STATUS.DISETUJUI, STATUS.DIKIRIM].includes(p.status)) {
-    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} statusnya ${LABEL_STATUS[p.status]}. Surat jalan baru bisa dibuat setelah PO di-approve.` };
+    return { ok: false, pesanan: p, pesan: `PO ${p.no_po} statusnya ${LABEL_STATUS[p.status]}. Surat jalan baru bisa dibuat setelah PO dikonfirmasi operator.` };
   }
   const toko = getTokoById(db, p.toko_id);
   if (!toko?.kode) return { ok: false, pesan: `Toko ${p.toko_nama} belum punya kode, lengkapi dulu kodenya.` };
 
   // Item yang dikirim: default seluruh sisa
-  const semuaSisa = p.items.filter((it) => it.sisa > 0).map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.sisa, harga: it.harga, sisa: it.sisa }));
+  const semuaSisa = p.items.filter((it) => it.sisa > 0).map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.sisa, satuan: it.satuan || 'Botol', harga: it.harga, sisa: it.sisa }));
   let kirim = semuaSisa;
   if (Array.isArray(args.item) && args.item.length) {
     const pilih = [];
     for (const raw of args.item) {
       const m = cocokkanProduk(db, raw.produk);
       const it = m.status === 'COCOK' ? semuaSisa.find((k) => k.produk_id === m.hasil.id) : null;
-      if (!it) return { ok: false, pesan: `"${raw.produk}" tidak ada di sisa PO ${p.no_po}. Sisa: ${semuaSisa.map((k) => `${k.produk} ${k.qty}`).join(', ')}.` };
-      const qty = Math.round(Number(raw.qty));
-      if (!Number.isFinite(qty) || qty <= 0) return { ok: false, pesan: `Qty ${it.produk} tidak valid.` };
-      if (qty > it.sisa) return { ok: false, pesan: `${it.produk} di PO ${p.no_po} tinggal ${it.sisa}. Kalau memang mau kirim lebih, ubah PO-nya dulu.` };
+      if (!it) return { ok: false, pesan: `"${raw.produk}" tidak ada di sisa PO ${p.no_po}. Sisa: ${semuaSisa.map((k) => `${k.produk} ${tampilQty(k.qty)}`).join(', ')}.` };
+      const qty = Number(raw.qty);
+      if (!qtySah(raw.qty, it.satuan)) return { ok: false, pesan: `Qty ${it.produk} tidak valid.` };
+      if (qty > it.sisa) return { ok: false, pesan: `${it.produk} di PO ${p.no_po} tinggal ${tampilQty(it.sisa)}. Kalau memang mau kirim lebih, ubah PO-nya dulu.` };
       pilih.push({ ...it, qty });
     }
     kirim = pilih;
@@ -231,7 +244,7 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
     const cek = db.prepare('SELECT status FROM pesanan WHERE id = ?').get(p.id);
     if (cek.status !== p.status) throw new Error('PESANAN_SUDAH_DIPROSES');
     const noDo = buatNomorDo(db, toko.kode, tanggal);
-    const subtotal = kirim.reduce((a, it) => a + it.qty * it.harga, 0);
+    const subtotal = kirim.reduce((a, it) => a + hitungTotal(it.qty, it.harga), 0);
     const r = db
       .prepare(`
         INSERT INTO pengiriman (
@@ -243,10 +256,10 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
     const id = Number(r.lastInsertRowid);
     if (typeof opts.afterInsertHook === 'function') opts.afterInsertHook(id);
 
-    const insItem = db.prepare("INSERT INTO pengiriman_item (pengiriman_id, produk_id, qty, qty_kirim, satuan, harga, total) VALUES (?, ?, ?, ?, 'Botol', ?, ?)");
+    const insItem = db.prepare("INSERT INTO pengiriman_item (pengiriman_id, produk_id, qty, qty_kirim, satuan, harga, total) VALUES (?, ?, ?, ?, ?, ?, ?)");
     const insHarga = db.prepare("INSERT INTO harga (toko_id, produk_id, harga, tanggal, sumber) VALUES (?, ?, ?, ?, 'PENGIRIMAN')");
     for (const it of kirim) {
-      insItem.run(id, it.produk_id, it.qty, it.qty, it.harga, it.qty * it.harga);
+      insItem.run(id, it.produk_id, it.qty, it.qty, it.satuan, it.harga, hitungTotal(it.qty, it.harga));
       insHarga.run(toko.id, it.produk_id, it.harga, tanggal);
     }
     catatEvent(db, p.id, { aksi: 'DO_DIBUAT', dari: p.status, ctx, catatan: `${noDo}${sebagian ? ', sebagian' : ''}${drv.driver ? `, driver ${drv.driver.nama || drv.driver.nomor}` : ''}` });
@@ -263,15 +276,15 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
   }
 
   let pdf_sj = null;
-  if (!opts.skipPdf) {
-    pdf_sj = await buatPdfSuratJalan(dataDokumen(toko, hasil.pengiriman, hasil.pengiriman.items), opts.dirDokumen);
+  if (!opts.skipPdf) pdf_sj = await cobaPdf(() => buatPdfSuratJalan(dataDokumen(toko, hasil.pengiriman, hasil.pengiriman.items), opts.dirDokumen));
+  if (pdf_sj) {
     db.prepare('UPDATE pengiriman SET pdf_sj = ? WHERE id = ?').run(pdf_sj, hasil.pengiriman.id);
     hasil.pengiriman.pdf_sj = pdf_sj;
   }
 
   const pg = hasil.pengiriman;
   const sisaLine = hasil.pesanan.ada_sisa
-    ? `\nSisa PO belum dikirim: ${hasil.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}`
+    ? `\nSisa PO belum dikirim: ${hasil.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${tampilQty(it.sisa)}`).join(', ')}`
     : '';
   return {
     ok: true,
@@ -282,7 +295,7 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
     sebagian,
     pdf_sj,
     alamat: toko.alamat || null,
-    kartu: formatKartuDo(pg, { judul: '🚚 *SURAT JALAN (DO) DIBUAT*' }) + sisaLine,
+    kartu: formatKartuDo(pg, { judul: '🚚 *SURAT JALAN (DO) DIBUAT*' }) + sisaLine + (pdf_sj || opts.skipPdf ? '' : `\n${pesanPdfGagal(pg.no_sj)}`),
   };
 }
 
@@ -315,9 +328,9 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
     const m = cocokkanProduk(db, raw.produk);
     const it = m.status === 'COCOK' ? pg.items.find((x) => x.produk_id === m.hasil.id) : null;
     if (!it) return { ok: false, pesan: `"${raw.produk}" tidak ada di surat jalan ${pg.no_sj}.` };
-    const q = Math.round(Number(raw.qty));
+    const q = Number(raw.qty);
     const maks = it.qty_kirim ?? it.qty;
-    if (!Number.isFinite(q) || q < 0 || q > maks) return { ok: false, pesan: `Qty diterima ${it.produk} harus 0 sampai ${maks}.` };
+    if (raw.qty == null || raw.qty === '' || q > maks || !(q === 0 || qtySah(q, it.satuan))) return { ok: false, pesan: `Qty diterima ${it.produk} harus 0 sampai ${tampilQty(maks)}.` };
     terima.set(it.id, q);
   }
 
@@ -341,8 +354,8 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
       let subtotal = 0;
       for (const it of pg.items) {
         const q = terima.get(it.id);
-        upd.run(q, q * it.harga, it.id);
-        subtotal += q * it.harga;
+        upd.run(q, hitungTotal(q, it.harga), it.id);
+        subtotal += hitungTotal(q, it.harga);
       }
       db.prepare(`
         UPDATE pengiriman SET status_kirim = 'DITERIMA', subtotal = ?, tanggal_terima = ?, diterima_at = CURRENT_TIMESTAMP,
@@ -366,7 +379,7 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
 
       let pesanan = null;
       if (pg.pesanan_id) {
-        const ket = selisih.length ? `, kurang terima: ${selisih.map((s) => `${s.produk} ${s.diterima}/${s.kirim}`).join(', ')}` : '';
+        const ket = selisih.length ? `, kurang terima: ${selisih.map((s) => `${s.produk} ${tampilQty(s.diterima)}/${tampilQty(s.kirim)}`).join(', ')}` : '';
         catatEvent(db, pg.pesanan_id, { aksi: 'DITERIMA', ctx, catatan: `${pg.no_sj}${ket}` });
         if (invoice) catatEvent(db, pg.pesanan_id, { aksi: 'INVOICE_TERBIT', ctx, catatan: invoice.no_inv });
         if (konsinyasi && subtotal > 0) catatEvent(db, pg.pesanan_id, { aksi: 'JADI_TITIPAN', ctx, catatan: `${pg.no_sj} jadi titipan konsinyasi` });
@@ -384,21 +397,26 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
   let pdf_inv = null;
   if (hasil.invoice && !opts.skipPdf) {
     const itemsInv = hasil.pengiriman.items.filter((it) => it.qty > 0);
-    pdf_inv = await buatPdfInvoice(
-      dataDokumen(toko, { ...hasil.pengiriman, tanggal: hasil.invoice.tanggal, no_inv: hasil.invoice.no_inv }, itemsInv, { tanggal_kirim: hasil.pengiriman.tanggal }),
-      opts.dirDokumen
+    pdf_inv = await cobaPdf(() =>
+      buatPdfInvoice(
+        dataDokumen(toko, { ...hasil.pengiriman, tanggal: hasil.invoice.tanggal, no_inv: hasil.invoice.no_inv }, itemsInv, { tanggal_kirim: hasil.pengiriman.tanggal }),
+        opts.dirDokumen,
+      ),
     );
+  }
+  if (pdf_inv) {
     db.prepare('UPDATE invoice SET pdf = ? WHERE id = ?').run(pdf_inv, hasil.invoice.id);
     db.prepare('UPDATE pengiriman SET pdf_inv = ? WHERE id = ?').run(pdf_inv, hasil.pengiriman.id);
     hasil.invoice.pdf = pdf_inv;
   }
 
   const lines = [formatKartuDo(hasil.pengiriman, { judul: '✅ *BARANG DITERIMA TOKO*' })];
-  if (hasil.selisih.length) lines.push(`⚠️ Tidak diterima (kembali ke gudang): ${hasil.selisih.map((s) => `${s.produk} ${s.kirim - s.diterima}`).join(', ')}`);
+  if (hasil.selisih.length) lines.push(`⚠️ Tidak diterima (kembali ke gudang): ${hasil.selisih.map((s) => `${s.produk} ${tampilQty(s.kirim - s.diterima)}`).join(', ')}`);
+  if (hasil.invoice && !pdf_inv && !opts.skipPdf) lines.push(pesanPdfGagal(hasil.invoice.no_inv));
   if (!hasil.invoice) lines.push('Tidak ada barang yang diterima, jadi invoice tidak dibuat.');
   if (hasil.konsinyasi) lines.push('📦 Toko konsinyasi: barang jadi *titipan*. Tukar faktur setelah titipan DO ini habis (terjual/rusak); barang rusak yang diretur memotong invoice ini.');
   if (hasil.pesanan?.ada_sisa && !hasil.pesanan.sisa_ditutup) {
-    lines.push(`Sisa PO ${hasil.pesanan.no_po} belum terkirim: ${hasil.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`).join(', ')}`);
+    lines.push(`Sisa PO ${hasil.pesanan.no_po} belum terkirim: ${hasil.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${tampilQty(it.sisa)}`).join(', ')}`);
   }
   return { ok: true, ...hasil, pdf_inv, kartu: lines.join('\n') };
 }
@@ -412,7 +430,7 @@ function tutupSisaPesanan(db, input, alasan, ctx = {}) {
   if (!punyaPeran(ctx.peran || [], 'OPERATOR')) return { ok: false, ditolak: true, pesan: 'Yang bisa menutup sisa PO hanya operator.' };
   if (p.status !== STATUS.DIKIRIM || !p.ada_sisa) return { ok: false, pesanan: p, pesan: `PO ${p.no_po} tidak punya sisa yang menunggu dikirim (status ${LABEL_STATUS[p.status]}).` };
   if (p.sisa_ditutup) return { ok: false, pesanan: p, pesan: `Sisa PO ${p.no_po} memang sudah ditutup.` };
-  const sisa = p.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${it.sisa}`);
+  const sisa = p.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${tampilQty(it.sisa)}`);
   let pesanan;
   db.transaction(() => {
     db.prepare('UPDATE pesanan SET sisa_ditutup = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(p.id);

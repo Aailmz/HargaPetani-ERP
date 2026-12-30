@@ -21,7 +21,7 @@ const SUGENG = '628111000004'; // produksi
 const AROB = '628111000005'; // sales lain
 const TAMU = '628999999999';
 
-describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () => {
+describe('Tahap 0 & 1: peran pengguna dan alur PO dengan konfirmasi operator', () => {
   let tmpDir;
   let db;
   let eks;
@@ -127,7 +127,7 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
     assert.deepEqual(nama([]).sort(), ['cari_master', 'cek_stok', 'rekap_pengiriman']);
   });
 
-  it('PO dari sales menunggu approval, nomor PO urut per sales, dan operator dikabari dengan kartu yang bisa dibalas', async () => {
+  it('PO dari sales menunggu konfirmasi, nomor PO urut per sales, dan operator dikabari dengan kartu yang bisa dibalas', async () => {
     reset();
     const r1 = await buatPo(FIKRI, 'Fikri');
     assert.equal(r1.ok, true, r1.pesan);
@@ -142,7 +142,7 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
     assert.deepEqual([...penerima].sort(), [OWNER, ANI, BUDI].sort());
     const kartuAni = keNomor(ANI)[0];
     assert.ok(kartuAni.teks.includes('PO BARU dari Fikri'));
-    assert.ok(kartuAni.teks.includes('*ok* untuk approve'));
+    assert.ok(kartuAni.teks.includes('Balas *ok* kalau sudah pas'));
 
     // Membalas kartu itu = membahas PO tersebut
     const dibahas = cariPesananByPesan(db, [kartuAni.id]);
@@ -155,7 +155,7 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
     assert.equal(r3.pesanan.no_po, 'AR001-261121');
   });
 
-  it('hanya sales dan operator yang bisa membuat PO; sales tidak bisa approve', async () => {
+  it('hanya sales dan operator yang bisa membuat PO; sales tidak bisa mengonfirmasi', async () => {
     const rProduksi = await eks.buat_draft_po({ toko: 'gelael mt haryono', item: [{ produk: 'lemon madu 500', qty: 1 }] }, ctx(SUGENG, 'Sugeng'));
     assert.equal(rProduksi.ditolak, true);
     const rTamu = await eks.konfirmasi_draft({}, ctx(TAMU, 'Tamu'));
@@ -164,7 +164,7 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
     assert.equal(rSales.ditolak, true);
   });
 
-  it('operator mengubah PO (sales dikabari), lalu approve; operator kedua tidak bisa approve dobel', async () => {
+  it('operator mengubah PO (sales dikabari), lalu mengonfirmasi; operator kedua tidak bisa dobel', async () => {
     reset();
     const rUbah = await eks.ubah_pesanan({ no_po: 'fr001', ubah_item: [{ produk: 'lemon madu 500', qty: 24 }] }, ctx(ANI, 'Ani'));
     assert.equal(rUbah.ok, true, rUbah.pesan);
@@ -178,16 +178,16 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
     assert.equal(rOk.ok, true);
     assert.equal(rOk.pesanan.status, 'DISETUJUI');
     assert.equal(rOk.pesanan.disetujui_oleh, 'Ani');
-    assert.ok(keNomor(FIKRI)[0].teks.includes('PO kamu di-approve'));
-    assert.ok(keNomor(BUDI)[0].teks.includes('sudah di-approve oleh Ani'));
-    assert.equal(keNomor(ANI).length, 0, 'Yang approve tidak dikabari dirinya sendiri');
+    assert.ok(keNomor(FIKRI)[0].teks.includes('PO kamu sudah dikonfirmasi* Ani'));
+    assert.ok(keNomor(BUDI)[0].teks.includes('sudah dikonfirmasi Ani'));
+    assert.equal(keNomor(ANI).length, 0, 'Yang mengonfirmasi tidak dikabari dirinya sendiri');
 
     const rDobel = await eks.setujui_pesanan({ no_po: 'FR001-261121' }, ctx(BUDI, 'Budi'));
     assert.equal(rDobel.ok, false);
     assert.ok(rDobel.pesan.includes('Ani'));
   });
 
-  it('PO yang sudah di-approve tidak bisa diubah/dibatalkan sales, tapi bisa oleh operator', async () => {
+  it('PO yang sudah dikonfirmasi tidak bisa diubah/dibatalkan sales, tapi bisa oleh operator', async () => {
     const rUbah = await eks.ubah_pesanan({ no_po: 'FR001-261121', ubah_item: [{ produk: 'lemon madu 500', qty: 6 }] }, ctx(FIKRI, 'Fikri'));
     assert.equal(rUbah.ok, false);
     const rBatal = await eks.batalkan_pesanan({ no_po: 'FR001-261121' }, ctx(FIKRI, 'Fikri'));
@@ -217,7 +217,7 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
   it('status & daftar PO: produksi melihat semua, sales hanya miliknya', async () => {
     const rStatus = await eks.status_pesanan({ no_po: 'FR001-261121' }, ctx(SUGENG, 'Sugeng'));
     assert.equal(rStatus.ok, true);
-    assert.ok(rStatus.kartu.includes('di-approve oleh Ani'));
+    assert.ok(rStatus.kartu.includes('dikonfirmasi oleh Ani'));
     assert.ok(rStatus.kartu.includes('diubah oleh Ani'));
 
     const rLain = await eks.status_pesanan({ no_po: 'FR001-261121' }, ctx(AROB, 'Arob'));
@@ -231,14 +231,14 @@ describe('Tahap 0 & 1: peran pengguna dan alur PO dengan approval operator', () 
     assert.equal(rFikri.jumlah, 2);
   });
 
-  it('PO dari operator langsung disetujui dan operator lain dikabari', async () => {
+  it('PO dari operator langsung jadi dan operator lain dikabari', async () => {
     reset();
     const r = await buatPo(BUDI, 'Budi');
     assert.equal(r.ok, true);
     assert.equal(r.otomatis, true);
     assert.equal(r.pesanan.status, 'DISETUJUI');
     assert.equal(r.pesanan.no_po, 'BU001-261121');
-    assert.ok(keNomor(ANI)[0].teks.includes('dibuat & disetujui oleh Budi'));
+    assert.ok(keNomor(ANI)[0].teks.includes('dari Budi (operator, langsung jadi)'));
   });
 
   it('keuangan membuat surat jalan dari PO disetujui; produksi tidak bisa', async () => {

@@ -1,0 +1,318 @@
+// Surat jalan dan invoice di mode komunikasi: laporan PO dan barang diterima yang memicu dokumennya (lihat bantu-wa.js).
+const { S, G, FIKRI, SUGENG, ADMIN, db, index, aturPengguna, kutip, masuk, reda, foto, chat, ke, teksKe, siapkan, bereskan } = require('./bantu-wa');
+const { describe, it, beforeEach, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const PO = require('../erp/pesanan');
+const { cekPo, SURAT_JALAN } = require('../komunikasi/dokumen');
+const { tutupBrowser } = require('../erp/dokumen');
+
+const DRIVER = '6284444444444';
+const UANG = '6287777777777';
+const MEGAN2 = '6288888888888';
+
+const po = (item, lain = {}) => ({ toko: 'Toko Maju Bekasi', item, ...lain });
+const LEMON = { produk: 'Lemon Madu 250 ml', qty: 24, satuan: 'botol', harga: 12500 };
+const STROBERI = { produk: 'Strawberry Frozen 1 kg', qty: 0.5, satuan: 'kg', harga: 60000 };
+const laporanPo = (p, isi = '*Toko:* Toko Maju Bekasi\n1. Lemon Madu 250 ml: 24 botol') => [['siapkan_laporan', { jenis: 'PO', judul: 'PO Toko Maju Bekasi', isi, po: p }]];
+const ok = (dari, teks = 'ok') => chat({ dari, teks });
+const semuaPo = () => db.prepare('SELECT * FROM pesanan ORDER BY id').all();
+const satuPo = () => { const [p, lain] = semuaPo(); assert.ok(p && !lain, 'tepat satu PO'); return PO.getPesanan(db, p.id); };
+const lap = () => db.prepare('SELECT * FROM laporan ORDER BY id DESC LIMIT 1').get();
+const idLap = () => `LAP-${String(lap().id).padStart(4, '0')}`;
+const pdfKe = (n) => ke(n).filter((k) => k.isi.document).map((k) => k.isi.fileName);
+const hasilTool = () => S.permintaan.at(-1).messages.at(-1).content;
+const kirimPo = async (dari = FIKRI, p = po([LEMON])) => { await chat({ dari, teks: 'PO toko maju bekasi 24 lemon madu 250 @12500' }, laporanPo(p), '[SELESAI]'); await ok(dari); return satuPo(); };
+const sj = () => db.prepare("SELECT * FROM pengiriman WHERE status = 'AKTIF'").get();
+
+beforeEach(() => {
+  siapkan();
+  process.env.DOKUMEN_ERP = 'on';
+  aturPengguna(db, { nomor: DRIVER, nama: 'Danu', tambah_peran: ['DRIVER'] });
+  aturPengguna(db, { nomor: UANG, nama: 'Uli', tambah_peran: ['KEUANGAN'] });
+});
+after(async () => { await tutupBrowser(); bereskan(); });
+
+describe('PO dari laporan', () => {
+  it('sales: ok di pratinjau, laporan ke grup, PO menunggu operator; operator cukup balas ok', async () => {
+    await chat({ dari: FIKRI, teks: 'PO toko maju bekasi 24 lemon madu 250 @12500, stroberi frozen setengah kilo 60rb/kg, 0.5 kg 60000' }, laporanPo(po([LEMON, STROBERI])), '[SELESAI]');
+    assert.match(teksKe(FIKRI), /Untuk surat jalan & invoice[\s\S]*Toko Maju Bekasi \(baru\)[\s\S]*24 Botol × Rp12\.500 = Rp300\.000[\s\S]*0,5 Kg × Rp60\.000 = Rp30\.000[\s\S]*Total: Rp330\.000/);
+    assert.equal(semuaPo().length, 0, 'belum disetujui pengirimnya');
+
+    await ok(FIKRI);
+    const p = satuPo();
+    assert.deepEqual([p.status, p.subtotal, p.sales_nomor, lap().pesanan_id], ['MENUNGGU_APPROVAL', 330000, FIKRI, p.id]);
+    assert.equal(ke(G.PO).length, 1);
+    assert.doesNotMatch(teksKe(G.PO), /Untuk surat jalan/, 'pesan grup tetap seperti biasa');
+    assert.match(teksKe(FIKRI), /tercatat dan operator sudah kukabari/);
+    assert.match(teksKe(ADMIN), /PO dari Fikri[\s\S]*Baru di daftar: toko Toko Maju Bekasi, Lemon Madu 250 ml, Strawberry Frozen 1 kg[\s\S]*Balas \*ok\*/);
+
+    await ok(ADMIN, 'gas');
+    assert.equal(satuPo().status, 'DISETUJUI');
+    assert.match(teksKe(FIKRI), /dikonfirmasi/i);
+    assert.match(teksKe(ADMIN), /dikonfirmasi, total Rp330\.000\.\nBalas \*surat jalan\* kalau mau langsung dibuatkan/);
+
+    // model keliru mengirim ulang laporannya: ditolak tanpa membingungkan operator
+    S.kiriman = [];
+    await chat({ dari: ADMIN, teks: 'gas kirim sekarang' }, [['kirim_laporan', { id: idLap() }]], [['buat_do', { no_po: p.no_po }]], '[SELESAI]');
+    assert.doesNotMatch(teksKe(ADMIN), /sudah dikirim atau/);
+    assert.equal(satuPo().status, 'DIKIRIM');
+  });
+
+  it('operator: satu ok saja, langsung terkonfirmasi', async () => {
+    aturPengguna(db, { nomor: MEGAN2, nama: 'Dewi', tambah_peran: ['OPERATOR'] });
+    const p = await kirimPo(ADMIN);
+    assert.equal(p.status, 'DISETUJUI');
+    assert.equal(ke(MEGAN2).length, 0);
+    await ok(ADMIN, 'surat jalan');
+    assert.equal(sj().status_kirim, 'DIKIRIM');
+  });
+
+  it('harga cuma total: ditanya, "gas" belum mengirim, setelah dijawab baru tercatat', async () => {
+    const total = { produk: 'Lemon Madu 250 ml', qty: 24, satuan: 'botol', total: 300000 };
+    await chat({ dari: FIKRI, teks: 'PO toko maju 24 lemon madu 250 total 300rb' }, laporanPo(po([total])), '[SELESAI]');
+    assert.match(hasilTool(), /sudah_ditanyakan_sistem/);
+    assert.match(teksKe(FIKRI), /cuma ada total Rp300\.000\. Harga satuannya berapa\? Kalau dibagi rata Rp12\.500 per botol/);
+
+    const isiBaru = '*Toko:* Toko Maju Bekasi\n1. Lemon Madu 250 ml: 24 botol, Rp12.500';
+    await chat({ dari: FIKRI, teks: 'iya 12500' }, [['ubah_laporan', { id: idLap(), isi: isiBaru }]], [['ubah_laporan', { id: idLap(), isi: isiBaru, po: po([LEMON]) }]], '[SELESAI]');
+    const ditolak = S.permintaan.at(-2).messages.at(-1).content;
+    assert.match(ditolak, /sertakan juga po[\s\S]*300000/, 'isi tanpa po ditolak, data lamanya disebut');
+    await ok(FIKRI);
+    assert.equal(satuPo().items[0].harga, 12500);
+  });
+
+  it('dikirim padahal harga belum dijawab: laporan tetap sampai, PO belum dicatat dan bilang kenapa', async () => {
+    await chat({ dari: FIKRI, teks: 'PO toko maju 24 lemon madu 250' }, laporanPo(po([{ ...LEMON, harga: undefined }])), '[SELESAI]');
+    await ok(FIKRI, 'kirim');
+    assert.equal(ke(G.PO).length, 1);
+    assert.equal(semuaPo().length, 0);
+    assert.match(teksKe(FIKRI), /belum bisa dibuatkan surat jalan dan invoice[\s\S]*Harga satuan Lemon Madu 250 ml berapa\?/);
+
+    // dijawab belakangan lewat koreksi laporan yang sama
+    await chat({ dari: FIKRI, teks: '12500' }, [['ubah_laporan', { id: idLap(), isi: '1. Lemon Madu 250 ml: 24 botol, Rp12.500', po: po([LEMON]) }]], '[SELESAI]');
+    await ok(FIKRI);
+    assert.equal(satuPo().subtotal, 300000);
+  });
+
+  it('koreksi laporan mengubah PO-nya; yang sudah dikonfirmasi menunggu ok lagi, dan operator boleh membetulkan sendiri', async () => {
+    const p = await kirimPo();
+    await ok(ADMIN);
+    const id = idLap();
+    await chat({ dari: FIKRI, teks: 'eh jadi 30' }, [['ubah_laporan', { id, isi: '1. Lemon Madu 250 ml: 30 botol', po: po([{ ...LEMON, qty: 30 }]) }]], '[SELESAI]');
+    await ok(FIKRI);
+    assert.deepEqual([satuPo().id, satuPo().items[0].qty, satuPo().status], [p.id, 30, 'MENUNGGU_APPROVAL']);
+    assert.match(teksKe(ADMIN), /PO diubah Fikri/);
+
+    const kartu = ke(ADMIN).at(-1);
+    await chat({ dari: ADMIN, teks: 'harganya 13000', balas: kutip(kartu) }, [['ubah_laporan', { id, isi: '1. Lemon Madu 250 ml: 30 botol, Rp13.000', po: po([{ ...LEMON, qty: 30, harga: 13000 }]) }]], '[SELESAI]');
+    assert.match(S.permintaan.at(-2).messages.at(-1).content, new RegExp(`MEMBALAS KARTU PO[\\s\\S]*Laporannya ${id}`));
+    await ok(ADMIN);
+    assert.deepEqual([satuPo().subtotal, satuPo().status], [390000, 'DISETUJUI']);
+    assert.match(teksKe(FIKRI), /PO kamu dibetulkan dan dikonfirmasi/);
+  });
+
+  it('batal koreksi: data PO kembali seperti yang terkirim', async () => {
+    await kirimPo();
+    const awal = lap().dok_json;
+    await chat({ dari: FIKRI, teks: 'jadi 30' }, [['ubah_laporan', { id: idLap(), isi: '1. Lemon Madu 250 ml: 30 botol', po: po([{ ...LEMON, qty: 30 }]) }]], '[SELESAI]');
+    await ok(FIKRI, 'batal');
+    assert.equal(lap().dok_json, awal);
+    assert.equal(satuPo().items[0].qty, 24);
+  });
+
+  it('laporan ditarik: PO ikut batal', async () => {
+    await kirimPo();
+    await chat({ dari: FIKRI, teks: 'batalin PO tadi' }, [['tarik_laporan', { id: idLap() }]], '[SELESAI]');
+    assert.equal(satuPo().status, 'DIBATALKAN');
+    assert.match(teksKe(FIKRI), /ikut dibatalkan/);
+  });
+
+  it('operator menolak lewat chat, sales dikabari alasannya', async () => {
+    const p = await kirimPo();
+    await chat({ dari: ADMIN, teks: 'ga jadi, tokonya tutup' }, [['tolak_pesanan', { no_po: p.no_po, alasan: 'toko tutup' }]], '[SELESAI]');
+    assert.equal(satuPo().status, 'DITOLAK');
+    assert.match(teksKe(FIKRI), /toko tutup/);
+  });
+
+  it('operator balas ok di grup sudah cukup; ok dari orang lain tetap diteruskan sebagai balasan', async () => {
+    await kirimPo();
+    const pesan = ke(G.PO)[0];
+    masuk({ dari: SUGENG, grup: G.PO, teks: 'ok', balas: kutip(pesan) });
+    await reda();
+    assert.equal(satuPo().status, 'MENUNGGU_APPROVAL');
+    masuk({ dari: ADMIN, grup: G.PO, teks: 'ok', balas: kutip(pesan) });
+    await reda();
+    assert.equal(satuPo().status, 'DISETUJUI');
+    assert.equal(ke(G.PO).filter((k) => k.isi.react?.text === '✅').length >= 1, true);
+  });
+
+  it('PO sales tidak bisa dikonfirmasi atau dibuatkan surat jalan oleh salesnya', async () => {
+    const p = await kirimPo();
+    await chat({ dari: FIKRI, teks: 'surat jalan' }, 'Yang membuat surat jalan operator.');
+    const alat = S.permintaan.at(-1).tools.map((t) => t.function.name);
+    assert.ok(!alat.includes('buat_do') && !alat.includes('setujui_pesanan'));
+    await chat({ dari: FIKRI, teks: 'setujui aja' }, [['setujui_pesanan', { no_po: p.no_po }]], 'Itu bagian operator.');
+    assert.equal(satuPo().status, 'MENUNGGU_APPROVAL');
+  });
+
+  it('toko mirip ditanyakan; toko dan barang yang sama persis tidak dibuat dobel', async () => {
+    await kirimPo();
+    assert.match(cekPo(db, po([LEMON], { toko: 'Toko Maju Bekas' })).kurang.join(), /sama dengan Toko Maju Bekasi yang sudah tercatat, atau toko baru/);
+    assert.deepEqual(cekPo(db, po([LEMON], { toko: 'Toko Maju Bekas', toko_baru: true })).kurang, []);
+    const sama = cekPo(db, po([{ ...LEMON, produk: 'lemon madu 250ml' }], { toko: 'toko maju  bekasi' }));
+    assert.ok(sama.toko && sama.items[0].produk, 'dikenali walau penulisannya beda');
+    assert.equal(cekPo(db, po([{ ...LEMON, produk: 'Lemon Madu 500 ml' }])).items[0].produk, null, 'ukuran lain bukan barang yang sama');
+  });
+
+  it('PO yang sama dikirim dua kali diperingatkan', async () => {
+    await kirimPo();
+    S.kiriman = [];
+    await chat({ dari: FIKRI, teks: 'PO toko maju bekasi 24 lemon madu 250 @12500' }, laporanPo(po([LEMON])), '[SELESAI]');
+    assert.match(teksKe(FIKRI), /Mirip PO .* yang sudah tercatat/);
+  });
+});
+
+describe('Yang ditanyakan dari PO', () => {
+  const kurang = (item, lain) => cekPo(db, po(item, lain)).kurang.join('\n');
+  it('tidak menebak jumlah, satuan, harga, toko, atau total yang bertentangan', () => {
+    assert.match(kurang([{ ...LEMON, qty: null }]), /Jumlah Lemon Madu 250 ml berapa/);
+    assert.match(kurang([{ produk: 'Mangga', qty: 3, harga: 20000 }]), /Satuan Mangga apa/);
+    assert.match(kurang([{ ...LEMON, total: 250000 }]), /24 × Rp12\.500 = Rp300\.000, tapi totalnya tertulis Rp250\.000/);
+    assert.match(kurang([LEMON], { toko: '' }), /toko mana/);
+    assert.match(kurang([]), /Barang apa saja/);
+    assert.match(kurang([{ ...LEMON, qty: 2.5 }]), /Jumlah/, 'botol tidak bisa pecahan');
+    assert.match(kurang([LEMON], { tanggal_kirim: 'entah' }), /Tanggal kirim/);
+  });
+  it('yang lengkap tidak ditanya: minuman tanpa satuan berarti botol, kg boleh pecahan', () => {
+    assert.equal(kurang([{ ...LEMON, satuan: undefined }, STROBERI, { ...LEMON, produk: 'Pure Lemon 500 ml', total: 300000 }]), '');
+  });
+  it('kata surat jalan', () => {
+    for (const x of ['surat jalan', 'Surat jalannya dong', 'ok, buatin surat jalannya ya', 'bikin SJ', 'gas surat jalan', 'tolong buatkan surat jalan']) assert.ok(SURAT_JALAN.test(x), x);
+    for (const x of ['surat jalan toko maju mana?', 'surat jalan salah', 'jangan surat jalan dulu', 'batalin surat jalan', 'surat jalannya belum ada']) assert.ok(!SURAT_JALAN.test(x), x);
+  });
+});
+
+describe('Surat jalan dan invoice', () => {
+  it('"surat jalan" sekaligus mengonfirmasi; barang diterima sebagian; invoice dari jumlah yang diterima', async () => {
+    await kirimPo(FIKRI, po([LEMON, STROBERI]));
+    await ok(ADMIN, 'buatin surat jalannya');
+    const { no_sj } = sj();
+    assert.equal(satuPo().status, 'DIKIRIM');
+    assert.equal(pdfKe(ADMIN).length, 1, 'PDF surat jalan ke operator');
+    assert.match(teksKe(ADMIN), /Alamat Toko Maju Bekasi belum ada/);
+    assert.doesNotMatch(teksKe(DRIVER), /Rp/, 'driver tidak melihat harga');
+
+    // tanpa foto dari driver: laporan masuk, invoice belum
+    const terima = { no_do: no_sj, item: [{ produk: 'lemon madu', qty: 22 }], penerima: 'Bu Sri' };
+    const lapor = [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Diterima Toko Maju', isi: 'Barang sampai, lemon madu 22 dari 24.', terima }]];
+    db.prepare('UPDATE pengiriman SET driver_nomor = ?').run(DRIVER);
+    await chat({ dari: DRIVER, teks: 'toko maju sampai, lemon madu cuma 22 dari 24' }, lapor, '[SELESAI]');
+    assert.match(S.permintaan.at(-2).messages.at(-1).content, /MASIH DI JALAN:\n.*Lemon Madu 250 ml 24 Botol/);
+    assert.match(teksKe(DRIVER), /22 Botol \(dikirim 24\)[\s\S]*ditandatangani belum ada/);
+    assert.doesNotMatch(teksKe(DRIVER), /tidak ada di pesanmu/, 'angka dari surat jalannya bukan karangan');
+
+    await chat({ dari: DRIVER, isi: foto('ini suratnya') }, [['ubah_laporan', { id: idLap(), tambah_lampiran: true }]], '[SELESAI]');
+    S.kiriman = [];
+    await ok(DRIVER);
+    const inv = db.prepare('SELECT * FROM invoice').get();
+    assert.equal(inv.subtotal, 22 * 12500 + 30000);
+    assert.equal(sj().status_kirim, 'DITERIMA');
+    assert.equal(ke(G.DELIVERY).length > 0, true, 'laporannya tetap ke grup');
+    assert.match(teksKe(DRIVER), /Invoice .* terbit, keuangan sudah kukabari[\s\S]*Tidak diterima: Lemon Madu 250 ml 2/);
+    assert.doesNotMatch(teksKe(DRIVER), /Rp/);
+    assert.deepEqual([pdfKe(DRIVER).length, pdfKe(UANG).length], [0, 1]);
+    assert.ok(fs.existsSync(db.prepare('SELECT pdf FROM invoice').get().pdf));
+    assert.match(teksKe(ADMIN), /Sisa PO belum terkirim: Lemon Madu 250 ml 2\. Bilang "kirim sisanya"/);
+
+    // cuma minta filenya: tidak ada "belum nangkep", dan hanya yang diminta
+    S.kiriman = [];
+    await chat({ dari: ADMIN, teks: 'minta invoice toko maju' }, [['kirim_ulang_dokumen', { no_inv: inv.no_inv, jenis: 'INVOICE' }]], '[SELESAI]');
+    assert.deepEqual([ke(ADMIN).length, pdfKe(ADMIN).length], [1, 1]);
+    assert.match(pdfKe(ADMIN)[0], /^INV-/);
+  });
+
+  it('PO dari operator: sales lain boleh melaporkan barangnya diterima, asal ada fotonya', async () => {
+    await kirimPo(ADMIN);
+    await ok(ADMIN, 'surat jalan');
+    await chat({ dari: FIKRI, isi: foto('toko maju udah terima semua') }, [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Diterima', isi: 'Barang sampai.', terima: { no_do: sj().no_sj } }]], '[SELESAI]');
+    assert.match(S.permintaan.at(-2).messages.at(-1).content, /SURAT JALAN YANG MASIH DI JALAN/);
+    await ok(FIKRI);
+    assert.equal(db.prepare('SELECT subtotal FROM invoice').get().subtotal, 300000);
+    assert.equal(pdfKe(FIKRI).length, 1);
+  });
+
+  it('driver tanpa foto yang tetap mengirim: laporan sampai, invoice belum terbit dan bilang kenapa', async () => {
+    await kirimPo(ADMIN);
+    await ok(ADMIN, 'surat jalan');
+    await chat({ dari: DRIVER, teks: 'toko maju sampai' }, [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Diterima', isi: 'Barang sampai.', terima: { no_do: sj().no_sj } }]], '[SELESAI]');
+    await ok(DRIVER);
+    assert.equal(ke(G.DELIVERY).length, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM invoice').get().n, 0);
+    assert.match(teksKe(DRIVER), /Invoice belum terbit/);
+  });
+
+  it('alamat yang menyusul dicatat dan ikut di surat jalan yang dikirim ulang', async () => {
+    await kirimPo(ADMIN);
+    await ok(ADMIN, 'surat jalan');
+    await chat({ dari: ADMIN, teks: 'alamatnya Jl Margonda 88' }, [['lengkapi_master_toko', { toko: 'Toko Maju Bekasi', alamat: 'Jl Margonda 88' }]], '[SELESAI]');
+    assert.match(teksKe(ADMIN), /Toko Maju Bekasi\*: alamat Jl Margonda 88 sudah dicatat\.[\s\S]*kirim ulang DO\//);
+    assert.equal(sj().pdf_sj, null);
+    await chat({ dari: ADMIN, teks: 'kirim ulang' }, [['kirim_ulang_dokumen', { no_inv: sj().no_sj }]], '[SELESAI]');
+    assert.ok(fs.existsSync(sj().pdf_sj));
+  });
+
+  it('surat jalan tulis tangan tetap laporan biasa; nomor yang tidak dikenal ditolak dari data dokumen', async () => {
+    await chat({ dari: DRIVER, isi: foto('SJ 001068 sampai') }, [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'SJ 001068', isi: 'SJ 001068 sampai.', terima: { no_do: '001068' } }]], [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'SJ 001068', isi: 'SJ 001068 sampai.' }]], '[SELESAI]');
+    assert.match(S.permintaan.at(-2).messages.at(-1).content, /tidak ada di sistem/);
+    await ok(DRIVER);
+    assert.equal(ke(G.DELIVERY).length, 1);
+    assert.doesNotMatch(teksKe(DRIVER), /invoice/i);
+  });
+
+  it('PO yang sudah punya surat jalan tidak ikut berubah atau batal diam-diam', async () => {
+    await kirimPo(ADMIN);
+    await ok(ADMIN, 'surat jalan');
+    await chat({ dari: ADMIN, teks: 'jadi 30' }, [['ubah_laporan', { id: idLap(), isi: '1. Lemon Madu 250 ml: 30 botol', po: po([{ ...LEMON, qty: 30 }]) }]], '[SELESAI]');
+    await ok(ADMIN);
+    assert.equal(satuPo().items[0].qty, 24);
+    assert.match(teksKe(ADMIN), /sudah punya surat jalan, jadi isinya di sistem tidak ikut berubah/);
+    await chat({ dari: ADMIN, teks: 'tarik' }, [['tarik_laporan', { id: idLap() }]], '[SELESAI]');
+    assert.equal(satuPo().status, 'DIKIRIM');
+  });
+
+  it('dua PO menunggu: "ok" berlaku untuk kartu yang dibalas, dan surat jalan untuk PO yang terakhir dibahas', async () => {
+    await kirimPo();
+    const kartu = ke(ADMIN).at(-1);
+    await chat({ dari: FIKRI, teks: 'PO toko sinar jaya 12 lemon madu 250 @12500' }, laporanPo(po([{ ...LEMON, qty: 12 }], { toko: 'Sinar Jaya Depok' })), '[SELESAI]');
+    await ok(FIKRI);
+    await chat({ dari: ADMIN, teks: 'ok', balas: kutip(kartu) });
+    assert.deepEqual(semuaPo().map((p) => p.status), ['DISETUJUI', 'MENUNGGU_APPROVAL']);
+    assert.match(teksKe(ADMIN), /Masih menunggu konfirmasi: .*Sinar Jaya/);
+    await ok(ADMIN, 'surat jalan');
+    assert.deepEqual(semuaPo().map((p) => p.status), ['DIKIRIM', 'MENUNGGU_APPROVAL']);
+  });
+});
+
+describe('DOKUMEN_ERP=off', () => {
+  it('kembali seperti sebelumnya: laporan saja, tanpa tool dan aturan dokumen', async () => {
+    process.env.DOKUMEN_ERP = 'off';
+    await chat({ dari: ADMIN, teks: 'PO toko maju 24 lemon madu' }, laporanPo(po([LEMON])), '[SELESAI]');
+    const minta = S.permintaan[0];
+    assert.ok(!minta.tools.some((t) => ['buat_do', 'setujui_pesanan'].includes(t.function.name)));
+    assert.ok(!JSON.stringify(minta.tools).includes('Harga jual PER SATUAN'));
+    assert.match(minta.messages[0].content, /JANGAN PERNAH menanyakan atau mempermasalahkan harga/);
+    await ok(ADMIN);
+    assert.equal(ke(G.PO).length, 1);
+    assert.equal(semuaPo().length, 0);
+    assert.doesNotMatch(teksKe(ADMIN), /surat jalan/i);
+  });
+  it('menyala: aturan harga berganti, daftar toko ikut di prompt', async () => {
+    await kirimPo();
+    await chat({ dari: ADMIN, teks: 'halo' }, 'Halo!');
+    const p = S.permintaan.at(-1).messages[0].content;
+    assert.match(p, /harga jual PER SATUAN[\s\S]*Toko yang sudah tercatat: Toko Maju Bekasi/);
+    assert.doesNotMatch(p, /JANGAN PERNAH menanyakan atau mempermasalahkan harga|belum bisa membuat dokumen/);
+    assert.ok(index._komunikasi.dokumen);
+  });
+});

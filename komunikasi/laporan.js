@@ -30,24 +30,27 @@ function getLaporan(db, id) {
   return {
     ...row,
     pertanyaan: row.pertanyaan_json ? JSON.parse(row.pertanyaan_json) : [],
+    dok: row.dok_json ? JSON.parse(row.dok_json) : null, // { po } atau { terima }, lihat dokumen.js
     files: db.prepare('SELECT * FROM laporan_file WHERE laporan_id = ? ORDER BY id').all(id),
   };
 }
 
-function buatLaporan(db, { jenis, judul, isi, teksAsli, pertanyaan, pengirim }) {
+const simpanDok = (dok) => (dok ? JSON.stringify(dok) : null);
+
+function buatLaporan(db, { jenis, judul, isi, teksAsli, pertanyaan, pengirim, dok = null }) {
   const r = db
-    .prepare('INSERT INTO laporan (jenis, judul, isi, teks_asli, pertanyaan_json, pengirim_nomor, pengirim_nama) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(jenis, potong(String(judul).trim(), 100), String(isi).trim(), teksAsli || '', JSON.stringify(rapikanDaftar(pertanyaan)), normalNomor(pengirim.nomor), pengirim.nama || null);
+    .prepare('INSERT INTO laporan (jenis, judul, isi, teks_asli, pertanyaan_json, pengirim_nomor, pengirim_nama, dok_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(jenis, potong(String(judul).trim(), 100), String(isi).trim(), teksAsli || '', JSON.stringify(rapikanDaftar(pertanyaan)), normalNomor(pengirim.nomor), pengirim.nama || null, simpanDok(dok));
   return getLaporan(db, r.lastInsertRowid);
 }
 
-/** Ubah draf. Laporan yang sudah terkirim masuk status KOREKSI; isi lamanya disimpan supaya koreksi bisa dibatalkan. */
-function ubahLaporan(db, id, { jenis, judul, isi, pertanyaan, tambahanAsli }) {
+/** Ubah draf. Laporan yang sudah terkirim masuk status KOREKSI; isi lamanya disimpan supaya koreksi bisa dibatalkan. dok undefined = tetap. */
+function ubahLaporan(db, id, { jenis, judul, isi, pertanyaan, tambahanAsli, dok }) {
   const lama = getLaporan(db, id);
   if (![STATUS.DRAF, STATUS.KOREKSI, STATUS.TERKIRIM].includes(lama.status)) return null;
   const mulaiKoreksi = lama.status === STATUS.TERKIRIM;
   db.prepare(`
-    UPDATE laporan SET jenis = ?, judul = ?, isi = ?, pertanyaan_json = ?, teks_asli = ?, status = ?, isi_lama_json = ?, updated_at = CURRENT_TIMESTAMP
+    UPDATE laporan SET jenis = ?, judul = ?, isi = ?, pertanyaan_json = ?, teks_asli = ?, status = ?, isi_lama_json = ?, dok_json = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `).run(
     jenis || lama.jenis,
@@ -56,7 +59,8 @@ function ubahLaporan(db, id, { jenis, judul, isi, pertanyaan, tambahanAsli }) {
     JSON.stringify(pertanyaan === undefined ? lama.pertanyaan : rapikanDaftar(pertanyaan)),
     tambahanAsli ? `${lama.teks_asli}\n--- Tambahan ${formatWaktu()} ---\n${tambahanAsli}` : lama.teks_asli,
     mulaiKoreksi ? STATUS.KOREKSI : lama.status,
-    mulaiKoreksi ? JSON.stringify({ judul: lama.judul, isi: lama.isi, pertanyaan: lama.pertanyaan }) : lama.isi_lama_json,
+    mulaiKoreksi ? JSON.stringify({ judul: lama.judul, isi: lama.isi, pertanyaan: lama.pertanyaan, dok: lama.dok }) : lama.isi_lama_json,
+    simpanDok(dok === undefined ? lama.dok : dok),
     id,
   );
   return getLaporan(db, id);
@@ -69,7 +73,7 @@ function batalkanDraf(db, id) {
     db.prepare('UPDATE laporan SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(STATUS.BATAL, id);
   } else if (lap?.status === STATUS.KOREKSI) {
     const lama = JSON.parse(lap.isi_lama_json);
-    db.prepare('UPDATE laporan SET status = ?, judul = ?, isi = ?, pertanyaan_json = ?, isi_lama_json = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(STATUS.TERKIRIM, lama.judul, lama.isi, JSON.stringify(lama.pertanyaan), id);
+    db.prepare('UPDATE laporan SET status = ?, judul = ?, isi = ?, pertanyaan_json = ?, dok_json = ?, isi_lama_json = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(STATUS.TERKIRIM, lama.judul, lama.isi, JSON.stringify(lama.pertanyaan), simpanDok(lama.dok), id);
     db.prepare('DELETE FROM laporan_file WHERE laporan_id = ? AND versi_kirim IS NULL').run(id);
   } else return null;
   return { koreksi: lap.status === STATUS.KOREKSI, laporan: getLaporan(db, id) };
@@ -185,13 +189,15 @@ function namaDenganPeran(db, lap) {
 
 const namaPengirim = (db, lap) => getPengguna(db, lap.pengirim_nomor)?.nama || lap.pengirim_nama || lap.pengirim_nomor;
 
-function kartuPratinjau(lap, { peringatan = [] } = {}) {
+/** rincian: bagian yang dihitung sistem untuk surat jalan dan invoice (dokumen.js). */
+function kartuPratinjau(lap, { peringatan = [], rincian } = {}) {
   const koreksi = lap.status === STATUS.KOREKSI;
   const fileBaru = lap.files.filter((f) => f.versi_kirim == null);
   const bagian = [
     `📝 *${koreksi ? 'Koreksi, cek dulu ya' : 'Cek dulu ya'}* · ${formatId(lap.id)}\nJenis: ${namaJenis(lap.jenis)}\nKe: ${labelTujuan(lap.jenis)}${fileBaru.length ? `\nLampiran: ${ringkasFile(fileBaru)}` : ''}`,
     `*${lap.judul}*\n${lap.isi}`,
   ];
+  if (rincian) bagian.push(rincian);
   const cek = [...lap.pertanyaan.map((x, i) => `${i + 1}. ${x}`), ...peringatan.map((x) => `⚠️ ${x}`)];
   if (cek.length) bagian.push(`*Perlu dicek:*\n${cek.join('\n')}`);
   bagian.push(

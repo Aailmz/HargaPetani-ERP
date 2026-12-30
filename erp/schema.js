@@ -654,6 +654,9 @@ function init(db) {
     WHERE periode IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS idx_tugas_nomor ON tugas(periode, nomor);
   `);
+  // Laporan PO dan barang diterima membawa data terstruktur untuk surat jalan dan invoice (lihat komunikasi/dokumen.js)
+  tambahKolomBilaBelum(db, 'laporan', 'dok_json', 'TEXT');
+  tambahKolomBilaBelum(db, 'laporan', 'pesanan_id', 'INTEGER REFERENCES pesanan(id)');
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

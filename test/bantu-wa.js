@@ -9,7 +9,7 @@ const G = { PO: '1@g.us', PRODUKSI: '2@g.us', DELIVERY: '3@g.us', KEUANGAN: '4@g
 Object.assign(process.env, {
   DUMP_DATA_DIR: DIR, MODE_BOT: 'komunikasi', JEDA_CHAT_DETIK: '0.03', JEDA_KIRIM_MS: '0', JAM_TUGAS_PAGI: '', JAM_TUGAS_SORE: '', RINGKASAN_OPERATOR: '',
   OWNER_JID: '6280000000000@s.whatsapp.net', ERP_USERS: '', DUMP_SHEETS: 'off', SHEET_DATA_ID: '', DRIVE_FOTO_URL: '', DRIVE_FOTO_KUNCI: '', GOOGLE_SERVICE_ACCOUNT_PATH: '', GOOGLE_SPREADSHEET_ID: '',
-  AI_API_KEY: 'x', AI_BASE_URL: 'http://127.0.0.1:9', AI_MODEL: 'x', AI_AUDIO_MODEL: '', GRUP_UJI: '', MAX_DUMP_PER_JAM: '1000',
+  AI_API_KEY: 'x', AI_BASE_URL: 'http://127.0.0.1:9', AI_MODEL: 'x', AI_AUDIO_MODEL: '', GRUP_UJI: '', DOKUMEN_ERP: 'off', DIR_DOKUMEN: path.join(DIR, 'dokumen'), MAX_DUMP_PER_JAM: '1000',
   GRUP_PO: G.PO, GRUP_PRODUKSI: G.PRODUKSI, GRUP_DELIVERY: G.DELIVERY, GRUP_KEUANGAN: G.KEUANGAN, GRUP_CANVASSING: G.CANVASSING, GRUP_GROWTH: G.GROWTH,
 });
 
@@ -87,6 +87,7 @@ function masuk({ dari, teks, grup, balas, tag, sebut = [], isi, remoteJid, alt }
   return { id, teks };
 }
 const dokumen = (nama, caption = '') => () => ({ documentMessage: { fileName: nama, mimetype: 'application/zip', fileLength: 8, caption } });
+const foto = (caption = '') => (contextInfo) => ({ imageMessage: { mimetype: 'image/jpeg', fileLength: 8, caption, contextInfo } });
 const suara = () => ({ audioMessage: { mimetype: 'audio/ogg; codecs=opus', fileLength: 8, ptt: true } });
 
 const chat = async (p, ...langkah) => {
@@ -99,7 +100,9 @@ const chat = async (p, ...langkah) => {
 const ke = (x) => S.kiriman.filter((k) => k.ke === (x.includes('@') ? x : jid(x)));
 const teksKe = (x) => ke(x).map((k) => k.isi.text || k.isi.caption || '').join('\n~~\n');
 function siapkan() {
-  for (const t of ['catat_sheets', 'jadwal_tetap', 'jadwal_khusus', 'siaran_pesan', 'siaran', 'tugas_file', 'tugas_pesan', 'pesan_grup', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
+  db.pragma('foreign_keys = OFF'); // tabel dokumen saling merujuk
+  for (const t of ['invoice', 'pengiriman_item', 'pengiriman', 'pesanan_pesan', 'pesanan_event', 'pesanan_item', 'pesanan', 'nomor_urut', 'toko_alias', 'toko', 'produk_alias', 'produk', 'catat_sheets', 'jadwal_tetap', 'jadwal_khusus', 'siaran_pesan', 'siaran', 'tugas_file', 'tugas_pesan', 'pesan_grup', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
+  db.pragma('foreign_keys = ON');
   aturPengguna(db, { nomor: FIKRI, nama: 'Fikri', tambah_peran: ['SALES'] });
   aturPengguna(db, { nomor: SUGENG, nama: 'Sugeng', tambah_peran: ['PRODUKSI'] });
   aturPengguna(db, { nomor: ADMIN, nama: 'Megan', tambah_peran: ['OPERATOR'] });
@@ -111,4 +114,4 @@ function bereskan() {
   fs.rmSync(DIR, { recursive: true, force: true });
 }
 
-module.exports = { S, DIR, G, FIKRI, SUGENG, ADMIN, OWNER, jid, db, index, aturPengguna, reda, kutip, masuk, dokumen, suara, chat, ke, teksKe, siapkan, bereskan };
+module.exports = { S, DIR, G, FIKRI, SUGENG, ADMIN, OWNER, jid, db, index, aturPengguna, reda, kutip, masuk, dokumen, foto, suara, chat, ke, teksKe, siapkan, bereskan };

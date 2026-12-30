@@ -296,4 +296,4 @@ async function uraiLaporan(lap, { tanggalLaporan, pengirim, referensi }) {
   return periksa(mentah, { sumber, isiLaporan, tanggalLaporan, jenis: lap.jenis, daftarToko: referensi.toko, daftarProduk, pertanyaan: lap.pertanyaan });
 }
 
-module.exports = { uraiLaporan, periksa, tanpaFotoRak, kunciNama, TOKO_KOSONG };
+module.exports = { uraiLaporan, periksa, tanpaFotoRak, kunciNama, rapikanToko, TOKO_KOSONG };

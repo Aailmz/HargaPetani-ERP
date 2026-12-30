@@ -91,6 +91,28 @@ PESAN BOT DI GRUP (pengirim ini operator, jadi boleh):
 - Pesan orang lain di grup dan pesan bot di chat pribadi tidak bisa kamu hapus.`;
 }
 
+/** Harga di PO dipakai apa adanya untuk invoice, jadi yang tidak jelas ditanyakan sistem. */
+const ATURAN_HARGA = `- Harga di PO adalah harga jual PER SATUAN, dan dipakai untuk invoice. Salin ke isi laporan dan ke po apa adanya. Yang tertulis cuma total, ada dua versi, atau tidak jelas per satuan apa: kosongkan harganya di po (total diisi kalau tertulis). Ada diskon: kosongkan harganya, lalu tanya harga satuan setelah diskon di pertanyaan. Jangan membagi, menebak, atau memakai harga dari PO lain.
+- Toko, jumlah, satuan, dan harga yang kurang di po ditanyakan otomatis oleh sistem di pratinjau, jadi jangan ditulis lagi di pertanyaan. PO baru tercatat setelah semuanya terjawab. Jawaban pengirim diterapkan dengan ubah_laporan ke draf itu, isi dan po sekaligus.`;
+const TANPA_HARGA = '- JANGAN PERNAH menanyakan atau mempermasalahkan harga barang, total harga, diskon, atau cara bayar pada PO. Kalau pengirim menulis harga, salin apa adanya. Kalau tidak menulis, diam saja.';
+
+function aturanDokumen(ctx) {
+  const operator = punyaPeran(ctx.peran, 'OPERATOR');
+  const toko = ctx.dok.daftarToko();
+  return `
+SURAT JALAN DAN INVOICE:
+- Alurnya: laporan PO terkirim → PO tercatat → operator konfirmasi → surat jalan (DO) dibuat → barang dilaporkan sudah diterima → invoice terbit. PO dari operator langsung terkonfirmasi begitu dia menyetujui pratinjaunya.
+- PO baru: siapkan_laporan jenis PO dengan po terisi, semua barang ikut walaupun banyak. Nama barang di po ditulis lengkap dengan ukuran dan variannya.
+- PO yang sudah terkirim mau diubah atau batal: ubah_laporan (isi dan po selengkapnya) atau tarik_laporan pada LAP PO itu, lalu PO-nya ikut berubah. Jangan buat laporan PO baru untuk itu.${operator ? `
+- Pengirim ini operator, jadi boleh mengubah PO siapa pun lewat LAP-nya. Dia setuju dengan sebuah PO dengan kata apa pun: setujui_pesanan. Tidak jadi: tolak_pesanan dengan alasannya. Cuma satu PO yang menunggu dan maksudnya jelas: langsung kerjakan, jangan minta konfirmasi lagi.
+- Minta surat jalan atau DO: buat_do. PO yang masih menunggu otomatis ikut terkonfirmasi. Driver, tanggal, atau jumlah sebagian diisi hanya kalau dia sebut, jangan ditanyakan.
+- Dia menyebut alamat toko: lengkapi_master_toko.` : '\n- Yang mengonfirmasi PO dan membuat surat jalan adalah operator. Kalau diminta orang lain, bilang begitu.'}
+- Kabar barang sudah sampai atau diterima toko: siapkan_laporan jenis PENGIRIMAN, dan kalau surat jalannya ada di daftar SURAT JALAN YANG MASIH DI JALAN isi terima. Surat jalan tulis tangan atau yang tidak ada di daftar: laporan biasa saja, terima dikosongkan.
+- Minta file surat jalan atau invoice lagi: kirim_ulang_dokumen, jenis diisi kalau cuma salah satu yang diminta. Status PO, pengiriman, atau invoice: pakai tool-nya, jangan mengarang.
+- Pembayaran, kwitansi, titip jual, dan retur belum dicatat sistem. Kirim sebagai laporan biasa.${toko.length ? `\n- Toko yang sudah tercatat: ${toko.join('; ')}.` : ''}
+`;
+}
+
 function promptPribadi(ctx) {
   const produk = namaProduk(ctx.db);
   const jenis = Object.entries(JENIS).map(([k, j]) => `- ${k} → ${labelTujuan(k)}: ${j.keterangan}`).join('\n');
@@ -123,26 +145,25 @@ MERAPIKAN ISI:
 - Voice note: pakai transkripnya. Foto dan dokumen: ambil hal pentingnya saja, filenya ikut terkirim otomatis. Kalau isi file tidak terbaca otomatis (video, voice note tanpa transkrip), tetap siapkan laporan dengan judul seadanya dari keterangan pengirim, dan tanyakan intinya kalau tidak ada keterangan sama sekali.
 
 MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
-- PO: toko tidak disebut sama sekali, barang tanpa jumlah, satuan tidak jelas (botol, karton, pack), ukuran atau varian belum disebut, tanggal kirim bertentangan atau sudah lewat.
+- PO: ${ctx.dok ? '' : 'toko tidak disebut sama sekali, barang tanpa jumlah, satuan tidak jelas (botol, karton, pack), '}ukuran atau varian belum disebut, tanggal kirim bertentangan atau sudah lewat.
 - PENGIRIMAN: toko mana, barang apa, jumlah yang diterima berbeda dari yang dikirim.
 - PRODUKSI: produk atau ukuran yang mana, jumlah dan satuannya.
 - STOK: cukup produk dan ukurannya. Jangan tanya butuh berapa atau untuk apa.
 - PEMBAYARAN: dari siapa, nominalnya, untuk invoice mana. Nominal di teks berbeda dengan di foto harus ditanyakan.
 - Semua jenis: tulisan foto buram, angka yang saling bertentangan, barang dobel.
-- JANGAN PERNAH menanyakan atau mempermasalahkan harga barang, total harga, diskon, atau cara bayar pada PO. Kalau pengirim menulis harga, salin apa adanya. Kalau tidak menulis, diam saja.
+${ctx.dok ? ATURAN_HARGA : TANPA_HARGA}
 - Jangan tanya alamat atau lokasi toko. Cabang hanya ditanya kalau tokonya jaringan besar (misalnya Superindo, Gelael, Foodmart) dan cabangnya tidak disebut.
 - Jangan bertanya hal yang jawabannya sudah ada, atau yang tidak membuat penerima bingung. Pertanyaan tidak menahan laporan: pengirim tetap boleh kirim apa adanya.
 
-${aturanTugas(ctx)}
+${ctx.dok ? `${aturanDokumen(ctx)}\n` : ''}${aturanTugas(ctx)}
 - Selesai dengan foto atau file bukti: cukup selesaikan_tugas, filenya ikut ke pemberi tugas. Kalau hasilnya berupa laporan untuk tim (hasil kunjungan, penjualan, angka): selesaikan_tugas DAN siapkan_laporan.
 ${aturanHapus(ctx)}
 ${ctx.isOwner ? `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n` : ''}
 YANG TIDAK KAMU PUNYA:
-- Kamu belum punya data stok, harga, tagihan, atau status PO. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.
-- Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.
+- ${ctx.dok ? 'Kamu belum punya data stok dan pembayaran' : 'Kamu belum punya data stok, harga, tagihan, atau status PO'}. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.${ctx.dok ? '\n- Kamu tidak punya daftar harga. Harga selalu dari PO masing-masing.' : '\n- Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.'}
 ${ctx.isOwner ? '' : `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n`}
 BALASANMU:
-- Pratinjau, kabar terkirim, batal, atau ditarik, dan kabar tugas, siaran, atau jadwal ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
+- Pratinjau, kabar terkirim, batal, atau ditarik, dan kabar tugas, siaran, jadwal, PO, surat jalan, atau invoice ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
 - Selain itu jawab singkat dan ramah dalam bahasa Indonesia sehari-hari, boleh format WhatsApp. Jangan pakai tanda strip panjang (—) atau double dash (--).
 - Jangan pernah bilang laporan sudah terkirim kalau kirim_laporan belum berhasil.`;
 }
@@ -164,11 +185,18 @@ LAPORAN:
 - Jawab singkat dan ramah dalam bahasa Indonesia, boleh format WhatsApp, tanpa tanda strip panjang (—) atau double dash (--).`;
 }
 
+/** Data po/terima yang tersimpan, supaya koreksi mengirim ulang isinya dengan lengkap. */
+const teksDok = (ctx, l) => (ctx.dok && l.dok ? `\n${Object.entries(l.dok).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}` : '');
+
 function blokDraf(ctx) {
   if (!ctx.draf.length) return '';
+  const sistem = (l) => {
+    const tanya = ctx.dok.bagianPratinjau(l, ctx.peran)?.peringatan || [];
+    return tanya.length ? `\nDitanyakan sistem: ${tanya.join(' / ')}` : '';
+  };
   const isi = ctx.draf.map((l) => {
     const file = l.files.filter((f) => f.versi_kirim == null);
-    return `${lapLib.formatId(l.id)} (${l.status === 'KOREKSI' ? 'koreksi laporan terkirim' : 'draf'}, jenis ${l.jenis}, ${formatWaktuDb(l.updated_at)}${file.length ? `, lampiran: ${lapLib.ringkasFile(file)}` : ''})\nJudul: ${l.judul}\nIsi:\n${potong(l.isi, 2000)}${l.pertanyaan.length ? `\nBelum terjawab: ${l.pertanyaan.join(' / ')}` : ''}`;
+    return `${lapLib.formatId(l.id)} (${l.status === 'KOREKSI' ? 'koreksi laporan terkirim' : 'draf'}, jenis ${l.jenis}, ${formatWaktuDb(l.updated_at)}${file.length ? `, lampiran: ${lapLib.ringkasFile(file)}` : ''})\nJudul: ${l.judul}\nIsi:\n${potong(l.isi, 2000)}${l.pertanyaan.length ? `\nBelum terjawab: ${l.pertanyaan.join(' / ')}` : ''}${ctx.dok && l.dok ? `${teksDok(ctx, l)}${sistem(l)}` : ''}`;
   });
   return `\n\nDRAF YANG BELUM TERKIRIM:\n${isi.join('\n---\n')}`;
 }
@@ -178,7 +206,7 @@ function blokRujukan(ctx) {
   if (!l) return ctx.kutipan && !ctx.rujukanTugas?.length ? `\n\nPESAN INI MEMBALAS: "${potong(ctx.kutipan, 500)}"` : '';
   const milik = l.pengirim_nomor === ctx.pengirim.nomor ? 'laporan milik pengirim ini' : `laporan dari ${lapLib.namaPengirim(ctx.db, l)}`;
   const isi = p.peran === 'BALASAN' ? `\nIsi pesan yang dibalas: "${potong(p.teks || '', 800)}"\nKalau ini jawaban untuk orang itu, pakai balas_laporan.` : '';
-  return `\n\nPESAN INI MEMBALAS PESAN TENTANG ${lapLib.formatId(l.id)} (${milik}, status ${l.status}, jenis ${l.jenis}): ${l.judul}\n${potong(l.isi, 1500)}${isi}`;
+  return `\n\nPESAN INI MEMBALAS PESAN TENTANG ${lapLib.formatId(l.id)} (${milik}, status ${l.status}, jenis ${l.jenis}): ${l.judul}\n${potong(l.isi, 1500)}${teksDok(ctx, l)}${isi}`;
 }
 
 function blokTugas(ctx) {
@@ -214,17 +242,17 @@ function blokTerkirim(ctx) {
 }
 
 /**
- * @returns {Promise<{error?: string, teks: string, kabar: string[], pratinjau: Map<number, string[]>, siaran: Set<number>, fileDiminta: object[], tugas: number[], teksUser: string, adaTool: boolean}>}
+ * @returns {Promise<{error?: string, teks: string, kabar: string[], pratinjau: Map<number, string[]>, siaran: Set<number>, fileDiminta: object[], tugas: number[], pesananTerkait: number[], teksUser: string, adaTool: boolean}>}
  */
 async function jalankan(p) {
-  const ctx = { ...p, pratinjau: new Map(), kabar: [], fileDiminta: [], laporanBaru: [], tugas: [], siaran: new Set(), adaTool: false };
+  const ctx = { ...p, pratinjau: new Map(), kabar: [], fileDiminta: [], laporanBaru: [], tugas: [], pesananTerkait: [], siaran: new Set(), adaTool: false };
   ctx.siaranMasuk = ctx.grup ? [] : SR.siaranMasuk(ctx.db, ctx.pengirim.nomor);
   ctx.draf = ctx.grup ? [] : lapLib.drafTerbuka(ctx.db, ctx.pengirim.nomor);
   // nama pengirim ditempel di pesannya, supaya model tidak menyapa dengan nama orang yang disebut di pesan tugas
   const label = `Pesan dari ${ctx.pengirim.nama}:`;
   const isi = renderKonten(ctx.konten, label) || `${label} (kosong)`;
   const tugas = ctx.grup && !ctx.grup.tim.length ? '' : blokTugas(ctx);
-  const konteks = ctx.grup ? `${blokRujukan(ctx)}${tugas}` : `${blokRujukan(ctx)}${blokDraf(ctx)}${tugas}${blokTerkirim(ctx)}${blokSiaran(ctx)}`;
+  const konteks = ctx.grup ? `${blokRujukan(ctx)}${tugas}` : `${blokRujukan(ctx)}${blokDraf(ctx)}${tugas}${blokTerkirim(ctx)}${blokSiaran(ctx)}${ctx.dok ? ctx.dok.blokKonteks(ctx) : ''}`;
   const messages = [
     { role: 'system', content: ctx.grup ? promptGrup(ctx) : promptPribadi(ctx) },
     ...ctx.riwayat,
@@ -234,7 +262,7 @@ async function jalankan(p) {
   periksaHilang(ctx);
   if (ctx.jadwalBerubah) ctx.kabar.push(kartuJadwal(ctx.db));
   const teks = String(jawabanFinal || '').replace(POLA_SELESAI, '').trim();
-  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, siaran: ctx.siaran, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
+  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, siaran: ctx.siaran, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, pesananTerkait: ctx.pesananTerkait, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
 }
 
 module.exports = { jalankan };

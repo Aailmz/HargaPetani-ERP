@@ -2,7 +2,7 @@
 
 ## Mode komunikasi (bawaan)
 
-Dipakai selama data master belum ada. Orang chat bot secara pribadi, bot merapikan isinya, menanyakan yang janggal (tidak pernah soal harga), lalu meneruskannya ke grup. Simpan otomatis (dump) dan dokumen ERP mati di mode ini. `MODE_BOT=erp` menyalakan lagi alur di bagian-bagian bawah.
+Orang chat bot secara pribadi, bot merapikan isinya, menanyakan yang janggal, lalu meneruskannya ke grup. Laporan PO sekaligus menjadi surat jalan dan invoice (lihat [Surat jalan dan invoice](#surat-jalan-dan-invoice)). Simpan otomatis (dump), stok, pembayaran, dan konsinyasi mati di mode ini. `MODE_BOT=erp` menyalakan lagi alur di bagian-bagian bawah.
 
 **Alur:** kirim teks, foto, voice note, PDF, Excel, video, kontak, atau file apa pun ke chat pribadi bot → pratinjau tampil dengan nomor `LAP-0012` → balas *ok*, atau tulis yang perlu dibetulkan, atau *batal*. Beberapa file beruntun jadi satu laporan (maksimal 10). Kalau dikirim walau masih ada pertanyaan, pertanyaannya ikut tertulis di grup sebagai "Belum dipastikan".
 
@@ -26,6 +26,25 @@ Dipakai selama data master belum ada. Orang chat bot secara pribadi, bot merapik
 - **Uji coba:** isi `GRUP_UJI` dengan ID satu grup percobaan, semua laporan masuk ke sana. Kosongkan untuk pindah ke grup asli.
 
 File laporan ada di `data/laporan/`, isinya di tabel `laporan`, `laporan_file`, dan `laporan_pesan`. Batas ukuran file mengikuti `MAX_FILE_MB` (bawaan 10).
+
+### Surat jalan dan invoice
+
+Cara kirim laporannya tetap sama. `DOKUMEN_ERP=off` di `.env` mematikan bagian ini saja.
+
+1. **PO:** kirim PO seperti biasa. Pratinjaunya menampilkan toko, jumlah, harga satuan, dan total yang akan dipakai di dokumen.
+2. **Harga dari PO-nya sendiri**, per satuan. Tidak ada daftar harga, dan harga PO lama tidak dipakai. Kalau cuma ada total, tidak ditulis, atau hitungannya tidak cocok, bot bertanya dulu. Laporannya tetap bisa dikirim, tapi PO baru tercatat setelah pertanyaannya dijawab.
+3. **Konfirmasi operator:** operator membalas *ok* di chat pribadinya atau di bawah laporannya di grup PO. Langsung bilang *surat jalan* juga boleh, itu sudah termasuk konfirmasi. PO yang dikirim operator sendiri langsung terkonfirmasi.
+4. **Surat jalan:** operator bilang "surat jalan". PDF-nya sampai ke operator dan driver (semua driver kalau namanya tidak disebut), sales dikabari. Driver tidak melihat harga.
+5. **Barang diterima:** driver atau sales mengirim laporan pengiriman dengan foto surat jalan yang sudah ditandatangani, dan menyebut yang tidak diterima ("lemon madu cuma 28"). Operator boleh tanpa foto.
+6. **Invoice** terbit dari jumlah yang diterima. PDF-nya sampai ke keuangan dan sales (ke operator kalau belum ada orang keuangan).
+
+- **Mengubah atau membatalkan PO:** koreksi atau tarik laporannya, PO-nya ikut berubah. Koreksi dari sales perlu *ok* operator lagi. Kalau surat jalannya sudah ada, batalkan surat jalannya dulu.
+- **Toko dan barang baru** langsung dibuatkan saat PO tercatat, dan ditandai 🆕 di kartu operator. Nama toko yang mirip dengan yang sudah ada ditanyakan dulu.
+- **Kiriman tanpa surat jalan dari bot** (nota tulis tangan) tetap laporan biasa, tidak menerbitkan invoice.
+- Lainnya: "kirim sisanya", "tutup sisanya", "minta invoice Toko Maju", "PO yang belum dikirim apa aja?", "alamat Toko Maju ...", tukar faktur.
+- Stok tidak dicek karena datanya belum ada. Pembayaran, kwitansi, konsinyasi, dan retur masih laporan biasa.
+
+PDF dibuat dengan Puppeteer, jadi Chrome-nya harus ada di server (`npx puppeteer browsers install chrome`). File-nya di `DIR_DOKUMEN`.
 
 ### Tugas dan pengingat (tim Canvassing dan Growth)
 
@@ -239,7 +258,7 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 
 | Aksi | Peran |
 |---|---|
-| Kirim PO, ubah/batalkan PO sendiri yang masih menunggu approval, lengkapi master toko | sales, operator |
+| Kirim PO, ubah/batalkan PO sendiri yang masih menunggu konfirmasi, lengkapi master toko | sales, operator |
 | Approve, tolak, ubah, batalkan PO apa pun (sebelum ada invoice) | operator |
 | Buat / batalkan surat jalan (DO); invoice ikut batal | operator, keuangan |
 | Lapor barang diterima toko (foto surat jalan) | driver, sales pemilik PO, operator |
@@ -266,11 +285,11 @@ Setiap nomor WA punya satu atau beberapa peran: **operator**, **sales**, **produ
 1. **Sales kirim PO** (teks, foto, PDF, atau Excel), contoh:
    `kirim ke gelael mt haryono tgl 21 nov: lemon madu 500 x12, pure lemon 250 x24, po PO-0000-202611-02630`
 2. Bot mencocokkan toko & produk ke master, mengambil harga terakhir, mengecek stok teoritis, lalu membalas **Kartu Draft PO** (belum tersimpan). Koreksi bila perlu (`gudang kodau`, `qty pure lemon jadi 12`, `batal`), lalu balas **`ya`**.
-3. PO tersimpan dengan nomor dari bot, format standar sales `{KODE}{NNN}-{YYMMDD}` (contoh `FR001-261221`, urut per sales per hari, tidak pernah dipakai ulang). Status **Menunggu approval**.
+3. PO tersimpan dengan nomor dari bot, format standar sales `{KODE}{NNN}-{YYMMDD}` (contoh `FR001-261221`, urut per sales per hari, tidak pernah dipakai ulang). Status **Menunggu konfirmasi**.
 4. **Semua operator dapat kartu PO lewat chat pribadi.** Cukup *balas kartu itu*: `ok` untuk approve, `tolak stok habis`, atau tulis perubahannya (`qty jadi 24`, `ok tapi kirim tanggal 23`). Satu operator cukup; operator lain dikabari bahwa PO sudah di-approve, dan approve kedua ditolak dengan menyebut siapa yang sudah approve.
 5. **Sales dikabari** setiap kali PO-nya di-approve, ditolak (beserta alasannya), diubah, atau dibatalkan. PO yang dibuat operator langsung disetujui, dan operator lain dikabari.
 6. **Surat jalan, barang diterima, invoice**: lihat bagian 4c.
-7. Tanya kapan saja: `PO FR001 sampai mana?` (status + riwayat siapa melakukan apa), `PO yang menunggu approval`, `PO Fikri minggu ini`, `stok lemon madu 250 berapa?`, `rekap september per toko`.
+7. Tanya kapan saja: `PO FR001 sampai mana?` (status + riwayat siapa melakukan apa), `PO yang menunggu konfirmasi`, `PO Fikri minggu ini`, `stok lemon madu 250 berapa?`, `rekap september per toko`.
 
 Membalas kartu bot (kartu PO baru, kartu approve, kartu status) selalu dianggap membahas PO di kartu itu, jadi nomor PO tidak perlu diketik ulang. Di grup, draft PO dipisah per pengirim, jadi dua sales bisa membuat draft bersamaan. Bot tetap membaca dan membalas di grup seperti biasa (lewat tag atau balasan ke pesan bot).
 

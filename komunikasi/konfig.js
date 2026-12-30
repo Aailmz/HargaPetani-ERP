@@ -1,5 +1,5 @@
 // Mode komunikasi: orang chat bot secara pribadi, bot merapikan isinya lalu meneruskan ke grup yang sesuai.
-// Dipakai selama data master (Jurnal) belum ada, jadi bot belum membuat PO, surat jalan, atau invoice.
+// Laporan PO dan barang diterima sekaligus menghasilkan surat jalan dan invoice (dokumen.js); DOKUMEN_ERP=off mematikannya.
 // MODE_BOT=erp menyalakan lagi alur ERP lama.
 
 const JENIS = {
@@ -34,6 +34,10 @@ const BOLEH_LIHAT = {
 
 function modeKomunikasi() {
   return String(process.env.MODE_BOT || 'komunikasi').trim().toLowerCase() !== 'erp';
+}
+
+function dokumenAktif() {
+  return String(process.env.DOKUMEN_ERP || 'on').trim().toLowerCase() !== 'off';
 }
 
 function bacaGrup(nama) {
@@ -83,4 +87,4 @@ function statusGrup() {
   return env.map((e) => `${e}: ${bacaGrup(e) || '(belum diisi, laporan jenis ini tidak bisa dikirim)'}`);
 }
 
-module.exports = { JENIS, TIM, GRUP, jidGrup, BELUM_JELAS, timDiGrup, modeKomunikasi, grupUji, grupUntuk, jenisDiGrup, jenisBolehDilihat, labelTujuan, statusGrup };
+module.exports = { JENIS, TIM, GRUP, jidGrup, BELUM_JELAS, timDiGrup, modeKomunikasi, dokumenAktif, grupUji, grupUntuk, jenisDiGrup, jenisBolehDilihat, labelTujuan, statusGrup };

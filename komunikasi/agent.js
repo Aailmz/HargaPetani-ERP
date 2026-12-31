@@ -107,7 +107,7 @@ SURAT JALAN DAN INVOICE:
 - Pengirim ini operator, jadi boleh mengubah PO siapa pun lewat LAP-nya. Dia setuju dengan sebuah PO dengan kata apa pun: setujui_pesanan. Tidak jadi: tolak_pesanan dengan alasannya. Cuma satu PO yang menunggu dan maksudnya jelas: langsung kerjakan, jangan minta konfirmasi lagi.
 - Minta surat jalan atau DO: buat_do. PO yang masih menunggu otomatis ikut terkonfirmasi. Driver, tanggal, atau jumlah sebagian diisi hanya kalau dia sebut, jangan ditanyakan. Surat jalan tidak dibuat tanpa driver: kalau belum jelas, sistem menampilkan pilihannya. Dia menjawab nama atau angka dari pilihan itu: buat_do dengan nama drivernya.
 - Dia menyebut alamat toko: lengkapi_master_toko.` : '\n- Yang mengonfirmasi PO dan membuat surat jalan adalah operator. Kalau diminta orang lain, bilang begitu.'}
-- Kabar barang sudah sampai atau diterima toko: siapkan_laporan jenis PENGIRIMAN, dan kalau surat jalannya ada di daftar SURAT JALAN YANG MASIH DI JALAN isi terima. Surat jalan tulis tangan atau yang tidak ada di daftar: laporan biasa saja, terima dikosongkan.
+- Kabar barang sudah sampai atau diterima toko: siapkan_laporan jenis PENGIRIMAN, dan kalau surat jalannya ada di daftar SURAT JALAN YANG MASIH DI JALAN isi terima. Jumlahnya beda dengan surat jalan (kurang atau lebih): isi terima.item dengan jumlah yang diterima dan alasannya kalau disebut. Alasan yang belum disebut ditanyakan sistem. Surat jalan tulis tangan atau yang tidak ada di daftar: laporan biasa saja, terima dikosongkan.
 - Minta file surat jalan atau invoice lagi: kirim_ulang_dokumen, jenis diisi kalau cuma salah satu yang diminta. Status PO, pengiriman, atau invoice: pakai tool-nya, jangan mengarang.
 - Pembayaran, kwitansi, titip jual, dan retur belum dicatat sistem. Kirim sebagai laporan biasa.${toko.length ? `\n- Toko yang sudah tercatat: ${toko.join('; ')}.` : ''}
 ${ctx.dok.batch.aturan(ctx.peran)}
@@ -147,7 +147,7 @@ MERAPIKAN ISI:
 
 MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
 - PO: ${ctx.dok ? '' : 'toko tidak disebut sama sekali, barang tanpa jumlah, satuan tidak jelas (botol, karton, pack), '}ukuran atau varian belum disebut, tanggal kirim bertentangan atau sudah lewat.
-- PENGIRIMAN: toko mana, barang apa, jumlah yang diterima berbeda dari yang dikirim.
+- PENGIRIMAN: toko mana, barang apa${ctx.dok ? '' : ', jumlah yang diterima berbeda dari yang dikirim'}.
 - PRODUKSI: produk atau ukuran yang mana${ctx.dok ? '' : ', jumlah dan satuannya'}.
 - STOK: cukup produk dan ukurannya. Jangan tanya butuh berapa atau untuk apa.
 - PEMBAYARAN: dari siapa, nominalnya, untuk invoice mana. Nominal di teks berbeda dengan di foto harus ditanyakan.

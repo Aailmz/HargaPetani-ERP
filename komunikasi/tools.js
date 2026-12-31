@@ -111,8 +111,8 @@ function periksaAngka(ctx, lap) {
   const suratJalan = pg ? [pg.no_sj, pg.tanggal, pg.no_po, ...pg.items.map((it) => `${it.produk} ${tampilQty(it.qty_kirim ?? it.qty)}`)].join('\n') : '';
   const catatanBatch = lap.dok?.batch && ctx.dok ? ctx.dok.batch.catatan(lap.dok.batch) : '';
   const sumber = [lap.teks_asli, suratJalan, catatanBatch, ...ctx.riwayat.filter((r) => r.role === 'user').map((r) => r.content)].join('\n');
-  const angkaPo = (lap.dok?.po?.item || []).flatMap((it) => [it.qty, it.harga]).filter((x) => x != null).join('\n');
-  const { baru } = bandingkanAngka(sumber, `${lap.judul}\n${lap.isi}\n${angkaPo}`);
+  const angkaDok = [...(lap.dok?.po?.item || []).flatMap((it) => [it.qty, it.harga]), ...(lap.dok?.terima?.item || []).map((it) => it.qty)].filter((x) => x != null).join('\n');
+  const { baru } = bandingkanAngka(sumber, `${lap.judul}\n${lap.isi}\n${angkaDok}`);
   return baru.length ? [`Angka ini tidak ada di pesanmu: ${baru.join(', ')}. Pastikan benar.`] : [];
 }
 

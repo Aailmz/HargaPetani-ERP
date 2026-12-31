@@ -714,6 +714,9 @@ function init(db) {
   // Laporan PO dan barang diterima membawa data terstruktur untuk surat jalan dan invoice (lihat komunikasi/dokumen.js)
   tambahKolomBilaBelum(db, 'laporan', 'dok_json', 'TEXT');
   tambahKolomBilaBelum(db, 'laporan', 'pesanan_id', 'INTEGER REFERENCES pesanan(id)');
+  // Jumlah diterima beda dengan surat jalan: PECAH, DITOLAK, KURANG, LEBIH, LAINNYA (lihat ALASAN_SELISIH di erp/pengiriman.js)
+  tambahKolomBilaBelum(db, 'pengiriman_item', 'alasan_selisih', 'TEXT');
+  tambahKolomBilaBelum(db, 'pengiriman_item', 'ket_selisih', 'TEXT');
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

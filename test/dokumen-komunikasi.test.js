@@ -301,6 +301,48 @@ describe('Surat jalan dan invoice', () => {
   });
 });
 
+describe('Jumlah diterima beda dengan surat jalan', () => {
+  const inv = () => db.prepare('SELECT * FROM invoice').all();
+  const dikirim = async () => { await kirimPo(); await ok(ADMIN, 'surat jalan'); S.kiriman = []; return sj().no_sj; };
+  const sampai = (no_do, item, teks) => chat({ dari: DRIVER, isi: foto(teks) }, [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Diterima', isi: teks, terima: { no_do, item } }]], '[SELESAI]');
+
+  it('alasannya disebut: ikut di pratinjau, kabar operator, dan riwayat PO', async () => {
+    const no_sj = await dikirim();
+    await sampai(no_sj, [{ produk: 'lemon madu', qty: 22, alasan: 'PECAH', ket: '2 botol pecah di jalan' }], 'toko maju terima 22 dari 24, 2 pecah');
+    assert.match(teksKe(DRIVER), /22 Botol \(dikirim 24[^\n]*pecah/);
+    assert.doesNotMatch(teksKe(DRIVER), /kenapa/i);
+    S.kiriman = [];
+    await ok(DRIVER);
+    assert.equal(inv()[0].subtotal, 22 * 12500);
+    assert.match(teksKe(ADMIN), /Tidak diterima: Lemon Madu 250 ml 2 \(pecah atau rusak, 2 botol pecah di jalan\)/);
+    assert.equal(satuPo().items[0].sisa, 2, 'sisanya masih bisa dikirim');
+  });
+
+  it('alasannya tidak disebut: ditanya tapi tidak menahan, dan bisa menyusul', async () => {
+    const no_sj = await dikirim();
+    await sampai(no_sj, [{ produk: 'lemon madu', qty: 22 }], 'toko maju terima 22 dari 24');
+    assert.match(teksKe(DRIVER), /kenapa/i);
+    await ok(DRIVER);
+    assert.equal(inv().length, 1);
+    await chat({ dari: DRIVER, teks: 'ditolak, labelnya sobek' }, [['ubah_laporan', { id: idLap(), isi: 'Terima 22, 2 ditolak karena label sobek', terima: { no_do: no_sj, item: [{ produk: 'lemon madu', qty: 22, alasan: 'DITOLAK', ket: 'labelnya sobek' }] } }]], '[SELESAI]');
+    await ok(DRIVER);
+    assert.match(teksKe(DRIVER), /Alasan selisih .* sudah dicatat/);
+    const it = db.prepare('SELECT alasan_selisih, ket_selisih FROM pengiriman_item').get();
+    assert.deepEqual([it.alasan_selisih, it.ket_selisih], ['DITOLAK', 'labelnya sobek']);
+    assert.equal(inv().length, 1);
+  });
+
+  it('diterima lebih: diperingatkan dulu, lalu invoice mengikuti yang diterima', async () => {
+    const no_sj = await dikirim();
+    await sampai(no_sj, [{ produk: 'lemon madu', qty: 25 }], 'toko maju terima 25');
+    assert.match(teksKe(DRIVER), /25 Botol[\s\S]*⚠️[\s\S]*lebih/i);
+    S.kiriman = [];
+    await ok(DRIVER);
+    assert.equal(inv()[0].subtotal, 25 * 12500);
+    assert.match(teksKe(ADMIN), /Lebih dari surat jalan: Lemon Madu 250 ml 1/);
+  });
+});
+
 describe('Memilih driver', () => {
   const BUDI = '6289999999991';
   const pilihan = /Siapa yang antar\?\* Balas angka atau namanya.*\n1\. Budi Santoso\n2\. Danu/;

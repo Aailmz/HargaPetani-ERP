@@ -1321,7 +1321,7 @@ function buatEksekutorErp(deps = {}) {
       }
       const target = kirimLib.getPengiriman(db, noDo, { statusKirim: 'DIKIRIM' });
       const foto = kirimLib.siapkanFotoBukti(ctx.lampiran, getDirDokumen(), `TERIMA-${target?.no_sj || 'DO'}`);
-      const res = await kirimLib.laporTerima(db, noDo, args, c, { dirDokumen: getDirDokumen(), skipPdf: ctx.skipPdf, foto: foto.paths });
+      const res = await kirimLib.laporTerima(db, noDo, args, c, { dirDokumen: getDirDokumen(), skipPdf: ctx.skipPdf, foto: foto.paths, bolehLebih: !!deps.tanpaStok });
       if (!res.ok) return res;
       foto.salin();
       const pg = res.pengiriman;
@@ -1329,7 +1329,7 @@ function buatEksekutorErp(deps = {}) {
       const iv = res.invoice;
       const ref = { pengirimanId: pg.id, invoiceId: iv?.id };
       const oleh = namaPengirim(ctx);
-      const selisih = res.selisih.length ? ` Tidak diterima: ${res.selisih.map((x) => `${x.produk} ${tampilQty(x.kirim - x.diterima)}`).join(', ')}${deps.tanpaStok ? '' : ' (kembali ke gudang)'}.` : '';
+      const selisih = res.selisih.length ? ` ${kirimLib.kalimatSelisih(res.selisih)}${deps.tanpaStok ? '' : ' (kembali ke gudang)'}.` : '';
       const sisa = res.pesanan?.ada_sisa && !res.pesanan.sisa_ditutup ? ` Sisa PO belum terkirim: ${res.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${tampilQty(it.sisa)}`).join(', ')}. Bilang "kirim sisanya" kalau mau disusulkan, atau "tutup sisanya" kalau tidak.` : '';
       if (iv) {
         const kartuInv = invoiceLib.formatKartuInvoice(invoiceLib.getInvoice(db, iv.id), { judul: `🧾 *INVOICE TERBIT* (barang diterima, dilaporkan ${oleh})` });

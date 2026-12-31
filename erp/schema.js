@@ -707,6 +707,34 @@ CREATE TABLE IF NOT EXISTS lampau_dilewati (
   alasan TEXT NOT NULL,
   isi TEXT
 );
+-- Hasil pencocokan PO dengan pembayarannya, sama dengan tab "PO - Pembayaran" di sheet. Satu baris = satu pasangan, PO yang
+-- belum ketemu pembayarannya (bayar kosong), atau pembayaran yang belum ketemu PO-nya (po kosong).
+CREATE TABLE IF NOT EXISTS lampau_pasangan (
+  kunci TEXT PRIMARY KEY, -- sumber PO~sumber pembayaran
+  po TEXT REFERENCES lampau_po(sumber),
+  bayar TEXT REFERENCES lampau_pembayaran(sumber),
+  toko TEXT,
+  tanggal TEXT NOT NULL, -- tanggal PO, atau tanggal bayar kalau tidak ada PO-nya
+  nilai_po INTEGER, -- kosong kalau harganya tidak tertulis, atau PO-nya sudah dihitung di baris lain
+  dibayar INTEGER, -- bagian transfer untuk PO ini
+  selisih INTEGER,
+  lama INTEGER, -- hari dari PO sampai dibayar
+  keyakinan TEXT,
+  status TEXT NOT NULL,
+  alasan TEXT,
+  hitung_po INTEGER NOT NULL, -- 1 di satu baris saja per PO, supaya tidak terhitung dobel
+  hitung_bayar INTEGER NOT NULL,
+  cari_toko TEXT NOT NULL,
+  cari TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lampau_pasangan_po ON lampau_pasangan(po);
+CREATE INDEX IF NOT EXISTS idx_lampau_pasangan_bayar ON lampau_pasangan(bayar);
+-- Salinan kolom Konfirmasi di sheet, dipakai kalau sheet sedang tidak terbaca. Tidak ikut terhapus saat data lampau dimuat ulang.
+CREATE TABLE IF NOT EXISTS lampau_konfirmasi (
+  kunci TEXT PRIMARY KEY,
+  jawaban TEXT,
+  catatan TEXT
+);
 
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

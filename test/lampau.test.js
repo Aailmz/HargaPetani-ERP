@@ -3,6 +3,7 @@ const { S, G, FIKRI, SUGENG, ADMIN, db, chat, siapkan, bereskan } = require('./b
 const { describe, it, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const L = require('../erp/lampau');
+const { _setSheet } = require('../komunikasi/lampau');
 
 const pesan = (sumber, waktu, teks, pengirim = 'Rani') => ({ sumber, grup: sumber.startsWith('WAPAY') ? 'PAYMENT' : 'PO', waktu, pengirim, teks, file: null });
 const po = (sumber, tanggal, toko, barang, lain = {}) => ({ sumber, pesan: sumber, no_po: null, tanggal, toko, toko_chat: toko, sales: 'Budi', cek: null, catatan: null, barang, ...lain });
@@ -27,20 +28,38 @@ const data = () => ({
     pesan('WAPAY-260709-1100', '2026-07-09 11:00', 'Rekening baru 123456'),
   ],
 });
-const kosongkan = () => { for (const t of ['lampau_po_item', 'lampau_po', 'lampau_pembayaran', 'lampau_dilewati', 'lampau_pesan']) db.prepare(`DELETE FROM ${t}`).run(); };
+// Satu transfer untuk dua PO, satu PO dan satu transfer yang belum ketemu pasangannya, dan satu pembayar tanpa PO
+const psg = (po, bayar, status, lain = {}) => ({ kunci: `${po || ''}~${bayar || ''}`, po, bayar, toko: 'Toko Maju', nilai_po: null, dibayar: null, selisih: null, lama: null, keyakinan: null, status, alasan: null, hitung_po: po ? 1 : 0, hitung_bayar: bayar ? 1 : 0, ...lain });
+const dataPasangan = () => {
+  const d = data();
+  d.bayar.push(bayar('WAPAY-260710-1100', '2026-07-10', 'Dapur Umum', 'Transfer', 700000), bayar('WAPAY-260711-1100', '2026-07-11', 'Warung Sari', 'Transfer', 80000));
+  d.pesan.push(pesan('WAPAY-260710-1100', '2026-07-10 11:00', 'dapur'), pesan('WAPAY-260711-1100', '2026-07-11 11:00', 'sari'));
+  d.bayar[0].nominal = 515000;
+  d.pasangan = [
+    psg('WAPO-260110-0900', 'WAPAY-260706-1100', 'Perlu konfirmasi', { dibayar: 300000, lama: 177, keyakinan: 'Perkiraan', alasan: 'Harga di PO tidak tertulis' }),
+    psg('WAPO-260705-1000', 'WAPAY-260706-1100', 'Cocok', { nilai_po: 215000, dibayar: 215000, selisih: 0, lama: 1, keyakinan: 'Pasti', hitung_bayar: 0 }),
+    psg('WAPO-260706-1000', null, 'PO belum ketemu pembayaran', { toko: 'Warung Sari' }),
+    psg(null, 'WAPAY-260711-1100', 'Pembayaran belum ketemu PO', { toko: 'Warung Sari', dibayar: 80000 }),
+    psg(null, 'WAPAY-260710-1100', 'Pembayaran tanpa PO di grup', { toko: 'Dapur Umum', dibayar: 700000 }),
+  ];
+  return d;
+};
+const RAGU = 'WAPO-260110-0900~WAPAY-260706-1100';
+const YAKIN = 'WAPO-260705-1000~WAPAY-260706-1100';
+const kosongkan = () => { for (const t of ['lampau_konfirmasi', 'lampau_pasangan', 'lampau_po_item', 'lampau_po', 'lampau_pembayaran', 'lampau_dilewati', 'lampau_pesan']) db.prepare(`DELETE FROM ${t}`).run(); };
 const tanya = async (dari, args, lain = {}) => {
   await chat({ dari, teks: 'cek data lama', ...lain }, [['cari_data_lampau', args]], 'Ini.');
   return JSON.parse(S.permintaan.at(-1).messages.at(-1).content);
 };
 const punyaTool = () => S.permintaan.at(-1).tools.find((t) => t.function.name === 'cari_data_lampau')?.function;
 
-beforeEach(() => { siapkan(); kosongkan(); });
+beforeEach(() => { siapkan(); kosongkan(); process.env.SHEET_DATA_ID = ''; _setSheet(null); });
 after(bereskan);
 
 describe('Memuat', () => {
   it('dimuat dua kali tidak dobel, dan yang hilang dari file ikut hilang', () => {
-    assert.deepEqual(L.muat(db, data()), { po: 3, barang: 5, pembayaran: 3, dilewati: 1, chat: 7 });
-    assert.deepEqual(L.muat(db, data()), { po: 3, barang: 5, pembayaran: 3, dilewati: 1, chat: 7 });
+    assert.deepEqual(L.muat(db, data()), { po: 3, barang: 5, pembayaran: 3, dilewati: 1, chat: 7, pasangan: 0 });
+    assert.deepEqual(L.muat(db, data()), { po: 3, barang: 5, pembayaran: 3, dilewati: 1, chat: 7, pasangan: 0 });
     const d = data();
     d.po.pop();
     assert.equal(L.muat(db, d).po, 2);
@@ -54,6 +73,7 @@ describe('Memuat', () => {
     rusak.push({ ...data(), po: [{ ...data().po[0], barang: [] }] });
     rusak.push({ ...data(), pesan: data().pesan.slice(1) }); // PO tanpa pesan asalnya
     rusak.push({ ...data(), po: [{ ...data().po[0], tanggal: null }] });
+    rusak.push({ ...data(), pasangan: [psg('WAPO-260110-0900', null, 'Entah')] }, { ...data(), pasangan: [psg(null, null, 'Cocok')] }, { ...data(), pasangan: [psg('WAPO-250101-0000', null, 'Cocok')] });
     for (const d of rusak) assert.throws(() => L.muat(db, d));
     assert.deepEqual(L.jumlah(db), awal);
   });
@@ -125,5 +145,95 @@ describe('Lewat chat', () => {
     assert.equal(punyaTool(), undefined);
     assert.match((await tanya(ADMIN, { apa: 'PO' }, { grup: G.PO, tag: true })).error, /tidak dikenali/);
     assert.equal(punyaTool(), undefined);
+  });
+});
+
+describe('Pasangan PO dan pembayaran', () => {
+  const status = (f = {}) => Object.fromEntries(L.cariPasangan(db, f).rows.map((x) => [x.kunci, x.status_akhir]));
+  const jawab = (...isi) => L.simpanKonfirmasi(db, isi.map(([kunci, jawaban, catatan]) => ({ kunci, jawaban, catatan })));
+  /** Sheet palsu: isi tab dengan urutan kolom yang berbeda dari aslinya. */
+  const sheet = (isi) => {
+    const s = { isi: [['Status', 'Kunci', 'Catatan konfirmasi', 'Konfirmasi'], ...isi], dibaca: 0, rusak: false };
+    process.env.SHEET_DATA_ID = 'sheet-uji';
+    _setSheet(() => ({ async baca() { s.dibaca++; if (s.rusak) throw new Error('kuota habis'); return [s.isi]; } }));
+    return s;
+  };
+
+  it('jawaban orang mengubah status, dan tidak hilang waktu data dimuat ulang', () => {
+    assert.equal(L.muat(db, dataPasangan()).pasangan, 5);
+    assert.equal(status()[RAGU], 'Perlu konfirmasi');
+    jawab([RAGU, ' benar '], [YAKIN, 'Salah', 'untuk PO lain'], ['WAPO-260706-1000~', 'Selesai'], ['~WAPAY-260711-1100', 'Benar'], ['tidak-ada', 'Benar'], [null, 'Benar']);
+    L.muat(db, dataPasangan());
+    assert.deepEqual(status(), { [RAGU]: 'Cocok', [YAKIN]: 'Salah pasangan', 'WAPO-260706-1000~': 'Selesai', '~WAPAY-260711-1100': 'Pembayaran belum ketemu PO', '~WAPAY-260710-1100': 'Pembayaran tanpa PO di grup' });
+    jawab([RAGU, 'mungkin', 'tanya Budi']);
+    const [x] = L.cariPasangan(db, { status: 'Perlu konfirmasi' }).rows;
+    assert.deepEqual([x.kunci, x.jawaban, x.catatan_konfirmasi], [RAGU, null, 'tanya Budi'], 'jawaban di luar pilihan diabaikan, catatannya tetap');
+  });
+
+  it('dicari per toko, barang, nominal, dan tanggal', () => {
+    L.muat(db, dataPasangan());
+    const kunci = (f) => Object.keys(status(f));
+    assert.deepEqual(kunci({ toko: 'maju' }), [YAKIN, RAGU]);
+    assert.deepEqual(kunci({ produk: 'pure lemon' }), ['WAPO-260706-1000~']);
+    assert.deepEqual(kunci({ nominal: 515000 }), [YAKIN, RAGU], 'nominal di bukti, bukan cuma bagiannya');
+    assert.deepEqual(kunci({ nominal: 300000 }), [RAGU]);
+    assert.deepEqual(kunci({ kata: 'fr004' }), [YAKIN]);
+    assert.deepEqual(kunci({ dari: '2026-07-10' }), ['~WAPAY-260711-1100', '~WAPAY-260710-1100']);
+  });
+
+  it('rekap selalu habis terbagi, apa pun jawabannya', () => {
+    L.muat(db, dataPasangan());
+    const total = () => L.rekapPasangan(db, {}).rows[0];
+    const cek = (r) => assert.equal(r.beres + r.ragu_rp + r.bayar_belum + r.tanpa_po, r.uang_masuk);
+    let r = total();
+    cek(r);
+    assert.deepEqual([r.po, r.nilai_po, r.tanpa_harga, r.uang_masuk, r.beres, r.ragu, r.po_belum, r.bayar_belum, r.lama], [3, 215000, 2, 1295000, 215000, 1, 1, 80000, 1]);
+    jawab([RAGU, 'Benar'], [YAKIN, 'Salah']);
+    r = total();
+    cek(r);
+    assert.deepEqual([r.beres, r.ragu, r.po_belum, r.po_belum_rp, r.bayar_belum, r.lama], [300000, 0, 2, 215000, 295000, 177]);
+    jawab([RAGU, 'Selesai'], ['WAPO-260706-1000~', 'Selesai']);
+    cek(total());
+    assert.equal(total().po_belum, 0);
+    assert.deepEqual(L.rekapPasangan(db, {}, 'TOKO').rows.map((x) => [x.nama, x.uang_masuk]), [['Dapur Umum', 700000], ['Toko Maju', 515000], ['Warung Sari', 80000]]);
+  });
+
+  it('lewat chat: konfirmasi dibaca dari sheet, sekali per menit, dan yang dihapus di sheet ikut hilang', async () => {
+    L.muat(db, dataPasangan());
+    const s = sheet([['', RAGU, 'sudah ditanya', 'Benar']]);
+    const r = await tanya(ADMIN, { apa: 'PASANGAN', toko: 'maju' });
+    assert.match(S.permintaan.at(-1).messages[0].content, /BUKAN berarti belum dibayar/);
+    assert.deepEqual(r.hasil.map((x) => [x.status, x.po.tanggal, x.pembayaran.untuk_po_ini, x.pembayaran.nominal_di_bukti]), [['Cocok', '2026-07-05', 'Rp215.000', 'Rp515.000'], ['Cocok', '2026-01-10', 'Rp300.000', 'Rp515.000']]);
+    assert.deepEqual([r.hasil[1].catatan_konfirmasi, r.hasil[1].po.nilai, r.peringatan], ['sudah ditanya', 'harga tidak tertulis', undefined]);
+    s.isi.pop();
+    assert.equal((await tanya(ADMIN, { apa: 'PASANGAN', status: 'PERLU_KONFIRMASI' })).jumlah, 0);
+    assert.equal(s.dibaca, 1);
+    _setSheet(() => ({ baca: async () => [s.isi] }));
+    assert.equal((await tanya(ADMIN, { apa: 'PASANGAN', status: 'PERLU_KONFIRMASI' })).jumlah, 1);
+  });
+
+  it('lewat chat: sheet tidak terbaca atau kolomnya hilang tetap dijawab dari konfirmasi terakhir, dengan peringatan', async () => {
+    L.muat(db, dataPasangan());
+    jawab([RAGU, 'Benar']);
+    const s = sheet([]);
+    s.rusak = true;
+    let r = await tanya(ADMIN, { apa: 'PASANGAN', rekap: 'TOTAL' });
+    assert.match(r.peringatan, /tidak terbaca/);
+    assert.equal(r.hasil[0].sudah_cocok_atau_selesai, 'Rp515.000');
+    Object.assign(s, { rusak: false, isi: [['Status', 'Kunci']] });
+    r = await tanya(ADMIN, { apa: 'PASANGAN', status: 'COCOK' });
+    assert.match(r.peringatan, /tidak terbaca/);
+    assert.equal(r.jumlah, 2);
+  });
+
+  it('hanya untuk keuangan dan operator, dan tidak ditawarkan kalau filenya belum punya pasangan', async () => {
+    L.muat(db, data());
+    assert.match((await tanya(ADMIN, { apa: 'PASANGAN' })).error, /belum dimuat/);
+    assert.deepEqual(punyaTool().parameters.properties.apa.enum, ['PO', 'PEMBAYARAN', 'CHAT']);
+    L.muat(db, dataPasangan());
+    assert.match((await tanya(FIKRI, { apa: 'PASANGAN' })).error, /keuangan dan operator/);
+    assert.deepEqual(punyaTool().parameters.properties.apa.enum, ['PO']);
+    assert.doesNotMatch(S.permintaan.at(-1).messages[0].content, /PASANGAN/);
+    assert.match((await tanya(ADMIN, { apa: 'PASANGAN', status: 'LUNAS' })).error, /Pilihannya/);
   });
 });

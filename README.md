@@ -172,12 +172,14 @@ Pemasangan, sekali saja:
 
 ### Data lampau
 
-Riwayat grup PO dan Payment dari sebelum laporan dicatat lewat bot bisa ditanyakan di chat pribadi: "Toko Maju pernah order apa aja?", "total Lemon Madu bulan Juli", "transfer Toko Maju bulan lalu".
+Riwayat grup PO dan Payment dari sebelum laporan dicatat lewat bot bisa ditanyakan di chat pribadi: "Toko Maju pernah order apa aja?", "total Lemon Madu bulan Juli", "transfer Toko Maju bulan lalu", "PO Toko Maju yang Juli sudah dibayar belum?".
 
 - **Siapa:** PO untuk sales, keuangan, dan operator. Pembayaran dan chat aslinya hanya untuk keuangan dan operator. Di grup tidak dijawab.
 - **Memuat datanya:** `node scripts/muat-lampau.js <file.json>`. Aman dijalankan ulang dan saat bot menyala, karena isinya diganti seluruhnya. Filenya berisi chat asli, jadi jangan masuk git. Selama belum dimuat, bot tidak menawarkan pencarian ini.
 - **Terpisah** dari PO, invoice, dan tagihan yang berjalan (tabel `lampau_*`), jadi tidak mengubah tagihan, stok, atau nomor dokumen. Harganya tidak dipakai untuk PO baru.
 - Yang masih meragukan tetap tercatat dengan alasannya. Kiriman yang sengaja dilewati ada di `lampau_dilewati`.
+- **PO dan pembayarannya** sudah dipasangkan (tabel `lampau_pasangan`), hanya untuk keuangan dan operator. Isinya sama dengan tab "PO - Pembayaran" di sheet `SHEET_DATA_ID`. Orang mengisi kolom Konfirmasi di sana (Benar / Salah / Selesai), dan bot membacanya sebelum menjawab, paling sering sekali per menit. Kalau sheet tidak terbaca, dipakai jawaban terakhir. Kolom Kunci di tab itu tersembunyi dan jangan diubah.
+- "PO belum ketemu pembayaran" bukan berarti belum dibayar: bisa tunai, atau buktinya tidak dikirim ke grup.
 
 ---
 

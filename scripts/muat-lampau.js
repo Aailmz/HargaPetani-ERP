@@ -17,7 +17,7 @@ try {
   const n = muat(db, JSON.parse(fs.readFileSync(file, 'utf8')));
   const r = rentang(db);
   console.log(`Data lampau masuk ke ${path.join(DATA_DIR, 'dump.db')}`);
-  console.log(`${n.po} PO (${n.barang} baris barang), ${n.pembayaran} pembayaran, ${n.chat} chat, ${n.dilewati} dilewati, ${r.dari} sampai ${r.sampai}.`);
+  console.log(`${n.po} PO (${n.barang} baris barang), ${n.pembayaran} pembayaran, ${n.pasangan} baris pasangan PO dan pembayaran, ${n.chat} chat, ${n.dilewati} dilewati, ${r.dari} sampai ${r.sampai}.`);
 } catch (e) {
   console.error(`Gagal, data lama tidak berubah: ${e.message}`);
   process.exitCode = 1;

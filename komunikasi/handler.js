@@ -17,6 +17,7 @@ const { buatPengirim } = require('./pengirim');
 const { buatPencatat } = require('./catat-sheets');
 const { buatPengunggah } = require('./unggah-drive');
 const { buatDokumen, SURAT_JALAN } = require('./dokumen');
+const { KWITANSI } = require('./bayar');
 const { BELUM_JELAS, jenisDiGrup, timDiGrup, statusGrup, dokumenAktif, JENIS } = require('./konfig');
 const { peranPengguna, punyaPeran, normalNomor, getPengguna } = require('../erp/pengguna');
 const { nomorDariJid, potong } = require('../utils');
@@ -82,10 +83,10 @@ function buatHandler(dep) {
     }
   }
 
-  /** Balasan yang membahas PO diingat, supaya "surat jalan" sesudahnya jelas untuk PO yang mana. */
-  async function kabarkanPo(jid, nomor, teks, { files = [], pesananIds = [], tanya }) {
+  /** Balasan yang membahas PO, invoice, atau pembayaran diingat, supaya "surat jalan" sesudahnya jelas untuk PO yang mana. */
+  async function kabarkanPo(jid, nomor, teks, { files = [], pesananIds, tanya, kartu }) {
     const r = await wa.kirimPribadi(nomor, teks, { jid });
-    dokumen.ingat(jid, r?.key?.id, pesananIds, tanya);
+    dokumen.ingat(jid, r?.key?.id, { pesananIds, tanya, kartu });
     await kirimFile(jid, nomor, files);
   }
 
@@ -140,15 +141,15 @@ function buatHandler(dep) {
     return true;
   }
 
-  /** "ok", "surat jalan", atau pilihan driver yang jelas menunjuk kartu PO terakhir (atau yang dibalas). true kalau tertangani. */
+  /** "ok", "surat jalan", "kwitansi", atau pilihan driver yang jelas menunjuk kartu terakhir (atau yang dibalas). true kalau tertangani. */
   async function pesananCepat({ teks, dikutip, jid, nomor, nama, peran }) {
-    const mintaSj = SURAT_JALAN.test(teks);
+    const mintaDok = SURAT_JALAN.test(teks) || KWITANSI.test(teks);
     const setuju = SETUJU.test(teks) || SETUJU_LONGGAR.test(teks);
     const pesanId = dikutip || wa.terakhir.get(nomor);
     const pilihDriver = dokumen.bisaDriver(pesanId, teks);
-    if (!dokNyala() || (!mintaSj && !setuju && !pilihDriver)) return false;
+    if (!dokNyala() || (!mintaDok && !setuju && !pilihDriver)) return false;
     // ada draf laporan yang juga menunggu "ok": biar model yang memastikan maksudnya
-    if (!mintaSj && !pilihDriver && !dikutip && lapLib.drafTerbuka(db, nomor).length) return false;
+    if (!mintaDok && !pilihDriver && !dikutip && lapLib.drafTerbuka(db, nomor).length) return false;
     const h = await dokumen.cepat({ teks, setuju, pesanId, pelaku: { nomor, nama, peran } });
     if (!h) return false;
     const balasan = h.kabar.join('\n\n') || h.r.pesan;
@@ -282,7 +283,7 @@ function buatHandler(dep) {
     if (hasil.error) console.error('❌ Agent komunikasi error:', hasil.error);
     const gagalTotal = hasil.error && !hasil.kabar.length && !hasil.pratinjau.size && !hasil.siaran.size && !hasil.teks;
     const teks = [...hasil.kabar, ...catatan, gagalTotal ? 'Ada kendala teknis, boleh coba kirim ulang sebentar lagi?' : hasil.teks].filter(Boolean).join('\n\n');
-    if (teks) await kabarkanPo(jid, nomor, teks, { pesananIds: hasil.pesananTerkait, tanya: hasil.tanyaDriver });
+    if (teks) await kabarkanPo(jid, nomor, teks, { pesananIds: hasil.pesananTerkait, tanya: hasil.tanyaDriver, kartu: hasil.kartuTerkait });
     else if (!hasil.pratinjau.size && !hasil.siaran.size && !hasil.fileDiminta.length) await wa.kirimPribadi(nomor, 'Maaf, aku belum nangkep maksudnya. Boleh diulang?', { jid });
     await tampilkanPratinjau(jid, nomor, hasil.pratinjau, peran);
     for (const id of hasil.siaran) await tampilkanSiaran(jid, nomor, id, SR.kartuPratinjau(db, SR.getSiaran(db, id)));
@@ -322,7 +323,7 @@ function buatHandler(dep) {
     t.akhir = !reply && t.akhir?.ci?.quotedMessage ? { ...p, ci: t.akhir.ci, balasBot: t.akhir.balasBot } : p;
     tunggu.set(kunci, t);
     clearTimeout(t.timer);
-    const singkat = t.items.length === 1 && !p.info && (SETUJU.test(p.teks) || SETUJU_LONGGAR.test(p.teks) || BATAL.test(p.teks) || SELESAI.test(p.teks) || SETUJU_TENGGAT.test(p.teks) || SURAT_JALAN.test(p.teks) || /^\s*\d\s*$/.test(p.teks));
+    const singkat = t.items.length === 1 && !p.info && (SETUJU.test(p.teks) || SETUJU_LONGGAR.test(p.teks) || BATAL.test(p.teks) || SELESAI.test(p.teks) || SETUJU_TENGGAT.test(p.teks) || SURAT_JALAN.test(p.teks) || KWITANSI.test(p.teks) || /^\s*\d\s*$/.test(p.teks));
     if (!JEDA_MS || singkat || (reply && !p.info) || Date.now() - t.mulai > JEDA_MAKS_MS) selesaiMenunggu(kunci);
     else t.timer = setTimeout(() => selesaiMenunggu(kunci), JEDA_MS);
   }
@@ -335,7 +336,7 @@ function buatHandler(dep) {
     const senderJid = await nomorAsli(p.senderJid);
     const nomor = normalNomor(senderJid);
     const nama = getPengguna(db, nomor)?.nama || p.nama;
-    // "ok" operator di bawah laporan PO sudah cukup sebagai konfirmasi; sales dikabari lewat situ
+    // "ok" operator di bawah laporan PO, atau keuangan di bawah laporan pembayaran, sudah cukup sebagai konfirmasi
     if (!p.info && SETUJU.test(p.teks.trim()) && (await dokNyala()?.setujuiDariGrup(lap, { nomor, nama, peran: peranPengguna(db, senderJid, { isOwner: isOwner(senderJid) }) }))) {
       await getSock().sendMessage(p.chatJid, { react: { text: '✅', key: p.m.key } });
       return;

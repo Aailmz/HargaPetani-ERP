@@ -30,7 +30,7 @@ function getLaporan(db, id) {
   return {
     ...row,
     pertanyaan: row.pertanyaan_json ? JSON.parse(row.pertanyaan_json) : [],
-    dok: row.dok_json ? JSON.parse(row.dok_json) : null, // { po }, { terima }, atau { batch }, lihat dokumen.js dan batch.js
+    dok: row.dok_json ? JSON.parse(row.dok_json) : null, // { po }, { terima }, { bayar }, atau { batch }, lihat dokumen.js, bayar.js, dan batch.js
     files: db.prepare('SELECT * FROM laporan_file WHERE laporan_id = ? ORDER BY id').all(id),
   };
 }

@@ -101,7 +101,7 @@ const ke = (x) => S.kiriman.filter((k) => k.ke === (x.includes('@') ? x : jid(x)
 const teksKe = (x) => ke(x).map((k) => k.isi.text || k.isi.caption || '').join('\n~~\n');
 function siapkan() {
   db.pragma('foreign_keys = OFF'); // tabel dokumen saling merujuk
-  for (const t of ['invoice', 'pengiriman_item', 'pengiriman', 'pesanan_pesan', 'pesanan_event', 'pesanan_item', 'pesanan', 'nomor_urut', 'toko_alias', 'toko', 'produk_alias', 'produk', 'catat_sheets', 'jadwal_tetap', 'jadwal_khusus', 'siaran_pesan', 'siaran', 'tugas_file', 'tugas_pesan', 'pesan_grup', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['invoice', 'pembayaran_alokasi', 'pembayaran', 'kwitansi', 'kartu_pesan', 'pengiriman_item', 'pengiriman', 'pesanan_pesan', 'pesanan_event', 'pesanan_item', 'pesanan', 'nomor_urut', 'toko_alias', 'toko', 'produk_alias', 'produk', 'catat_sheets', 'jadwal_tetap', 'jadwal_khusus', 'siaran_pesan', 'siaran', 'tugas_file', 'tugas_pesan', 'pesan_grup', 'tugas', 'laporan_pesan', 'laporan_file', 'laporan', 'chat_history', 'pengguna_peran', 'pengguna', 'pengingat_log']) db.prepare(`DELETE FROM ${t}`).run();
   db.pragma('foreign_keys = ON');
   aturPengguna(db, { nomor: FIKRI, nama: 'Fikri', tambah_peran: ['SALES'] });
   aturPengguna(db, { nomor: SUGENG, nama: 'Sugeng', tambah_peran: ['PRODUKSI'] });

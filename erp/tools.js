@@ -1337,7 +1337,7 @@ function buatEksekutorErp(deps = {}) {
         if (p.sales_nomor) {
           const ekorSales = res.konsinyasi
             ? 'Toko konsinyasi: barangnya titipan. Tiap awal bulan kabari penjualannya (per produk terjual dan rusak, atau sisa di rak). Tukar faktur setelah titipan DO ini habis.'
-            : 'Setelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).';
+            : `Setelah tukar faktur di toko, kabari ke sini ya (sebut nomor invoicenya).${deps.tanpaStok ? ' Balas *kwitansi* kalau perlu kwitansinya.' : ''}`;
           await kabari(db, p, { nomor: p.sales_nomor, file: res.pdf_inv, ...ref }, `${kartuInv}${selisih ? `\n⚠️${selisih}` : ''}\n${ekorSales}`, ctx);
         }
       }
@@ -1430,7 +1430,7 @@ function buatEksekutorErp(deps = {}) {
         if (mt.status !== 'COCOK') return { ok: false, pesan: `Toko "${args.toko}" tidak spesifik/tidak ketemu.`, kandidat: (mt.kandidat || []).map((k) => k.nama) };
         filter.toko_id = mt.hasil.id;
       }
-      if (peran.every((x) => x === 'SALES') || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      if ((!ctx.semuaInvoice && peran.every((x) => x === 'SALES')) || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
       else if (args.sales) {
         const nomor = normalNomor(args.sales);
         if (nomor) filter.sales_nomor = nomor;
@@ -1674,7 +1674,7 @@ function buatEksekutorErp(deps = {}) {
         if (!t.ok) return t;
         filter.toko_id = t.id;
       }
-      if (peran.every((x) => x === 'SALES') || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      if ((!ctx.semuaInvoice && peran.every((x) => x === 'SALES')) || args.milik_saya) filter.sales_nomor = normalNomor(ctx.pengirimJid);
       else if (args.sales) {
         const s = cariSales(db, args.sales);
         if (!s.ok) return s;
@@ -1695,7 +1695,7 @@ function buatEksekutorErp(deps = {}) {
         if (!t.ok) return t;
         filter.toko_id = t.id;
       }
-      if (!punyaPeran(peran, 'KEUANGAN', 'OPERATOR')) filter.sales_nomor = normalNomor(ctx.pengirimJid);
+      if (!ctx.semuaInvoice && !punyaPeran(peran, 'KEUANGAN', 'OPERATOR')) filter.sales_nomor = normalNomor(ctx.pengirimJid);
       const rows = bayarLib.daftarPembayaran(db, filter);
       return { ok: true, jumlah: rows.length, hasil: rows.map(bayarLib.barisPembayaran) };
     }),

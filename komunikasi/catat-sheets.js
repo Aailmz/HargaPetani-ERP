@@ -9,6 +9,7 @@ const { Lembar, buatApi, KOLOM, RINGKASAN, serial, rumus } = require('./lembar')
 const { tautanPerSumber } = require('./unggah-drive');
 const { uraiLaporan, kunciNama, TOKO_KOSONG } = require('./urai');
 const { uraiBatch } = require('./batch');
+const { uraiBayar } = require('./bayar');
 const { potong, rupiah } = require('../utils');
 
 const JEDA_CEK_MS = 60 * 1000;
@@ -167,7 +168,7 @@ function tulisLaporan(lembar, { sumber, lap, tanggal, waktu, pengirim, urai }) {
       const tagihan = serupa.filter((i) => ['Belum ada bukti masuk', 'Belum jatuh tempo', 'Perlu dicek'].includes(lembar.isi('Pembayaran', i, 7)));
       if (tagihan.length === 1) lembar.tulis('Pembayaran', tagihan[0], [`Lunas lewat ${sumber}`], 7);
     }
-    barisBayar.push((r) => [sumber, serial(b.tanggal || tanggal), b.dari, b.jenis, b.bank, b.nominal, serial(b.jatuh_tempo), uangMasuk ? 'Masuk' : F.statusBayar(r), b.untuk, b.catatan]);
+    barisBayar.push((r) => [sumber, serial(b.tanggal || tanggal), b.dari, b.jenis, b.bank, b.nominal, serial(b.jatuh_tempo), b.status || (uangMasuk ? 'Masuk' : F.statusBayar(r)), b.untuk, b.catatan]);
   }
   if (barisBayar.length) tabTerisi.add('Pembayaran');
   lembar.timpa('Pembayaran', sumber, barisBayar);
@@ -369,8 +370,8 @@ function buatPencatat({ db, api = null, urai = uraiLaporan, refDate = () => new 
 
   /** Hasil urai laporan ini, dari simpanan kalau isinya belum berubah. */
   async function ambilUrai(lap, sumber, lembar, info) {
-    const batch = uraiBatch(db, lap); // pembelian dan produksi sudah tercatat rapi, tidak perlu dibaca AI
-    if (batch) return batch;
+    const tercatat = uraiBatch(db, lap) || uraiBayar(db, lap); // sudah tercatat rapi, tidak perlu dibaca AI
+    if (tercatat) return tercatat;
     const lama = keadaan(sumber);
     if (lama.urai_penanda === penanda(lap)) {
       if (lama.urai_json) return JSON.parse(lama.urai_json);

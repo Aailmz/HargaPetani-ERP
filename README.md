@@ -2,7 +2,7 @@
 
 ## Mode komunikasi (bawaan)
 
-Orang chat bot secara pribadi, bot merapikan isinya, menanyakan yang janggal, lalu meneruskannya ke grup. Laporan PO sekaligus menjadi surat jalan dan invoice (lihat [Surat jalan dan invoice](#surat-jalan-dan-invoice)). Simpan otomatis (dump), stok, pembayaran, dan konsinyasi mati di mode ini. `MODE_BOT=erp` menyalakan lagi alur di bagian-bagian bawah.
+Orang chat bot secara pribadi, bot merapikan isinya, menanyakan yang janggal, lalu meneruskannya ke grup. Laporan PO sekaligus menjadi surat jalan dan invoice (lihat [Surat jalan dan invoice](#surat-jalan-dan-invoice)), dan laporan pembayaran melunasi invoicenya (lihat [Pembayaran dan kwitansi](#pembayaran-dan-kwitansi)). Simpan otomatis (dump), stok, dan konsinyasi mati di mode ini. `MODE_BOT=erp` menyalakan lagi alur di bagian-bagian bawah.
 
 **Alur:** kirim teks, foto, voice note, PDF, Excel, video, kontak, atau file apa pun ke chat pribadi bot → pratinjau tampil dengan nomor `LAP-0012` → balas *ok*, atau tulis yang perlu dibetulkan, atau *batal*. Beberapa file beruntun jadi satu laporan (maksimal 10). Kalau dikirim walau masih ada pertanyaan, pertanyaannya ikut tertulis di grup sebagai "Belum dipastikan".
 
@@ -42,7 +42,21 @@ Cara kirim laporannya tetap sama. `DOKUMEN_ERP=off` di `.env` mematikan bagian i
 - **Toko dan barang baru** langsung dibuatkan saat PO tercatat, dan ditandai 🆕 di kartu operator. Nama toko yang mirip dengan yang sudah ada ditanyakan dulu.
 - **Kiriman tanpa surat jalan dari bot** (nota tulis tangan) tetap laporan biasa, tidak menerbitkan invoice.
 - Lainnya: "kirim sisanya", "tutup sisanya", "minta invoice Toko Maju", "PO yang belum dikirim apa aja?", "alamat Toko Maju ...", tukar faktur.
-- Stok tidak dicek karena datanya belum ada. Pembayaran, kwitansi, konsinyasi, dan retur masih laporan biasa.
+- Stok tidak dicek karena datanya belum ada. Konsinyasi dan retur masih laporan biasa.
+
+### Pembayaran dan kwitansi
+
+Uang yang sudah diterima dari toko dilaporkan seperti biasa ("toko maju udah transfer 300rb" + foto bukti), masuk grup Payment & Invoice. `DOKUMEN_ERP=off` juga mematikan bagian ini.
+
+- **Siapa:** dari keuangan atau operator langsung dihitung. Dari sales atau driver dihitung setelah keuangan membalas *ok* (di chat pribadinya, atau di bawah laporannya di grup). Belum ada orang keuangan: yang dikabari operator.
+- **Invoice yang dibayar** dicari sistem: yang disebut nomornya, lalu yang sisa tagihannya pas, lalu mulai dari yang paling lama. Pembagian dan sisanya tampil di pratinjau.
+- **Tidak dobel:** transfer yang sudah dilaporkan sales lalu dilaporkan lagi oleh keuangan cukup dikonfirmasi. Yang mirip diperingatkan.
+- **Kurang sedikit** (maksimal Rp10.000) ditanya apakah itu biaya admin. **Lebih bayar** dicatat, tapi belum dipasangkan ke invoice mana pun.
+- **Cek dan giro** dihitung lunas setelah ada yang bilang gironya sudah cair.
+- **Invoice di luar sistem** (invoice lama, nota tulis tangan) tetap laporan biasa, tidak ditanya macam-macam.
+- **Kwitansi:** balas "kwitansi" di kabar invoice atau pembayarannya, atau "minta kwitansi Toko Maju". Boleh sebelum dibayar, untuk dibawa saat tukar faktur. Bisa diminta sales, keuangan, dan operator.
+- **Salah isi:** koreksi atau tarik laporannya, catatannya ikut berubah. Yang sudah dikonfirmasi cuma bisa dibetulkan keuangan atau operator.
+- **Tanya:** "siapa yang belum bayar?", "tagihan Toko Maju berapa?". Driver dan produksi tidak melihat tagihan.
 
 ### Bahan baku dan produksi
 
@@ -121,6 +135,7 @@ Isi `SHEET_DATA_ID` dengan ID (atau link) sheet data bot, dan share sheet-nya se
 
 - **Yang dicatat:** laporan yang sudah terkirim lewat chat pribadi bot, dan semua tugas kecuali pengingat untuk diri sendiri. Dicek tiap menit. Pesan yang diketik langsung di grup tidak ikut.
 - **Pembelian dan produksi per batch** ditulis langsung dari catatannya, tanpa harga beli dan tanpa tautan foto nota.
+- **Pembayaran yang melunasi invoice di sistem** juga ditulis langsung dari catatannya. Statusnya "Perlu dicek" sampai dikonfirmasi keuangan.
 - **Laporan lain:** AI menyalin isinya ke tab PO, Pengiriman, Pembayaran, Produksi & Stok, Rusak & RB, atau Catatan Lain. Angka, nomor, dan tanggal yang tidak ada di laporannya dikosongkan dan ditulis di Perlu Dicek. Semua laporan punya satu baris di Log Sumber.
 - **Koreksi dan tarik:** baris lamanya diganti atau dihapus. Isian orang di baris itu ikut tertimpa kalau laporannya dikoreksi lewat bot.
 - **PO dan kiriman** ditautkan otomatis kalau pasangannya pasti satu. Kalau ragu, masuk Perlu Dicek.

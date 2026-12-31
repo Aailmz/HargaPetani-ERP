@@ -717,6 +717,8 @@ function init(db) {
   // Jumlah diterima beda dengan surat jalan: PECAH, DITOLAK, KURANG, LEBIH, LAINNYA (lihat ALASAN_SELISIH di erp/pengiriman.js)
   tambahKolomBilaBelum(db, 'pengiriman_item', 'alasan_selisih', 'TEXT');
   tambahKolomBilaBelum(db, 'pengiriman_item', 'ket_selisih', 'TEXT');
+  // Pembayaran yang dicatat dari laporan PEMBAYARAN (komunikasi/bayar.js)
+  tambahKolomBilaBelum(db, 'pembayaran', 'laporan_id', 'INTEGER REFERENCES laporan(id)');
   const ins = db.prepare(
     'INSERT OR IGNORE INTO gudang (kode, nama, alamat) VALUES (@kode, @nama, @alamat)'
   );

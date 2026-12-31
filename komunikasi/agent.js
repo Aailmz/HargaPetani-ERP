@@ -108,8 +108,8 @@ SURAT JALAN DAN INVOICE:
 - Minta surat jalan atau DO: buat_do. PO yang masih menunggu otomatis ikut terkonfirmasi. Driver, tanggal, atau jumlah sebagian diisi hanya kalau dia sebut, jangan ditanyakan. Surat jalan tidak dibuat tanpa driver: kalau belum jelas, sistem menampilkan pilihannya. Dia menjawab nama atau angka dari pilihan itu: buat_do dengan nama drivernya.
 - Dia menyebut alamat toko: lengkapi_master_toko.` : '\n- Yang mengonfirmasi PO dan membuat surat jalan adalah operator. Kalau diminta orang lain, bilang begitu.'}
 - Kabar barang sudah sampai atau diterima toko: siapkan_laporan jenis PENGIRIMAN, dan kalau surat jalannya ada di daftar SURAT JALAN YANG MASIH DI JALAN isi terima. Jumlahnya beda dengan surat jalan (kurang atau lebih): isi terima.item dengan jumlah yang diterima dan alasannya kalau disebut. Alasan yang belum disebut ditanyakan sistem. Surat jalan tulis tangan atau yang tidak ada di daftar: laporan biasa saja, terima dikosongkan.
-- Minta file surat jalan atau invoice lagi: kirim_ulang_dokumen, jenis diisi kalau cuma salah satu yang diminta. Status PO, pengiriman, atau invoice: pakai tool-nya, jangan mengarang.
-- Pembayaran, kwitansi, titip jual, dan retur belum dicatat sistem. Kirim sebagai laporan biasa.${toko.length ? `\n- Toko yang sudah tercatat: ${toko.join('; ')}.` : ''}
+- Minta file surat jalan atau invoice lagi: kirim_ulang_dokumen, jenis diisi kalau cuma salah satu yang diminta. Status PO, pengiriman, atau invoice: pakai tool-nya, jangan mengarang.${toko.length ? `\n- Toko yang sudah tercatat: ${toko.join('; ')}.` : ''}
+${ctx.dok.bayar.aturan(ctx.peran)}
 ${ctx.dok.batch.aturan(ctx.peran)}
 `;
 }
@@ -150,7 +150,7 @@ MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
 - PENGIRIMAN: toko mana, barang apa${ctx.dok ? '' : ', jumlah yang diterima berbeda dari yang dikirim'}.
 - PRODUKSI: produk atau ukuran yang mana${ctx.dok ? '' : ', jumlah dan satuannya'}.
 - STOK: cukup produk dan ukurannya. Jangan tanya butuh berapa atau untuk apa.
-- PEMBAYARAN: dari siapa, nominalnya, untuk invoice mana. Nominal di teks berbeda dengan di foto harus ditanyakan.
+- PEMBAYARAN: dari siapa, nominalnya${ctx.dok ? '' : ', untuk invoice mana'}. Nominal di teks berbeda dengan di foto harus ditanyakan.
 - Semua jenis: tulisan foto buram, angka yang saling bertentangan, barang dobel.
 ${ctx.dok ? ATURAN_HARGA : TANPA_HARGA}
 - Jangan tanya alamat atau lokasi toko. Cabang hanya ditanya kalau tokonya jaringan besar (misalnya Superindo, Gelael, Foodmart) dan cabangnya tidak disebut.
@@ -161,10 +161,10 @@ ${ctx.dok ? `${aturanDokumen(ctx)}\n` : ''}${aturanTugas(ctx)}
 ${aturanHapus(ctx)}
 ${ctx.isOwner ? `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n` : ''}
 YANG TIDAK KAMU PUNYA:
-- ${ctx.dok ? 'Kamu belum punya data stok dan pembayaran' : 'Kamu belum punya data stok, harga, tagihan, atau status PO'}. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.${ctx.dok ? '\n- Kamu tidak punya daftar harga. Harga selalu dari PO masing-masing.' : '\n- Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.'}
+- ${ctx.dok ? 'Kamu belum punya data stok' : 'Kamu belum punya data stok, harga, tagihan, atau status PO'}. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.${ctx.dok ? '\n- Kamu tidak punya daftar harga. Harga selalu dari PO masing-masing.' : '\n- Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.'}
 ${ctx.isOwner ? '' : `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n`}
 BALASANMU:
-- Pratinjau, kabar terkirim, batal, atau ditarik, dan kabar tugas, siaran, jadwal, PO, surat jalan, atau invoice ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
+- Pratinjau, kabar terkirim, batal, atau ditarik, dan kabar tugas, siaran, jadwal, PO, surat jalan, invoice, pembayaran, atau kwitansi ditampilkan otomatis oleh sistem. Setelah memanggil tool itu, jawab persis ${SELESAI}, kecuali ada hal penting yang belum tertulis di sana. Jangan menulis ulang isi laporan atau pertanyaannya.
 - Selain itu jawab singkat dan ramah dalam bahasa Indonesia sehari-hari, boleh format WhatsApp. Jangan pakai tanda strip panjang (—) atau double dash (--).
 - Jangan pernah bilang laporan sudah terkirim kalau kirim_laporan belum berhasil.`;
 }
@@ -186,7 +186,7 @@ LAPORAN:
 - Jawab singkat dan ramah dalam bahasa Indonesia, boleh format WhatsApp, tanpa tanda strip panjang (—) atau double dash (--).`;
 }
 
-/** Data po/terima/batch yang tersimpan, supaya koreksi mengirim ulang isinya dengan lengkap. Harga beli hanya untuk yang boleh melihatnya. */
+/** Data po/terima/bayar/batch yang tersimpan, supaya koreksi mengirim ulang isinya dengan lengkap. Harga beli hanya untuk yang boleh melihatnya. */
 const dokTampil = (ctx, l) => (l.dok.batch ? { batch: ctx.dok.batch.tampil(l.dok.batch, ctx.peran, l.pengirim_nomor === ctx.pengirim.nomor) } : l.dok);
 const teksDok = (ctx, l) => (ctx.dok && l.dok ? `\n${Object.entries(dokTampil(ctx, l)).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}` : '');
 
@@ -244,10 +244,10 @@ function blokTerkirim(ctx) {
 }
 
 /**
- * @returns {Promise<{error?: string, teks: string, kabar: string[], pratinjau: Map<number, string[]>, siaran: Set<number>, fileDiminta: object[], tugas: number[], pesananTerkait: number[], teksUser: string, adaTool: boolean}>}
+ * @returns {Promise<{error?: string, teks: string, kabar: string[], pratinjau: Map<number, string[]>, siaran: Set<number>, fileDiminta: object[], tugas: number[], pesananTerkait: number[], kartuTerkait: object[], teksUser: string, adaTool: boolean}>}
  */
 async function jalankan(p) {
-  const ctx = { ...p, pratinjau: new Map(), kabar: [], fileDiminta: [], laporanBaru: [], tugas: [], pesananTerkait: [], siaran: new Set(), adaTool: false };
+  const ctx = { ...p, pratinjau: new Map(), kabar: [], fileDiminta: [], laporanBaru: [], tugas: [], pesananTerkait: [], kartuTerkait: [], siaran: new Set(), adaTool: false };
   ctx.siaranMasuk = ctx.grup ? [] : SR.siaranMasuk(ctx.db, ctx.pengirim.nomor);
   ctx.draf = ctx.grup ? [] : lapLib.drafTerbuka(ctx.db, ctx.pengirim.nomor);
   // nama pengirim ditempel di pesannya, supaya model tidak menyapa dengan nama orang yang disebut di pesan tugas
@@ -264,7 +264,7 @@ async function jalankan(p) {
   periksaHilang(ctx);
   if (ctx.jadwalBerubah) ctx.kabar.push(kartuJadwal(ctx.db));
   const teks = String(jawabanFinal || '').replace(POLA_SELESAI, '').trim();
-  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, siaran: ctx.siaran, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, pesananTerkait: ctx.pesananTerkait, tanyaDriver: ctx.tanyaDriver, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
+  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, siaran: ctx.siaran, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, pesananTerkait: ctx.pesananTerkait, kartuTerkait: ctx.kartuTerkait, tanyaDriver: ctx.tanyaDriver, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
 }
 
 module.exports = { jalankan };

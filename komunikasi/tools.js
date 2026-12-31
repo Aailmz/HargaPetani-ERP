@@ -10,6 +10,7 @@ const { toolsHapus, buatEksekutorHapus } = require('./hapus-pesan');
 const { TANDA_TERUSAN } = require('./pengirim');
 const { DATA_PO, DATA_TERIMA } = require('./dokumen');
 const { DATA_BATCH } = require('./batch');
+const { DATA_BAYAR } = require('./bayar');
 const { TOOLS_ERP, buatEksekutorErp } = require('../erp/tools');
 const { punyaPeran } = require('../erp/pengguna');
 const { tampilQty } = require('../erp/satuan');
@@ -77,14 +78,16 @@ const TOOLS_LAPORAN = [
   tool('detail_laporan', 'Isi lengkap satu laporan.', { id: ID, kirim_file: { type: 'boolean', description: 'true kalau pengirim minta file lampirannya dikirim ke sini.' } }, ['id']),
 ];
 
-/** Tool laporan yang juga membawa data untuk surat jalan, invoice, dan catatan produksi (batch, hanya untuk peran yang mencatatnya). */
-const toolsLaporanDok = (denganBatch) => TOOLS_LAPORAN.map((t) => {
+/** Tool laporan yang juga membawa data untuk surat jalan, invoice, pembayaran, dan catatan produksi (dua yang terakhir hanya untuk peran yang mencatatnya). */
+const toolsLaporanDok = (denganBatch, denganBayar) => TOOLS_LAPORAN.map((t) => {
   const f = t.function;
   if (!['siapkan_laporan', 'ubah_laporan'].includes(f.name)) return t;
   const pertanyaan = { ...f.parameters.properties.pertanyaan };
   pertanyaan.description = `${pertanyaan.description.replace(' JANGAN tanya harga.', '')} Kekurangan toko, jumlah, satuan, dan harga di po ditanyakan otomatis oleh sistem, jangan ditulis di sini.`;
   const wajib = f.name === 'ubah_laporan' ? { po: { ...DATA_PO, description: 'Isi PO yang baru SELENGKAPNYA (bukan cuma yang berubah). Wajib ikut setiap kali isi laporan PO diubah.' }, terima: { ...DATA_TERIMA, description: `${DATA_TERIMA.description} Isi ulang selengkapnya kalau isi laporannya diubah.` } } : { po: DATA_PO, terima: DATA_TERIMA };
-  if (denganBatch) wajib.batch = f.name === 'ubah_laporan' ? { ...DATA_BATCH, description: `${DATA_BATCH.description} Isi ulang selengkapnya kalau isi laporannya diubah.` } : DATA_BATCH;
+  const ikut = (data) => (f.name === 'ubah_laporan' ? { ...data, description: `${data.description} Isi ulang selengkapnya kalau isi laporannya diubah.` } : data);
+  if (denganBayar) wajib.bayar = ikut(DATA_BAYAR);
+  if (denganBatch) wajib.batch = ikut(DATA_BATCH);
   return tool(f.name, f.description, { ...f.parameters.properties, pertanyaan, ...wajib }, f.parameters.required);
 });
 
@@ -95,7 +98,7 @@ function toolsUntuk(ctx) {
   const operator = punyaPeran(ctx.peran, 'OPERATOR');
   // tugas di grup hanya untuk grup tim, dan hanya untuk orang yang terdaftar
   if (ctx.grup) return [...TOOLS_GRUP, ...(ctx.grup.tim.length && ctx.peran.length ? TOOLS_TUGAS : []), ...(operator ? toolsHapus(ctx) : [])];
-  return [...(ctx.dok ? [...toolsLaporanDok(ctx.dok.batch.boleh(ctx.peran)), ...ctx.dok.tools(ctx.peran)] : TOOLS_LAPORAN), ...TOOLS_TUGAS, ...(operator ? [...TOOLS_OPERATOR, ...toolsHapus(ctx)] : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
+  return [...(ctx.dok ? [...toolsLaporanDok(ctx.dok.batch.boleh(ctx.peran), ctx.dok.bayar.boleh(ctx.peran)), ...ctx.dok.tools(ctx.peran)] : TOOLS_LAPORAN), ...TOOLS_TUGAS, ...(operator ? [...TOOLS_OPERATOR, ...toolsHapus(ctx)] : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
 }
 
 /** Pesan terakhir bot ke orang ini adalah pertanyaan "ini balasan, laporan, atau tugas?", bukan terusan dari orang lain. */
@@ -111,7 +114,7 @@ function periksaAngka(ctx, lap) {
   const suratJalan = pg ? [pg.no_sj, pg.tanggal, pg.no_po, ...pg.items.map((it) => `${it.produk} ${tampilQty(it.qty_kirim ?? it.qty)}`)].join('\n') : '';
   const catatanBatch = lap.dok?.batch && ctx.dok ? ctx.dok.batch.catatan(lap.dok.batch) : '';
   const sumber = [lap.teks_asli, suratJalan, catatanBatch, ...ctx.riwayat.filter((r) => r.role === 'user').map((r) => r.content)].join('\n');
-  const angkaDok = [...(lap.dok?.po?.item || []).flatMap((it) => [it.qty, it.harga]), ...(lap.dok?.terima?.item || []).map((it) => it.qty)].filter((x) => x != null).join('\n');
+  const angkaDok = [...(lap.dok?.po?.item || []).flatMap((it) => [it.qty, it.harga]), ...(lap.dok?.terima?.item || []).map((it) => it.qty), lap.dok?.bayar?.jumlah, lap.dok?.bayar?.potongan].filter((x) => x != null).join('\n');
   const { baru } = bandingkanAngka(sumber, `${lap.judul}\n${lap.isi}\n${angkaDok}`);
   return baru.length ? [`Angka ini tidak ada di pesanmu: ${baru.join(', ')}. Pastikan benar.`] : [];
 }
@@ -162,7 +165,7 @@ function buatEksekutor(ctx) {
   };
 
   /** Data dokumen yang ikut laporan ini. undefined = tidak disebut; { error } kalau tidak masuk akal. lama: laporan yang sedang diubah. */
-  const susunDok = (jenis, { po, terima, batch }, teks, lama) => {
+  const susunDok = (jenis, { po, terima, batch, bayar }, teks, lama) => {
     if (!ctx.dok) return undefined;
     if (jenis === 'PRODUKSI') {
       const r = batch?.aksi ? ctx.dok.batch.susun(batch, { peran: ctx.peran, terkirim: !!lama?.dikirim_at, lapId: lama?.id, lamaDok: lama?.dok?.batch }) : undefined;
@@ -174,6 +177,7 @@ function buatEksekutor(ctx) {
       const { error } = ctx.dok.cekTerima(terima);
       return error ? { error } : { terima };
     }
+    if (jenis === 'PEMBAYARAN' && bayar && typeof bayar === 'object' && ctx.dok.bayar.boleh(ctx.peran)) return { bayar };
     return undefined;
   };
 
@@ -181,10 +185,10 @@ function buatEksekutor(ctx) {
   const ctxErp = { peran: ctx.peran, isOwner: ctx.isOwner, pengirimJid: pengirim.jid, pengirimNama: pengirim.nama };
 
   return {
-    async siapkan_laporan({ jenis, judul, isi, pertanyaan, lampiran, po, terima, batch }) {
+    async siapkan_laporan({ jenis, judul, isi, pertanyaan, lampiran, po, terima, batch, bayar }) {
       if (!lapLib.jenisSah(jenis)) return { error: `Jenis "${jenis}" tidak dikenal.` };
       if (!String(judul || '').trim() || !String(isi || '').trim()) return { error: 'Judul dan isi wajib diisi.' };
-      const dok = susunDok(jenis, { po, terima, batch }, { judul, isi, pertanyaan });
+      const dok = susunDok(jenis, { po, terima, batch, bayar }, { judul, isi, pertanyaan });
       if (dok?.error) return dok;
       const dipilih = ctx.konten.lampiran.filter((l) => l.path && !l.dipakai && (!Array.isArray(lampiran) || !lampiran.length || lampiran.includes(l.idx)));
       const baru = lapLib.buatLaporan(db, { jenis, judul, isi, teksAsli: sumberKonten(ctx), pertanyaan, pengirim, dok });
@@ -194,7 +198,7 @@ function buatEksekutor(ctx) {
       return tampilkan(lap, periksaAngka(ctx, lap));
     },
 
-    async ubah_laporan({ id, jenis, judul, isi, pertanyaan, tambah_lampiran, buang_lampiran, po, terima, batch }) {
+    async ubah_laporan({ id, jenis, judul, isi, pertanyaan, tambah_lampiran, buang_lampiran, po, terima, batch, bayar }) {
       const a = ambil(id, { ubah: true });
       if (a.error) return a;
       if (jenis && jenis !== a.lap.jenis) {
@@ -202,7 +206,7 @@ function buatEksekutor(ctx) {
         if (a.lap.dikirim_at) return { error: 'Tujuan laporan yang sudah terkirim tidak bisa diganti. Tarik dulu dengan tarik_laporan, lalu buat laporan baru.' };
       }
       const jenisBaru = jenis || a.lap.jenis;
-      let dok = susunDok(jenisBaru, { po, terima, batch }, { judul, isi, pertanyaan }, a.lap);
+      let dok = susunDok(jenisBaru, { po, terima, batch, bayar }, { judul, isi, pertanyaan }, a.lap);
       if (dok?.error) return dok;
       if (jenisBaru !== a.lap.jenis) dok ??= null; // data PO tidak berlaku lagi di jenis lain
       const lama = a.lap.dok;
@@ -234,6 +238,7 @@ function buatEksekutor(ctx) {
         ctx.kabar.push(...d.kabar);
         ctx.fileDiminta.push(...d.files);
         ctx.pesananTerkait.push(...d.pesananIds);
+        ctx.kartuTerkait.push(...(d.kartu || []));
         if (d.tanya) ctx.tanyaDriver = d.tanya;
       }
       return r.ok ? { ok: true, pesan: 'Terkirim. Kabarnya sudah ditampilkan otomatis.' } : { ok: false, pesan: 'Gagal. Alasannya sudah ditampilkan otomatis.' };

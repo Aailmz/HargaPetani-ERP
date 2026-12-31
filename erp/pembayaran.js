@@ -162,6 +162,7 @@ function angka(v, label) {
 function catatPembayaran(db, args = {}, ctx = {}) {
   const peran = ctx.peran || [];
   const resmi = punyaPeran(peran, 'KEUANGAN', 'OPERATOR');
+  const semua = resmi || !!ctx.semuaInvoice; // mode komunikasi: PO sering dikirim operator, jadi sales boleh melaporkan invoice siapa pun
   const nomorPengirim = normalNomor(ctx.pengirimJid);
   if (!resmi && !punyaPeran(peran, 'SALES')) return { ok: false, ditolak: true, pesan: 'Pembayaran dicatat oleh keuangan, operator, atau sales.' };
 
@@ -196,7 +197,7 @@ function catatPembayaran(db, args = {}, ctx = {}) {
       if (!iv) return { ok: false, pesan: `Invoice "${no}" tidak ditemukan.` };
       if (iv.ambigu) return { ok: false, pesan: `PO ${iv.no_po} punya beberapa invoice: ${iv.kandidat.join(', ')}. Sebutkan nomor invoicenya.` };
       if (iv.status !== 'TERBIT') return { ok: false, pesan: `Invoice ${iv.no_inv} sudah dibatalkan.` };
-      if (!resmi && iv.sales_nomor !== nomorPengirim) return { ok: false, ditolak: true, pesan: `Invoice ${iv.no_inv} bukan dari PO milikmu.` };
+      if (!semua && iv.sales_nomor !== nomorPengirim) return { ok: false, ditolak: true, pesan: `Invoice ${iv.no_inv} bukan dari PO milikmu.` };
       if (target.some((t) => t.iv.id === iv.id)) continue;
       const a = angka(raw.jumlah, `Jumlah untuk ${iv.no_inv}`);
       const b = angka(raw.potongan, `Potongan untuk ${iv.no_inv}`);
@@ -205,7 +206,7 @@ function catatPembayaran(db, args = {}, ctx = {}) {
       target.push({ iv, info: infoBayar(db, iv.id), jumlah: a.nilai, potongan: b.nilai });
     }
   } else if (args.toko_id) {
-    target = invoiceTerbuka(db, { toko_id: args.toko_id, sales_nomor: resmi ? null : nomorPengirim }).map((id) => ({ iv: getInvoice(db, id), info: infoBayar(db, id), jumlah: null, potongan: null }));
+    target = invoiceTerbuka(db, { toko_id: args.toko_id, sales_nomor: semua ? null : nomorPengirim }).map((id) => ({ iv: getInvoice(db, id), info: infoBayar(db, id), jumlah: null, potongan: null }));
     if (!target.length) return { ok: false, pesan: 'Toko ini tidak punya invoice yang belum lunas.' };
   } else {
     return { ok: false, pesan: 'Sebutkan nomor invoice yang dibayar, atau nama tokonya.' };

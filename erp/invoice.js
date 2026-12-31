@@ -119,7 +119,7 @@ function ajukanTukarFaktur(db, nomorList, args = {}, ctx = {}) {
       if (!iv) gagal.push({ no, alasan: 'tidak ditemukan' });
       else if (iv.ambigu) gagal.push({ no, alasan: `PO ${iv.no_po} punya beberapa invoice: ${iv.kandidat.join(', ')}` });
       else if (iv.status !== 'TERBIT') gagal.push({ no: iv.no_inv, alasan: 'invoice sudah dibatalkan' });
-      else if (!operator && iv.sales_nomor !== nomorPengirim) gagal.push({ no: iv.no_inv, alasan: 'bukan invoice dari PO milikmu' });
+      else if (!operator && !ctx.semuaInvoice && iv.sales_nomor !== nomorPengirim) gagal.push({ no: iv.no_inv, alasan: 'bukan invoice dari PO milikmu' });
       else if (iv.tukar_faktur !== TF.BELUM) gagal.push({ no: iv.no_inv, alasan: LABEL_TUKAR_FAKTUR[iv.tukar_faktur] });
       // konsinyasi: tukar faktur setelah titipan DO-nya habis; operator boleh memaksa
       else if (iv.titipan_sisa > 0 && !operator) gagal.push({ no: iv.no_inv, alasan: `konsinyasi, titipan ${iv.no_sj} masih ${iv.titipan_sisa} botol. Laporkan dulu penjualan/rusaknya sampai habis` });

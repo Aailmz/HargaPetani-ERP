@@ -39,7 +39,7 @@ async function buatKwitansi(db, nomorList, args = {}, ctx = {}, opts = {}) {
   const list = [...new Set((Array.isArray(nomorList) ? nomorList : [nomorList]).map((x) => String(x || '').trim()).filter(Boolean))];
   if (!list.length) return { ok: false, pesan: 'Sebutkan nomor invoice yang dibuatkan kwitansi.' };
   const peran = ctx.peran || [];
-  const resmi = punyaPeran(peran, 'KEUANGAN', 'OPERATOR');
+  const resmi = punyaPeran(peran, 'KEUANGAN', 'OPERATOR') || !!ctx.semuaInvoice;
   const nomorPengirim = normalNomor(ctx.pengirimJid);
   const ref = ctx.refDate || new Date();
   const tanggal = args.tanggal ? parseTanggalIndo(args.tanggal, ref) : hariIniWIB(ref);

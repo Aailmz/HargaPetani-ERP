@@ -564,6 +564,63 @@ CREATE TABLE IF NOT EXISTS unggah_drive (
   coba_lagi_at TEXT
 );
 
+-- Bahan baku sampai hasil (erp/batch.js). batch NULL = pembelian tanpa bahan yang diolah (botol, label)
+CREATE TABLE IF NOT EXISTS pembelian (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch INTEGER UNIQUE,
+  tanggal TEXT NOT NULL,
+  supplier TEXT,
+  total INTEGER,
+  catatan TEXT,
+  dibeli_nomor TEXT,
+  dibeli_nama TEXT,
+  beli_laporan_id INTEGER REFERENCES laporan(id),
+  diterima_at TEXT,
+  diterima_nama TEXT,
+  kondisi TEXT,
+  terima_laporan_id INTEGER REFERENCES laporan(id),
+  status TEXT NOT NULL DEFAULT 'AKTIF',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS pembelian_item (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pembelian_id INTEGER NOT NULL REFERENCES pembelian(id),
+  nama TEXT NOT NULL,
+  qty REAL NOT NULL,
+  satuan TEXT NOT NULL,
+  harga REAL,
+  total INTEGER,
+  kemasan INTEGER NOT NULL DEFAULT 0,
+  qty_terima REAL,
+  satuan_terima TEXT,
+  rusak REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_pembelian_item ON pembelian_item(pembelian_id);
+-- Satu batch bisa diolah beberapa kali, dan tiap kali punya tanggal expired sendiri
+CREATE TABLE IF NOT EXISTS produksi (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  pembelian_id INTEGER NOT NULL REFERENCES pembelian(id),
+  mulai_at TEXT,
+  mulai_nama TEXT,
+  mulai_laporan_id INTEGER REFERENCES laporan(id),
+  selesai_at TEXT,
+  selesai_nama TEXT,
+  selesai_laporan_id INTEGER REFERENCES laporan(id),
+  bahan_kg REAL,
+  expired TEXT,
+  catatan TEXT,
+  ingat_dekat_at TEXT,
+  ingat_habis_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_produksi_batch ON produksi(pembelian_id);
+CREATE TABLE IF NOT EXISTS produksi_hasil (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  produksi_id INTEGER NOT NULL REFERENCES produksi(id),
+  produk TEXT NOT NULL,
+  qty REAL NOT NULL,
+  satuan TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

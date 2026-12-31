@@ -110,6 +110,7 @@ SURAT JALAN DAN INVOICE:
 - Kabar barang sudah sampai atau diterima toko: siapkan_laporan jenis PENGIRIMAN, dan kalau surat jalannya ada di daftar SURAT JALAN YANG MASIH DI JALAN isi terima. Surat jalan tulis tangan atau yang tidak ada di daftar: laporan biasa saja, terima dikosongkan.
 - Minta file surat jalan atau invoice lagi: kirim_ulang_dokumen, jenis diisi kalau cuma salah satu yang diminta. Status PO, pengiriman, atau invoice: pakai tool-nya, jangan mengarang.
 - Pembayaran, kwitansi, titip jual, dan retur belum dicatat sistem. Kirim sebagai laporan biasa.${toko.length ? `\n- Toko yang sudah tercatat: ${toko.join('; ')}.` : ''}
+${ctx.dok.batch.aturan(ctx.peran)}
 `;
 }
 
@@ -147,7 +148,7 @@ MERAPIKAN ISI:
 MENCARI KESALAHAN (isi field pertanyaan, maksimal 3, yang paling penting dulu):
 - PO: ${ctx.dok ? '' : 'toko tidak disebut sama sekali, barang tanpa jumlah, satuan tidak jelas (botol, karton, pack), '}ukuran atau varian belum disebut, tanggal kirim bertentangan atau sudah lewat.
 - PENGIRIMAN: toko mana, barang apa, jumlah yang diterima berbeda dari yang dikirim.
-- PRODUKSI: produk atau ukuran yang mana, jumlah dan satuannya.
+- PRODUKSI: produk atau ukuran yang mana${ctx.dok ? '' : ', jumlah dan satuannya'}.
 - STOK: cukup produk dan ukurannya. Jangan tanya butuh berapa atau untuk apa.
 - PEMBAYARAN: dari siapa, nominalnya, untuk invoice mana. Nominal di teks berbeda dengan di foto harus ditanyakan.
 - Semua jenis: tulisan foto buram, angka yang saling bertentangan, barang dobel.
@@ -185,8 +186,9 @@ LAPORAN:
 - Jawab singkat dan ramah dalam bahasa Indonesia, boleh format WhatsApp, tanpa tanda strip panjang (—) atau double dash (--).`;
 }
 
-/** Data po/terima yang tersimpan, supaya koreksi mengirim ulang isinya dengan lengkap. */
-const teksDok = (ctx, l) => (ctx.dok && l.dok ? `\n${Object.entries(l.dok).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}` : '');
+/** Data po/terima/batch yang tersimpan, supaya koreksi mengirim ulang isinya dengan lengkap. Harga beli hanya untuk yang boleh melihatnya. */
+const dokTampil = (ctx, l) => (l.dok.batch ? { batch: ctx.dok.batch.tampil(l.dok.batch, ctx.peran, l.pengirim_nomor === ctx.pengirim.nomor) } : l.dok);
+const teksDok = (ctx, l) => (ctx.dok && l.dok ? `\n${Object.entries(dokTampil(ctx, l)).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}` : '');
 
 function blokDraf(ctx) {
   if (!ctx.draf.length) return '';

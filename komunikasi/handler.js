@@ -123,7 +123,7 @@ function buatHandler(dep) {
     let susulan = {};
     if (batal) balasan = kabarBatal(lapLib.batalkanDraf(db, lap.id));
     else {
-      const r = await wa.kirimLaporan(lap.id);
+      const r = await wa.kirimLaporan(lap.id, { tambahan: dokNyala()?.untukGrup });
       balasan = r.ok ? kabarTerkirim(r) : r.pesan;
       // gagal kirim: pratinjau ditampilkan lagi supaya "ok" berikutnya tetap jelas maksudnya
       if (!r.ok) {

@@ -1,5 +1,6 @@
 // Mode komunikasi: orang chat bot secara pribadi, bot merapikan isinya lalu meneruskan ke grup yang sesuai.
-// Laporan PO dan barang diterima sekaligus menghasilkan surat jalan dan invoice (dokumen.js); DOKUMEN_ERP=off mematikannya.
+// Laporan PO dan barang diterima sekaligus menghasilkan surat jalan dan invoice (dokumen.js), laporan bahan dan produksi dicatat
+// per batch (batch.js); DOKUMEN_ERP=off mematikan keduanya.
 // MODE_BOT=erp menyalakan lagi alur ERP lama.
 
 const JENIS = {
@@ -30,6 +31,7 @@ const BOLEH_LIHAT = {
   DRIVER: ['PO', 'PENGIRIMAN'],
   KEUANGAN: ['PO', 'PENGIRIMAN', 'PEMBAYARAN'],
   GROWTH: ['STOK', 'GROWTH'],
+  PURCHASING: ['STOK', 'PRODUKSI'],
 };
 
 function modeKomunikasi() {

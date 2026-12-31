@@ -8,6 +8,7 @@ const T = require('./tugas');
 const { Lembar, buatApi, KOLOM, RINGKASAN, serial, rumus } = require('./lembar');
 const { tautanPerSumber } = require('./unggah-drive');
 const { uraiLaporan, kunciNama, TOKO_KOSONG } = require('./urai');
+const { uraiBatch } = require('./batch');
 const { potong, rupiah } = require('../utils');
 
 const JEDA_CEK_MS = 60 * 1000;
@@ -368,6 +369,8 @@ function buatPencatat({ db, api = null, urai = uraiLaporan, refDate = () => new 
 
   /** Hasil urai laporan ini, dari simpanan kalau isinya belum berubah. */
   async function ambilUrai(lap, sumber, lembar, info) {
+    const batch = uraiBatch(db, lap); // pembelian dan produksi sudah tercatat rapi, tidak perlu dibaca AI
+    if (batch) return batch;
     const lama = keadaan(sumber);
     if (lama.urai_penanda === penanda(lap)) {
       if (lama.urai_json) return JSON.parse(lama.urai_json);

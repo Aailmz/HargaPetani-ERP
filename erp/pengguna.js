@@ -3,7 +3,7 @@
 
 const { nomorDariJid } = require('../utils');
 
-const PERAN = ['OPERATOR', 'SALES', 'PRODUKSI', 'DRIVER', 'KEUANGAN', 'GROWTH'];
+const PERAN = ['OPERATOR', 'SALES', 'PRODUKSI', 'DRIVER', 'KEUANGAN', 'GROWTH', 'PURCHASING'];
 
 const LABEL_PERAN = {
   OPERATOR: 'operator',
@@ -12,6 +12,7 @@ const LABEL_PERAN = {
   DRIVER: 'driver/fulfillment',
   KEUANGAN: 'keuangan',
   GROWTH: 'growth',
+  PURCHASING: 'purchasing',
 };
 
 /** "0812-1234 5678", "+62 812...", "62812...@s.whatsapp.net" -> "628121234 5678" tanpa spasi. */
@@ -43,6 +44,10 @@ function normalPeran(p) {
     FINANCE: 'KEUANGAN',
     ACCOUNTING: 'KEUANGAN',
     FINANCE_ACCOUNTING: 'KEUANGAN',
+    PEMBELIAN: 'PURCHASING',
+    PEMBELI: 'PURCHASING',
+    BELANJA: 'PURCHASING',
+    PURCHASER: 'PURCHASING',
   };
   return alias[s.replace(/[\s/-]+/g, '_')] || null;
 }

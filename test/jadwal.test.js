@@ -86,7 +86,7 @@ describe('Libur dan stop', () => {
     A.stop(db, { kunci: SEMUA, dari: SENIN, sampai: RABU });
     A.stop(db, { kunci: SEMUA, dari: JUMAT, sampai: JUMAT });
     const r = A.nyalakan(db, { kunci: SEMUA }, wib(SENIN, '10:00'));
-    assert.deepEqual(r.lewat.sort(), ['TUGAS_PAGI:CANVASSING', 'TUGAS_PAGI:GROWTH', 'TUGAS_PRIBADI']);
+    assert.deepEqual(r.lewat.sort(), ['EXPIRED', 'TUGAS_PAGI:CANVASSING', 'TUGAS_PAGI:GROWTH', 'TUGAS_PRIBADI']);
     assert.equal(await terkirim(G.GROWTH, SENIN, '10:01'), 0);
     assert.equal(await terkirim(G.GROWTH, SENIN, '17:00'), 1);
     assert.ok(jam(SELASA).every(Boolean) && jam(RABU).every(Boolean));

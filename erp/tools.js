@@ -27,7 +27,7 @@ const { STATUS, LABEL_STATUS, PETUNJUK_APPROVAL, formatKartuPesanan, catatPesanP
 /**
  * Peran yang boleh memakai tiap tool ERP. null = semua orang (baca saja), SEMUA_PERAN = siapa pun yang terdaftar.
  */
-const SEMUA_PERAN = PERAN.filter((p) => p !== 'GROWTH'); // growth hanya memakai laporan dan tugas
+const SEMUA_PERAN = PERAN.filter((p) => !['GROWTH', 'PURCHASING'].includes(p)); // dua peran ini tidak perlu melihat PO dan harga jual
 const AKSES_TOOL = {
   buat_draft_po: ['SALES', 'OPERATOR'],
   ubah_draft: ['SALES', 'OPERATOR'],

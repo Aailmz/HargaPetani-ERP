@@ -93,7 +93,8 @@ function buatPengirim({ db, getSock, riwayat }) {
     return { gagal };
   }
 
-  async function kirimLaporan(id) {
+  /** tambahan(lap): teks hitungan sistem untuk pesan grup. Dipanggil setelah laporannya terkunci untuk dikirim. */
+  async function kirimLaporan(id, { tambahan } = {}) {
     let lap = lapLib.getLaporan(db, id);
     if (!JENIS[lap.jenis]) return { ok: false, pesan: 'Jenis laporannya belum jelas, jadi belum tahu harus dikirim ke mana. Tanyakan dulu.' };
     const kendala = !JENIS[lap.jenis].env;
@@ -105,8 +106,14 @@ function buatPengirim({ db, getSock, riwayat }) {
 
     const koreksi = !!lap.dikirim_at;
     const versi = koreksi ? lap.versi + 1 : lap.versi;
-    const files = lap.files.filter((f) => f.versi_kirim == null);
-    const teks = lapLib.teksGrup(db, lap, { koreksi });
+    const files = lapLib.fileTertutup(lap) ? [] : lap.files.filter((f) => f.versi_kirim == null);
+    let teks;
+    try {
+      teks = lapLib.teksGrup(db, lap, { koreksi, tambahan: tambahan?.(lap) });
+    } catch (err) {
+      lapLib.gagalKirim(db, id);
+      throw err;
+    }
     const lama = lapLib.pesanLaporan(db, id);
     const gagal = [];
     let sampai = 0;

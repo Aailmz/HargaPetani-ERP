@@ -282,7 +282,7 @@ async function uraiLaporan(lap, { tanggalLaporan, pengirim, referensi }) {
   const daftarProduk = referensi.produk.filter((p) => !p.produk.includes('('));
   const formulir = { type: 'function', function: { name: 'isi_tabel', description: 'Isi tabel dari laporan ini.', parameters: { type: 'object', properties: Object.fromEntries(tabel.map((t) => [t, TABEL[t]])) } } };
   const perKategori = KATEGORI.map((k) => [k, daftarProduk.filter((p) => p.kategori === k).map((p) => p.produk)]).filter(([, p]) => p.length);
-  const teksAsli = tanpaFotoRak(lap.teks_asli);
+  const teksAsli = lap.dok?.batch ? '' : tanpaFotoRak(lap.teks_asli); // pesan aslinya bisa memuat harga beli
   const isiLaporan = `${lap.judul}\n${lap.isi}`;
   const sumber = `${isiLaporan}\n${teksAsli}`;
   const pesan = [

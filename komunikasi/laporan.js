@@ -30,10 +30,13 @@ function getLaporan(db, id) {
   return {
     ...row,
     pertanyaan: row.pertanyaan_json ? JSON.parse(row.pertanyaan_json) : [],
-    dok: row.dok_json ? JSON.parse(row.dok_json) : null, // { po } atau { terima }, lihat dokumen.js
+    dok: row.dok_json ? JSON.parse(row.dok_json) : null, // { po }, { terima }, atau { batch }, lihat dokumen.js dan batch.js
     files: db.prepare('SELECT * FROM laporan_file WHERE laporan_id = ? ORDER BY id').all(id),
   };
 }
+
+/** Foto nota pembelian: tidak ikut ke grup, dikirim batch.js ke operator dan keuangan saja. */
+const fileTertutup = (lap) => lap.dok?.batch?.aksi === 'BELI';
 
 const simpanDok = (dok) => (dok ? JSON.stringify(dok) : null);
 
@@ -194,7 +197,7 @@ function kartuPratinjau(lap, { peringatan = [], rincian } = {}) {
   const koreksi = lap.status === STATUS.KOREKSI;
   const fileBaru = lap.files.filter((f) => f.versi_kirim == null);
   const bagian = [
-    `📝 *${koreksi ? 'Koreksi, cek dulu ya' : 'Cek dulu ya'}* · ${formatId(lap.id)}\nJenis: ${namaJenis(lap.jenis)}\nKe: ${labelTujuan(lap.jenis)}${fileBaru.length ? `\nLampiran: ${ringkasFile(fileBaru)}` : ''}`,
+    `📝 *${koreksi ? 'Koreksi, cek dulu ya' : 'Cek dulu ya'}* · ${formatId(lap.id)}\nJenis: ${namaJenis(lap.jenis)}\nKe: ${labelTujuan(lap.jenis)}${fileBaru.length ? `\nLampiran: ${ringkasFile(fileBaru)}${fileTertutup(lap) ? ' (cuma ke operator dan keuangan)' : ''}` : ''}`,
     `*${lap.judul}*\n${lap.isi}`,
   ];
   if (rincian) bagian.push(rincian);
@@ -208,12 +211,14 @@ function kartuPratinjau(lap, { peringatan = [], rincian } = {}) {
   return bagian.join('\n\n');
 }
 
-function teksGrup(db, lap, { koreksi = false } = {}) {
+/** tambahan: yang dihitung sistem, misalnya nomor batch dan expired (batch.js). */
+function teksGrup(db, lap, { koreksi = false, tambahan = '' } = {}) {
   const j = JENIS[lap.jenis];
   const bagian = [
     `${j.emoji} *${koreksi ? 'KOREKSI ' : ''}${j.label.toUpperCase()}* · ${formatId(lap.id)}\nDari: ${namaDenganPeran(db, lap)} · ${formatWaktu()}`,
     `*${lap.judul}*\n${lap.isi}`,
   ];
+  if (tambahan) bagian.push(tambahan);
   if (lap.pertanyaan.length) bagian.push(`⚠️ *Belum dipastikan:*\n${lap.pertanyaan.map((x) => `• ${x}`).join('\n')}`);
   bagian.push(`_Balas pesan ini untuk menjawab ${namaPengirim(db, lap)}._`);
   return bagian.join('\n\n');
@@ -234,6 +239,7 @@ module.exports = {
   buatLaporan,
   ubahLaporan,
   batalkanDraf,
+  fileTertutup,
   simpanFile,
   lepasFile,
   kunciKirim,

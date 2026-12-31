@@ -1,4 +1,4 @@
-// Surat jalan dan invoice di mode komunikasi. Orang tetap mengirim laporan seperti biasa, dan laporannya yang memicu dokumen:
+// Surat jalan dan invoice di mode komunikasi, dan pintu masuk ke pencatatan bahan dan produksi (batch.js). Orang tetap mengirim laporan seperti biasa, dan laporannya yang memicu dokumen:
 // - laporan PO terkirim -> PO tercatat, operator cukup membalas "ok" (PO dari operator langsung jadi)
 // - operator memilih driver -> surat jalan dibuat, hanya driver itu dan sales yang dikabari
 // - laporan barang diterima terkirim -> invoice terbit dari jumlah yang diterima
@@ -17,6 +17,7 @@ const { buatTokoBaru, lengkapiToko, getTokoById, logPerubahan } = require('../er
 const { getGudangDefault } = require('../erp/stok');
 const { rapikanSatuan, qtySah, bulatQty, tampilQty, hitungTotal } = require('../erp/satuan');
 const { rapikanToko } = require('./urai');
+const { buatBatch } = require('./batch');
 const { rupiah: angkaRupiah, tglDMY, hariIniWIB, parseTanggalIndo } = require('../utils');
 
 const rupiah = (n) => `Rp${angkaRupiah(n)}`;
@@ -280,6 +281,7 @@ function buatDokumen({ db, wa, riwayat }) {
     },
     kirimFileKeNomor: (nomor, f) => (f ? kirimKeNomor(nomor, wa.muatanFile(filePdf(f)), `[File ${path.basename(f)} terkirim]`) : null),
   };
+  const batch = buatBatch({ db, wa, kirimKeNomor });
   // Sheet data bot diisi dari laporannya (catat-sheets.js), jadi pencatatan sheet ERP lama dan hitungan stok tidak dipakai
   const diam = () => {};
   const eks = buatEksekutorErp({ db, notif, tanpaStok: true, onErpWrite: diam, onPesananBerubah: diam, onTagihanBerubah: diam, onKonsinyasiBerubah: diam });
@@ -444,15 +446,17 @@ function buatDokumen({ db, wa, riwayat }) {
     try {
       if (lap.jenis === 'PO' && lap.dok?.po) await catatPo(lap, pelaku, hasil);
       else if (lap.jenis === 'PENGIRIMAN' && lap.dok?.terima) await catatTerima(lap, pelaku, hasil);
+      else if (lap.dok?.batch) await batch.setelahKirim(lap, pelaku, hasil);
     } catch (err) {
       console.error(`❌ Catat dokumen dari ${lapLib.formatId(lap.id)} gagal:`, err);
-      hasil.kabar.push(`⚠️ Laporannya sudah sampai, tapi ${lap.jenis === 'PO' ? 'PO-nya gagal dicatat untuk surat jalan' : 'invoicenya gagal dibuat'} karena kendala teknis. Kabari operator ya.`);
+      hasil.kabar.push(`⚠️ Laporannya sudah sampai, tapi ${lap.jenis === 'PO' ? 'PO-nya gagal dicatat untuk surat jalan' : lap.dok?.batch ? 'datanya gagal dicatat' : 'invoicenya gagal dibuat'} karena kendala teknis. Kabari operator ya.`);
     }
     return hasil;
   }
 
   /** Laporan ditarik dari grup: PO-nya ikut batal selama belum ada surat jalan. Mengembalikan kabar atau null. */
   async function setelahTarik(lap, pelaku) {
+    if (lap.dok?.batch) return batch.setelahTarik(lap);
     if (lap.jenis === 'PENGIRIMAN' && lap.dok?.terima) {
       const { pg } = cekTerima(db, lap.dok.terima);
       return pg?.invoice ? `⚠️ Invoice ${pg.invoice.no_inv} tetap ada. Kalau memang salah, operator bisa membatalkan surat jalan ${pg.no_sj}.` : null;
@@ -543,16 +547,16 @@ function buatDokumen({ db, wa, riwayat }) {
     return (await jalankanAksi('setujui_pesanan', { no_po: p.no_po }, pelaku)).r.ok;
   }
 
-  const tools = (peran) => TOOLS_ERP.filter((t) => NAMA_TOOL.includes(t.function.name) && bolehPakai(t.function.name, peran)).map((t) => {
+  const tools = (peran) => [...batch.tools(peran), ...TOOLS_ERP.filter((t) => NAMA_TOOL.includes(t.function.name) && bolehPakai(t.function.name, peran)).map((t) => {
     if (t.function.name !== 'buat_do') return t;
     const salin = structuredClone(t);
     salin.function.parameters.properties.driver.description = 'Nama driver. Kosongkan kalau tidak disebut: sistem yang menampilkan pilihannya, dan surat jalan baru dibuat setelah dipilih.';
     return salin;
-  });
+  })];
 
   /** Eksekutor tool untuk satu giliran agent; kabar dan filenya ditampilkan otomatis. */
   function eksekutor(ctx) {
-    return Object.fromEntries(NAMA_TOOL.map((nama) => [nama, async (args) => {
+    return { info_batch: (args) => batch.info(args, ctx.peran), ...Object.fromEntries(NAMA_TOOL.map((nama) => [nama, async (args) => {
       const salinan = ctx.konten.lampiran.map((l) => ({ ...l }));
       const h = await jalankanAksi(nama, args, { ...ctx.pengirim, peran: ctx.peran }, salinan);
       salinan.forEach((l, i) => { if (l.dipakai) ctx.konten.lampiran[i].ikut = true; }); // sudah disalin sebagai bukti, tidak perlu ditawarkan jadi laporan
@@ -566,7 +570,7 @@ function buatDokumen({ db, wa, riwayat }) {
       if (h.kabar.length) return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis, jangan ditulis ulang.' };
       if (nama === 'kirim_ulang_dokumen' && h.r.ok) return { ok: true, pesan: h.files.length ? 'File dikirim otomatis setelah balasanmu.' : 'Tidak ada file yang bisa dikirim ke orang ini.' };
       return h.r;
-    }]));
+    }])) };
   }
 
   // ========== KONTEKS UNTUK MODEL ==========
@@ -591,12 +595,13 @@ function buatDokumen({ db, wa, riwayat }) {
       const jalan = kirimLib.daftarPengiriman(db, { status_kirim: 'DIKIRIM', limit: 20 });
       if (jalan.length) bagian.push(`SURAT JALAN YANG MASIH DI JALAN:\n${jalan.map((pg) => `${pg.no_sj} · ${pg.toko_nama} · ${tglDMY(pg.tanggal)} · ${pg.items.map((it) => `${it.produk} ${tampilQty(it.qty)} ${it.satuan}`).join(', ')}`).join('\n')}`);
     }
+    bagian.push(...[batch.konteks(ctx.peran)].filter(Boolean));
     return bagian.length ? `\n\n${bagian.join('\n\n')}` : '';
   }
 
   const daftarToko = () => db.prepare('SELECT nama FROM toko WHERE aktif = 1 ORDER BY id DESC LIMIT 80').all().map((t) => t.nama);
 
-  return { setelahKirim, setelahTarik, cepat, bisaDriver: (pesanId, teks) => pilihan.has(pesanId) && !!pilihDriver(teks, pilihan.get(pesanId).drivers), setujuiDariGrup, tools, eksekutor, blokKonteks, daftarToko, ingat, bagianPratinjau: (lap, peran) => bagianPratinjau(db, lap, peran), cekTerima: (t) => cekTerima(db, t) };
+  return { setelahKirim, setelahTarik, cepat, bisaDriver: (pesanId, teks) => pilihan.has(pesanId) && !!pilihDriver(teks, pilihan.get(pesanId).drivers), setujuiDariGrup, tools, eksekutor, blokKonteks, daftarToko, ingat, batch, untukGrup: batch.untukGrup, bagianPratinjau: (lap, peran) => (lap.dok?.batch ? batch.bagianPratinjau(lap) : bagianPratinjau(db, lap, peran)), cekTerima: (t) => cekTerima(db, t) };
 }
 
 module.exports = { pilihDriver, buatDokumen, DATA_PO, DATA_TERIMA, SURAT_JALAN, cekPo, kunciProduk };

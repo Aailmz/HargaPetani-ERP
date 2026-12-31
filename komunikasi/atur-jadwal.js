@@ -12,6 +12,7 @@ const PESAN = {
   TUGAS_PRIBADI: { nama: 'daftar tugas pagi ke chat pribadi', env: 'JAM_TUGAS_PAGI', bawaan: '08:00' },
   TUGAS_SORE: { nama: 'rekap sore di grup', env: 'JAM_TUGAS_SORE', bawaan: '17:00', perTim: true },
   RINGKASAN: { nama: 'ringkasan laporan ke operator', env: 'RINGKASAN_OPERATOR', bawaan: '17:00' },
+  EXPIRED: { nama: 'pengingat expired ke produksi dan operator', env: 'JAM_EXPIRED', bawaan: '08:00' },
 };
 // Grup tiap tim diatur sendiri-sendiri: "TUGAS_PAGI:GROWTH"
 const DAFTAR = Object.entries(PESAN).flatMap(([pesan, p]) => (p.perTim ? Object.keys(TIM).map((tim) => ({ kunci: `${pesan}:${tim}`, pesan, tim })) : [{ kunci: pesan, pesan, tim: null }]));
@@ -214,4 +215,4 @@ function kartuJadwal(db, refDate) {
   return bagian.join('\n\n');
 }
 
-module.exports = { PESAN, DAFTAR, MAKS_HARI, bacaJam, hariKerja, tanggalKerja, jamPada, sudahJalan, stop, ubahJam, nyalakan, namaPesan, rentang, kartuJadwal };
+module.exports = { PESAN, DAFTAR, MAKS_HARI, bacaJam, hariKerja, hariKerjaBerikut, tanggalKerja, jamPada, sudahJalan, stop, ubahJam, nyalakan, namaPesan, rentang, kartuJadwal };

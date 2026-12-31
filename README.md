@@ -22,7 +22,7 @@ Orang chat bot secara pribadi, bot merapikan isinya, menanyakan yang janggal, la
 - **Riwayat:** "PO hari ini apa aja?", "detail LAP-0012". Tiap orang melihat laporannya sendiri dan jenis yang sesuai perannya (pembayaran hanya keuangan dan operator). Di grup, tag bot untuk melihat laporan grup itu.
 - **Angka:** angka di hasil rapi dibandingkan dengan pesan asli; yang berbeda diperingatkan di pratinjau.
 - **Ringkasan operator:** Senin sampai Jumat 17:00 WIB ke chat pribadi, termasuk tanya stok dan kendala yang belum dibalas (`RINGKASAN_OPERATOR`).
-- **Pendaftaran:** hanya nomor terdaftar yang dilayani. Owner atau operator cukup chat "daftarkan 0812xxxx Rani sebagai growth". Peran: operator, sales, produksi, driver, keuangan, growth. Orangnya tidak dikabari otomatis, minta dia chat bot duluan.
+- **Pendaftaran:** hanya nomor terdaftar yang dilayani. Owner atau operator cukup chat "daftarkan 0812xxxx Rani sebagai growth". Peran: operator, sales, produksi, driver, keuangan, growth, purchasing. Orangnya tidak dikabari otomatis, minta dia chat bot duluan.
 - **Uji coba:** isi `GRUP_UJI` dengan ID satu grup percobaan, semua laporan masuk ke sana. Kosongkan untuk pindah ke grup asli.
 
 File laporan ada di `data/laporan/`, isinya di tabel `laporan`, `laporan_file`, dan `laporan_pesan`. Batas ukuran file mengikuti `MAX_FILE_MB` (bawaan 10).
@@ -43,6 +43,28 @@ Cara kirim laporannya tetap sama. `DOKUMEN_ERP=off` di `.env` mematikan bagian i
 - **Kiriman tanpa surat jalan dari bot** (nota tulis tangan) tetap laporan biasa, tidak menerbitkan invoice.
 - Lainnya: "kirim sisanya", "tutup sisanya", "minta invoice Toko Maju", "PO yang belum dikirim apa aja?", "alamat Toko Maju ...", tukar faktur.
 - Stok tidak dicek karena datanya belum ada. Pembayaran, kwitansi, konsinyasi, dan retur masih laporan biasa.
+
+### Bahan baku dan produksi
+
+Semuanya laporan jenis Produksi seperti biasa, masuk grup Produksi. Yang mencatat: purchasing (pembelian), produksi, dan operator. `DOKUMEN_ERP=off` juga mematikan bagian ini.
+
+| Chat | Yang terjadi |
+|---|---|
+| "beli jeruk medan 120 kg @8.000 di pasar induk" + foto nota | Nomor batch (`B-012`) dibuat otomatis, produksi dikabari. Botol, label, dan kemasan tercatat tanpa nomor batch. |
+| "jeruk sudah datang 118 kg, 3 kg busuk" | Batch diterima. Kalau ada yang kurang atau rusak, pembeli dan operator dikabari. |
+| "mulai batch 12" | Jam mulai tercatat. |
+| "selesai batch 12, jadi 40 liter" | Lama produksi, hasil per kg (dibandingkan produksi sebelumnya), dan tanggal expired dihitung dan ikut ke grup. |
+
+- **Harga beli dan foto nota tidak masuk grup.** Keduanya cuma dikirim ke operator dan keuangan. Purchasing bisa melihat harganya, produksi tidak. Harga yang tertulis di isi laporan ditolak sebelum dikirim.
+- **Expired** satu bulan dari tanggal selesai diolah, untuk hasil berupa liter, botol, atau karton. Satu batch yang diolah dua hari punya dua tanggal expired. Pengingatnya ke produksi dan operator, seminggu sebelumnya dan saat harinya (yang jatuh di akhir pekan diingatkan hari Jumat).
+- **Barang datang sebelum pembeliannya dilaporkan:** batch dibuat dari laporan penerimaan, lalu yang membeli menyusulkan "untuk B-012".
+- **Bahan yang diolah** dianggap semuanya, kecuali disebut ("yang diolah 80 kg").
+- **Salah isi:** koreksi atau tarik laporannya, catatannya ikut berubah. Yang sudah dipakai langkah berikutnya tidak bisa ditarik.
+- **Tanya:** "batch 12 gimana?", "produksi minggu ini berapa liter?", "apa yang mau expired?".
+
+Datanya di tabel `pembelian`, `pembelian_item`, `produksi`, dan `produksi_hasil`.
+
+### PDF
 
 PDF dibuat dengan Puppeteer, jadi Chrome-nya harus ada di server (`npx puppeteer browsers install chrome`). File-nya di `DIR_DOKUMEN`.
 
@@ -82,7 +104,7 @@ Datanya di tabel `siaran` dan `siaran_pesan`.
 
 ### Jadwal pesan otomatis (khusus owner)
 
-Lewat chat pribadi, langsung berlaku tanpa restart. Setelah tiap perubahan bot menampilkan jadwal lengkapnya. Yang diatur: daftar tugas pagi di grup, daftar tugas pagi ke chat pribadi, rekap sore di grup, dan ringkasan ke operator.
+Lewat chat pribadi, langsung berlaku tanpa restart. Setelah tiap perubahan bot menampilkan jadwal lengkapnya. Yang diatur: daftar tugas pagi di grup, daftar tugas pagi ke chat pribadi, rekap sore di grup, ringkasan ke operator, dan pengingat expired.
 
 - **Libur:** "besok libur", "libur 25 Des sampai 1 Jan". Semua pesan di atas berhenti di tanggal itu lalu jalan lagi sendiri. "Besok tetap masuk" membatalkannya.
 - **Stop:** "stop pesan di grup sampai aku bilang lagi", "grup Growth jangan dikirimi rekap sore". "Nyalakan lagi" mengembalikan jam yang terakhir dipakai.
@@ -98,7 +120,8 @@ Datanya di tabel `jadwal_tetap` dan `jadwal_khusus`, mengalahkan nilai di `.env`
 Isi `SHEET_DATA_ID` dengan ID (atau link) sheet data bot, dan share sheet-nya sebagai Editor ke `client_email` di file `GOOGLE_SERVICE_ACCOUNT_PATH`. **Isi di satu bot saja** (yang di VPS). Kosong = mati.
 
 - **Yang dicatat:** laporan yang sudah terkirim lewat chat pribadi bot, dan semua tugas kecuali pengingat untuk diri sendiri. Dicek tiap menit. Pesan yang diketik langsung di grup tidak ikut.
-- **Laporan:** AI menyalin isinya ke tab PO, Pengiriman, Pembayaran, Produksi & Stok, Rusak & RB, atau Catatan Lain. Angka, nomor, dan tanggal yang tidak ada di laporannya dikosongkan dan ditulis di Perlu Dicek. Semua laporan punya satu baris di Log Sumber.
+- **Pembelian dan produksi per batch** ditulis langsung dari catatannya, tanpa harga beli dan tanpa tautan foto nota.
+- **Laporan lain:** AI menyalin isinya ke tab PO, Pengiriman, Pembayaran, Produksi & Stok, Rusak & RB, atau Catatan Lain. Angka, nomor, dan tanggal yang tidak ada di laporannya dikosongkan dan ditulis di Perlu Dicek. Semua laporan punya satu baris di Log Sumber.
 - **Koreksi dan tarik:** baris lamanya diganti atau dihapus. Isian orang di baris itu ikut tertimpa kalau laporannya dikoreksi lewat bot.
 - **PO dan kiriman** ditautkan otomatis kalau pasangannya pasti satu. Kalau ragu, masuk Perlu Dicek.
 - **Dobel:** nomor PO atau surat jalan yang sama untuk toko yang sama tidak ditulis dua kali.

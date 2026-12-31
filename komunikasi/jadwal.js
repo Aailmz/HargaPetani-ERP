@@ -1,12 +1,13 @@
 // Semua yang berjalan berdasarkan jam di mode komunikasi, dicek tiap menit: pengingat tugas (kapan saja), daftar tugas pagi
-// (grup dan chat pribadi), rekap sore, dan ringkasan operator. Jam dan liburnya di atur-jadwal.js.
+// (grup dan chat pribadi), rekap sore, ringkasan operator, dan pengingat expired. Jam dan liburnya di atur-jadwal.js.
 
 const T = require('./tugas');
 const A = require('./atur-jadwal');
 const { susunPagiPribadi } = require('./rekap-tugas');
 const { kirimRekap, sejakTerakhir } = require('./kirim-rekap');
 const { kirimRingkasan } = require('./ringkasan');
-const { TIM, grupUntuk } = require('./konfig');
+const { kirimExpired } = require('./batch');
+const { TIM, grupUntuk, dokumenAktif } = require('./konfig');
 const { waktuWib } = require('../erp/pengingat');
 
 const MAKS_GAGAL = 5;
@@ -83,6 +84,7 @@ function buatJadwal({ db, wa }) {
         if (!grupUntuk(tim)) continue;
         for (const pesan of ['TUGAS_PAGI', 'TUGAS_SORE']) await kalauWaktunya(`${pesan}:${tim}`, () => kirimRekap(db, wa, { tim, pesan, tanggal, refDate }));
       }
+      if (dokumenAktif()) await kalauWaktunya('EXPIRED', () => kirimExpired(db, wa, tanggal, A.hariKerjaBerikut(tanggal)));
       await kalauWaktunya('RINGKASAN', () => kirimRingkasan(db, wa, sejakTerakhir(db, 'RINGKASAN', tanggal, refDate), refDate));
     } catch (err) {
       console.error('❌ Jadwal gagal:', err.message);

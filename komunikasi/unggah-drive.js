@@ -126,7 +126,10 @@ function buatPengunggah({ db, kirim = kirimKeDrive }) {
 /** Map sumber -> [{ teks: 'Foto 1', url }], dinomori kalau jenisnya lebih dari satu. */
 function tautanPerSumber(db) {
   const hasil = new Map();
+  // nota pembelian tetap tersimpan di Drive, tapi tautannya tidak ditulis di sheet karena memuat harga beli
+  const nota = new Set(db.prepare("SELECT printf('LAP-%04d', id) AS sumber FROM laporan WHERE json_extract(dok_json, '$.batch.aksi') = 'BELI'").all().map((r) => r.sumber));
   for (const f of db.prepare('SELECT sumber, tipe, url FROM unggah_drive WHERE url IS NOT NULL ORDER BY sumber, urut').all()) {
+    if (nota.has(f.sumber)) continue;
     if (!hasil.has(f.sumber)) hasil.set(f.sumber, []);
     hasil.get(f.sumber).push({ label: LABEL[f.tipe] || 'File', url: f.url });
   }

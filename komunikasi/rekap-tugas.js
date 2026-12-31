@@ -49,8 +49,10 @@ function susunSoreHr(db, tim, sejak, anggota, refDate, sampai) {
   for (const t of selesai) milik(t.untuk_nomor, T.namaDari(db, t.untuk_nomor, t.untuk_nama)).selesai.push(t);
   for (const l of laporan) milik(l.pengirim_nomor, lapLib.namaPengirim(db, l)).laporan += 1;
 
+  const teratas = (o) => String(o.nama).split(' ')[0].toLowerCase() === TIM[tim].teratas?.toLowerCase();
+  const urut = [...orang].sort(([, a], [, b]) => teratas(b) - teratas(a)); // sisanya tetap di urutannya
   const mentions = [];
-  const bagian = [...orang].map(([nomor, o]) => {
+  const bagian = urut.map(([nomor, o]) => {
     const jid = o.belum.length ? anggota.get(nomor) : null;
     if (jid) mentions.push(jid);
     return [

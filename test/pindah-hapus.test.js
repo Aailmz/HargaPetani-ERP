@@ -49,7 +49,7 @@ describe('Pindah tim', () => {
     assert.match(teksKe(G.CANVASSING), /Kunjungi toko/);
     assert.doesNotMatch(teksKe(G.CANVASSING), /Riset konten|Edit video/);
     assert.equal(rekap(G.GROWTH).length, 1);
-    assert.match(teksKe(G.GROWTH), /Selesai 2 · 🔴 Belum 1[\s\S]*Cetak brosur[\s\S]*Riset konten[\s\S]*Edit video/);
+    assert.match(teksKe(G.GROWTH), /Selesai 2 · 🔴 Belum 1[\s\S]*\*Mirza\*[\s\S]*Riset konten[\s\S]*Edit video[\s\S]*\*Rani\*[\s\S]*Cetak brosur/); // Mirza = TIM.GROWTH.teratas
     assert.deepEqual([dihapus(G.CANVASSING), dihapus(G.GROWTH)], [[salah.id], [lama.id]]);
     // yang baru terkirim dulu, baru yang lama dihapus
     assert.ok(ke(G.GROWTH)[0].isi.text && ke(G.GROWTH)[1].isi.delete);

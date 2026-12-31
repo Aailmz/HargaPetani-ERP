@@ -15,9 +15,10 @@ const JENIS = {
 };
 // Tim yang memakai tugas. Anggotanya = orang dengan peran ini; daftar pagi dan rekap sore masuk ke grup laporan jenisnya.
 // hr: rekap sorenya memisahkan yang belum dan yang selesai per orang, lalu menagih yang belum (lihat rekap-tugas.js).
+// teratas: nama depan yang selalu paling atas di rekap sore itu.
 const TIM = {
   CANVASSING: { peran: 'SALES', nama: 'Canvassing' },
-  GROWTH: { peran: 'GROWTH', nama: 'Growth', hr: true },
+  GROWTH: { peran: 'GROWTH', nama: 'Growth', hr: true, teratas: 'Mirza' },
 };
 const BELUM_JELAS = 'BELUM_JELAS';
 // Grup tujuan siaran: kode -> nama (STOK dan PRODUKSI memakai grup yang sama)

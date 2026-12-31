@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const T = require('../komunikasi/tugas');
+const { TIM } = require('../komunikasi/konfig');
+const { susunSore } = require('../komunikasi/rekap-tugas');
 const { hariIniWIB, geserHari } = require('../utils');
 
 const RANI = '6285555555555';
@@ -528,6 +530,21 @@ describe('Daftar pagi dan rekap sore', () => {
       `Ada yang sebenarnya sudah selesai? Balas pesan ini, misalnya "${ib} dan ${ic} selesai".`,
     ].join('\n\n'));
     assert.deepEqual(ke(G.GROWTH)[0].isi.mentions, ['999@lid']);
+  });
+
+  it('sore Growth: nama yang diatur selalu paling atas, walaupun tugasnya sudah selesai semua; sisanya tetap urut', async (t) => {
+    const asal = TIM.GROWTH.teratas;
+    t.after(() => { TIM.GROWTH.teratas = asal; });
+    const a = langsung({ isi: 'Beres', untuk: { nomor: RANI, nama: 'Rani' } });
+    T.perbarui(db, a.id, { status: 'SELESAI', selesai_at: `${SENIN} 10:00` });
+    langsung({ isi: 'Cetak brosur', tenggat: SENIN });
+    const nama = () => susunSore(db, 'GROWTH', new Date(wib(SENIN, '08:00')), new Map(), wib(SENIN, '17:00')).teks.match(/^\*(Rani|Budi Santoso)\*/gm);
+    TIM.GROWTH.teratas = 'rani';
+    assert.deepEqual(nama(), ['*Rani*', '*Budi Santoso*']);
+    for (const x of ['Orang Lain', undefined]) {
+      TIM.GROWTH.teratas = x;
+      assert.deepEqual(nama(), ['*Budi Santoso*', '*Rani*']);
+    }
   });
 
   it('sore Growth: tidak ada yang lewat, jadi tidak bertanya; kosong sama sekali tidak mengirim', async () => {

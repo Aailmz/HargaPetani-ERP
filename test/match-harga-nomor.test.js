@@ -105,7 +105,7 @@ describe('T4 & T5: Master, pencocokan fuzzy, harga (BR-05), lengkapi master (BR-
   it('T5 (BR-02 & BR-03): penomoran invoice, akhiran -1/-2, dan nomor DIBATALKAN tidak dipakai ulang', () => {
     const gelael = cocokkanToko(db, 'gelael mt haryono').hasil;
     const no1 = buatNomorInvoice(db, gelael.kode, '2026-11-21');
-    assert.equal(no1, '2111/GELAELMT/INV2026');
+    assert.equal(no1, '2111/GELAELMT-INV/2026');
 
     // Simpan pengiriman pertama (AKTIF)
     db.prepare(`
@@ -114,7 +114,7 @@ describe('T4 & T5: Master, pencocokan fuzzy, harga (BR-05), lengkapi master (BR-
     `).run(gelael.id, no1, no1);
 
     const no2 = buatNomorInvoice(db, gelael.kode, '2026-11-21');
-    assert.equal(no2, '2111/GELAELMT/INV2026-1');
+    assert.equal(no2, '2111/GELAELMT-INV/2026-1');
 
     // Simpan pengiriman kedua lalu batalkan -> nomornya tidak boleh dipakai ulang!
     db.prepare(`
@@ -123,6 +123,6 @@ describe('T4 & T5: Master, pencocokan fuzzy, harga (BR-05), lengkapi master (BR-
     `).run(gelael.id, no2, no2);
 
     const no3 = buatNomorInvoice(db, gelael.kode, '2026-11-21');
-    assert.equal(no3, '2111/GELAELMT/INV2026-2');
+    assert.equal(no3, '2111/GELAELMT-INV/2026-2');
   });
 });

@@ -185,7 +185,7 @@ describe('Tahap 3: surat jalan, barang diterima, invoice, tukar faktur', () => {
       ctx(JOKO, 'Joko', { lampiran })
     );
     assert.equal(r.ok, true, r.pesan);
-    assert.equal(r.invoice.no_inv, '2211/GELAELMT/INV2026');
+    assert.equal(r.invoice.no_inv, '2211/GELAELMT-INV/2026');
     assert.equal(r.invoice.subtotal, 350000);
     assert.equal(r.pengiriman.status_kirim, 'DITERIMA');
     assert.equal(r.pengiriman.penerima, 'Bu Rina');
@@ -202,7 +202,7 @@ describe('Tahap 3: surat jalan, barang diterima, invoice, tukar faktur', () => {
 
     assert.match(keNomor(BUDI)[0].teks, /INVOICE TERBIT/);
     const keFikri = keNomor(FIKRI)[0].teks;
-    assert.match(keFikri, /2211\/GELAELMT\/INV2026/);
+    assert.match(keFikri, /2211\/GELAELMT-INV\/2026/);
     assert.match(keFikri, /tukar faktur/);
     assert.ok(keNomor(ANI)[0].teks.includes('Tidak diterima: Elowrie RTD Lemon Madu 500 Ml 2'));
 
@@ -237,23 +237,23 @@ describe('Tahap 3: surat jalan, barang diterima, invoice, tukar faktur', () => {
     const t = await eks.lapor_terima({}, ctx(FIKRI, 'Fikri', { lampiran: foto() }));
     assert.equal(t.ok, true, t.pesan);
     inv2 = t.invoice;
-    assert.equal(inv2.no_inv, '2211/GELAELMT/INV2026-1');
+    assert.equal(inv2.no_inv, '2211/GELAELMT-INV/2026-1');
     assert.equal(inv2.subtotal, (14 + 12) * 35000);
     assert.equal(t.pesanan.status, 'SELESAI');
 
     const s = await eks.status_pesanan({ no_po: po1.no_po }, ctx(FIKRI, 'Fikri'));
     assert.match(s.kartu, /Selesai, diterima toko/);
-    assert.match(s.kartu, /✅ DO\/2211\/GELAELMT\/2026 diterima .* invoice 2211\/GELAELMT\/INV2026 \(belum tukar faktur\)/);
+    assert.match(s.kartu, /✅ DO\/2211\/GELAELMT\/2026 diterima .* invoice 2211\/GELAELMT-INV\/2026 \(belum tukar faktur\)/);
     assert.match(s.kartu, /barang diterima toko oleh Joko/);
   });
 
   it('tukar faktur: diajukan sales, dikonfirmasi atau dikembalikan keuangan', async () => {
-    const asing = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT/INV2026'] }, ctx(AROB, 'Arob'));
+    const asing = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT-INV/2026'] }, ctx(AROB, 'Arob'));
     assert.equal(asing.ok, false);
     assert.match(asing.pesan, /bukan invoice dari PO milikmu/);
 
     reset();
-    const r = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT/INV2026', 'INV 2211/GELAELMT/INV2026-1', 'X/999'] }, ctx(FIKRI, 'Fikri', { lampiran: foto() }));
+    const r = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT-INV/2026', 'INV 2211/GELAELMT-INV/2026-1', 'X/999'] }, ctx(FIKRI, 'Fikri', { lampiran: foto() }));
     assert.equal(r.ok, true, r.pesan);
     assert.equal(r.invoice.length, 2);
     assert.equal(r.gagal[0].no, 'X/999');
@@ -265,30 +265,30 @@ describe('Tahap 3: surat jalan, barang diterima, invoice, tukar faktur', () => {
     const rujuk = cariPesananByPesan(db, [keBudi[1].id])[0];
     assert.equal(rujuk.rujukan.invoice_id, inv2.id);
 
-    const dobel = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT/INV2026'] }, ctx(FIKRI, 'Fikri'));
+    const dobel = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT-INV/2026'] }, ctx(FIKRI, 'Fikri'));
     assert.equal(dobel.ok, false);
 
     const menunggu = await eks.daftar_invoice({ tukar_faktur: 'DIAJUKAN' }, ctx(BUDI, 'Budi'));
     assert.equal(menunggu.jumlah, 2);
 
-    const salesKonfirmasi = await eks.konfirmasi_tukar_faktur({ no_inv: ['2211/GELAELMT/INV2026'] }, ctx(FIKRI, 'Fikri'));
+    const salesKonfirmasi = await eks.konfirmasi_tukar_faktur({ no_inv: ['2211/GELAELMT-INV/2026'] }, ctx(FIKRI, 'Fikri'));
     assert.equal(salesKonfirmasi.ditolak, true);
 
     reset();
-    const ok = await eks.konfirmasi_tukar_faktur({ no_inv: ['2211/GELAELMT/INV2026'] }, ctx(BUDI, 'Budi'));
+    const ok = await eks.konfirmasi_tukar_faktur({ no_inv: ['2211/GELAELMT-INV/2026'] }, ctx(BUDI, 'Budi'));
     assert.equal(ok.ok, true, ok.pesan);
     assert.equal(ok.invoice[0].tukar_faktur, 'DIKONFIRMASI');
     assert.match(keNomor(FIKRI)[0].teks, /sudah dikonfirmasi Budi/);
 
     reset();
-    const balik = await eks.konfirmasi_tukar_faktur({ no_inv: ['2211/GELAELMT/INV2026-1'], setuju: false, alasan: 'tanda terima belum distempel' }, ctx(BUDI, 'Budi'));
+    const balik = await eks.konfirmasi_tukar_faktur({ no_inv: ['2211/GELAELMT-INV/2026-1'], setuju: false, alasan: 'tanda terima belum distempel' }, ctx(BUDI, 'Budi'));
     assert.equal(balik.ok, true, balik.pesan);
     assert.equal(balik.invoice[0].tukar_faktur, 'BELUM');
     assert.match(keNomor(FIKRI)[0].teks, /dikembalikan Budi: tanda terima belum distempel/);
 
     const belum = await eks.daftar_invoice({ tukar_faktur: 'BELUM' }, ctx(FIKRI, 'Fikri'));
     assert.equal(belum.jumlah, 1);
-    const ulang = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT/INV2026-1'] }, ctx(FIKRI, 'Fikri'));
+    const ulang = await eks.ajukan_tukar_faktur({ no_inv: ['2211/GELAELMT-INV/2026-1'] }, ctx(FIKRI, 'Fikri'));
     assert.equal(ulang.ok, true, 'boleh diajukan ulang setelah dikembalikan');
     const lihatArob = await eks.daftar_invoice({}, ctx(AROB, 'Arob'));
     assert.equal(lihatArob.jumlah, 0, 'sales hanya melihat invoice miliknya');
@@ -334,13 +334,13 @@ describe('Tahap 3: surat jalan, barang diterima, invoice, tukar faktur', () => {
 
   it('invoice yang sudah terbit ikut batal saat DO-nya dibatalkan, keuangan dikabari', async () => {
     reset();
-    const b = await eks.batalkan_pengiriman({ no_inv: '2211/GELAELMT/INV2026', alasan: 'salah toko' }, ctx(ANI, 'Ani'));
+    const b = await eks.batalkan_pengiriman({ no_inv: '2211/GELAELMT-INV/2026', alasan: 'salah toko' }, ctx(ANI, 'Ani'));
     assert.equal(b.ok, true, b.pesan);
-    assert.equal(b.invoice_dibatalkan.no_inv, '2211/GELAELMT/INV2026');
+    assert.equal(b.invoice_dibatalkan.no_inv, '2211/GELAELMT-INV/2026');
     assert.match(b.pesan, /sudah diajukan tukar faktur/);
     assert.equal(b.pesanan.status, 'DIKIRIM', 'PO punya sisa lagi setelah satu DO batal');
-    assert.ok(keNomor(BUDI).some((m) => /Invoice 2211\/GELAELMT\/INV2026 ikut dibatalkan/.test(m.teks)));
-    const iv = db.prepare("SELECT status FROM invoice WHERE no_inv = '2211/GELAELMT/INV2026'").get();
+    assert.ok(keNomor(BUDI).some((m) => /Invoice 2211\/GELAELMT-INV\/2026 ikut dibatalkan/.test(m.teks)));
+    const iv = db.prepare("SELECT status FROM invoice WHERE no_inv = '2211/GELAELMT-INV/2026'").get();
     assert.equal(iv.status, 'DIBATALKAN');
   });
 

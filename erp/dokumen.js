@@ -3,17 +3,20 @@
 const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer');
-const { rapikanSatuan, tampilQty, hitungTotal } = require('./satuan');
-const { rupiah, tglDMY, terbilang } = require('../utils');
+const { rapikanSatuan, tampilQty, hitungTotal, tulisKemasan } = require('./satuan');
+const { TEMPO_HARI } = require('./nomor');
+const { rupiah, tglDMY, terbilang, geserHari } = require('../utils');
 
 const ROOT = path.resolve(__dirname, '..');
 const TPL_INV = path.join(ROOT, 'templates', 'invoice.html');
 const TPL_SJ = path.join(ROOT, 'templates', 'surat-jalan.html');
 const TPL_KW = path.join(ROOT, 'templates', 'kwitansi.html');
 const BULAN_PANJANG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-const METODE_KWITANSI_DEFAULT = 'Transfer Ke Rekening BNI No.2024525461 an. PT Aljabar Sejahtera Asia.';
+/** Satu-satunya rekening yang tercetak di invoice dan kwitansi. */
+const REKENING = { bank: 'BCA', nomor: '1972828283', atas_nama: 'PT. Aljabar Sejahtera Asia' };
+const BARIS_SJ = 19; // baris tabel surat jalan yang pas satu halaman
 const LOGO_ALJABAR = path.join(ROOT, 'assets', 'logo-aljabar.png');
-const LOGO_ELOWRIE = path.join(ROOT, 'assets', 'logo-elowrie.png');
+const DIR_HURUF = path.join(ROOT, 'assets', 'fonts');
 
 let _browserPromise = null;
 
@@ -43,103 +46,86 @@ function namaFileAman(prefix, nomor) {
   return `${prefix}-${bersih}.pdf`;
 }
 
-function renderInvoiceHtml(data) {
-  const tpl = fs.readFileSync(TPL_INV, 'utf8');
-  const items = data.items || [];
-  const minRows = Math.max(3, items.length);
-  const rowsHtml = [];
+/** Isi {{NAMA}} di template sekali jalan, jadi teks dari user yang memuat "{{...}}" atau "$&" tetap tercetak apa adanya. */
+const isiTemplate = (file, nilai) => fs.readFileSync(file, 'utf8').replace(/\{\{(\w+)\}\}/g, (_, k) => nilai[k] ?? '');
 
-  for (let i = 0; i < minRows; i++) {
-    const it = items[i];
-    if (it) {
-      const total = it.total != null ? it.total : hitungTotal(it.qty, it.harga);
-      rowsHtml.push(`<tr>
-        <td class="c">${i + 1}</td>
-        <td>${escapeHtml(it.produk || it.nama_produk || '')}</td>
-        <td class="c">${escapeHtml(tampilQty(it.qty))}</td>
-        <td class="c">${escapeHtml(satuanCetak(it.satuan))}</td>
-        <td class="r">${escapeHtml(rupiah(it.harga))}</td>
-        <td class="r">${escapeHtml(rupiah(total))}</td>
-      </tr>`);
-    } else {
-      rowsHtml.push(`<tr>
-        <td class="c"></td>
-        <td></td>
-        <td class="c"></td>
-        <td class="c"></td>
-        <td class="r"></td>
-        <td class="r">-</td>
-      </tr>`);
-    }
-  }
-
-  const subtotal = data.subtotal != null
-    ? data.subtotal
-    : items.reduce((acc, it) => acc + (it.total != null ? it.total : hitungTotal(it.qty, it.harga)), 0);
-
-  const tgl = tglDMY(data.tanggal);
-  const namaToko = (data.nama_dokumen || data.toko_nama || '').toUpperCase();
-
-  return tpl
-    .replace('{{LOGO_ALJABAR}}', fileKeDataUri(LOGO_ALJABAR))
-    .replace('{{LOGO_ELOWRIE}}', fileKeDataUri(LOGO_ELOWRIE))
-    .replace('{{NAMA_TOKO}}', escapeHtml(namaToko))
-    .replace('{{ALAMAT_TOKO}}', escapeHtml(data.alamat || ''))
-    .replace('{{NO_INV}}', escapeHtml(data.no_inv || ''))
-    .replace('{{TGL_INV}}', escapeHtml(tgl))
-    .replace('{{TGL_KIRIM}}', escapeHtml(data.tanggal_kirim ? tglDMY(data.tanggal_kirim) : tgl))
-    .replace('{{NO_PO}}', escapeHtml(data.no_po_toko || ''))
-    .replace('{{BARIS_ITEM}}', rowsHtml.join('\n'))
-    .replace('{{SUBTOTAL}}', escapeHtml(rupiah(subtotal)))
-    .replace('{{GRAND_TOTAL}}', escapeHtml(rupiah(subtotal)));
+let _huruf = null;
+/** Open Sans ditanam di PDF, karena server Linux tidak punya font yang dipakai di format aslinya. */
+function huruf() {
+  _huruf ??= [400, 600, 700].map((tebal) => `@font-face { font-family: 'Open Sans'; font-weight: ${tebal}; src: url(data:font/woff2;base64,${fs.readFileSync(path.join(DIR_HURUF, `open-sans-latin-${tebal}-normal.woff2`)).toString('base64')}) format('woff2'); }`).join('\n');
+  return _huruf;
 }
 
-function renderSuratJalanHtml(data) {
-  const tpl = fs.readFileSync(TPL_SJ, 'utf8');
-  const items = data.items || [];
-  const minRows = Math.max(4, items.length);
-  // BR-08 (ASUMSI): KONSINYASI -> PRODUCT CONSIGNMENT FRESH; selain itu kosong
-  const keterangan =
-    String(data.jenis_toko || '').toUpperCase() === 'KONSINYASI'
-      ? 'PRODUCT CONSIGNMENT FRESH'
-      : '';
+const totalBaris = (it) => it.total ?? hitungTotal(it.qty, it.harga);
+const jumlahkan = (data) => data.subtotal ?? (data.items || []).reduce((a, it) => a + totalBaris(it), 0);
+/** Barang tanpa harga cuma yang memang gratis (sample, bonus): PO tidak bisa tercatat kalau harganya belum jelas. */
+const cetakHarga = (it) => (it.harga > 0 ? rupiah(it.harga) : 'Gratis');
 
-  // sel gabungan tidak bisa terpotong halaman: kalau barangnya banyak, tabelnya pindah semua dan halaman pertama kosong
-  const gabung = minRows <= 10 ? minRows : 1;
-  const rowsHtml = [];
-  for (let i = 0; i < minRows; i++) {
-    const it = items[i];
-    const ketCell = i % gabung === 0 ? `<td class="ket" rowspan="${gabung}">${escapeHtml(keterangan)}</td>` : '';
-    if (it) {
-      rowsHtml.push(`<tr>
+/** Jatuh tempo ikut yang dicatat di invoicenya. data.retur dan data.terbayar cuma ada kalau dicetak ulang sesudah dipotong atau dicicil. */
+function renderInvoiceHtml(data) {
+  const subtotal = jumlahkan(data);
+  const total = subtotal - (data.retur || 0);
+  const sisa = Math.max(0, total - (data.terbayar || 0));
+  const baris = (data.items || []).map((it) => `<tr>
+        <td class="l">${escapeHtml(it.produk || it.nama_produk || '')}${tulisKemasan(it) ? `<div class="kemasan">${escapeHtml(tulisKemasan(it))}</div>` : ''}</td>
+        <td class="r">${escapeHtml(tampilQty(it.qty))}</td>
+        <td class="c">${escapeHtml(satuanCetak(it.satuan))}</td>
+        <td class="r">${cetakHarga(it)}</td>
+        <td class="r">${rupiah(totalBaris(it))}</td>
+      </tr>`);
+  const rincian = [
+    ['SUBTOTAL', subtotal],
+    data.retur ? ['RETUR', -data.retur] : null,
+    ['TOTAL', total],
+    data.terbayar ? ['SUDAH DIBAYAR', -data.terbayar] : null,
+    ['SISA TAGIHAN', sisa],
+  ].filter(Boolean);
+  return isiTemplate(TPL_INV, {
+    HURUF: huruf(),
+    LOGO_ALJABAR: fileKeDataUri(LOGO_ALJABAR),
+    NO_INV: escapeHtml(data.no_inv || ''),
+    NAMA_TOKO: escapeHtml(data.nama_dokumen || data.toko_nama || ''),
+    ALAMAT_TOKO: escapeHtml(data.alamat || ''),
+    TANGGAL: tglDMY(data.tanggal),
+    JATUH_TEMPO: tglDMY(data.jatuh_tempo || geserHari(data.tanggal, TEMPO_HARI)),
+    MOHON_BAYAR: sisa ? `Rp. ${rupiah(sisa)}` : 'LUNAS',
+    NO_PO: data.no_po_toko ? `<div class="po">No. PO: <b>${escapeHtml(data.no_po_toko)}</b></div>` : '',
+    BARIS_ITEM: baris.join('\n'),
+    BARIS_TOTAL: rincian.map(([nama, n]) => `<tr${nama === 'SISA TAGIHAN' ? ' class="sisa"' : ''}><td>${nama}</td><td class="r" style="width:12%;">Rp</td><td class="r" style="width:28%;">${rupiah(n)}</td></tr>`).join('\n'),
+    BANK: REKENING.bank,
+    NO_REKENING: REKENING.nomor,
+    ATAS_NAMA: REKENING.atas_nama,
+  });
+}
+
+/** Mengikuti nota surat jalan cetakan Aljabar, termasuk harganya. Kolom Cek dan tanda tangan diisi tangan. */
+function renderSuratJalanHtml(data) {
+  const items = data.items || [];
+  const baris = items.map((it, i) => `<tr>
         <td class="c">${i + 1}</td>
         <td>${escapeHtml(it.produk || it.nama_produk || '')}</td>
-        <td class="c">${escapeHtml(tampilQty(it.qty))}</td>
-        <td class="c">${escapeHtml(satuanCetak(it.satuan))}</td>
-        ${ketCell}
+        <td class="c">${escapeHtml(tampilQty(it.qty))} ${escapeHtml(satuanCetak(it.satuan))}${tulisKemasan(it) ? `<div class="kemasan">${escapeHtml(tulisKemasan(it))}</div>` : ''}</td>
+        <td></td>
+        <td class="r">${cetakHarga(it)}</td>
+        <td class="r">${rupiah(totalBaris(it))}</td>
       </tr>`);
-    } else {
-      rowsHtml.push(`<tr>
-        <td class="c"></td>
-        <td>-</td>
-        <td class="c"></td>
-        <td class="c"></td>
-        ${ketCell}
-      </tr>`);
-    }
-  }
-
-  const tgl = tglDMY(data.tanggal);
-  const namaToko = (data.nama_dokumen || data.toko_nama || '').toUpperCase();
-
-  return tpl
-    .replace('{{LOGO_ALJABAR}}', fileKeDataUri(LOGO_ALJABAR))
-    .replace('{{LOGO_ELOWRIE}}', fileKeDataUri(LOGO_ELOWRIE))
-    .replace('{{NAMA_TOKO}}', escapeHtml(namaToko))
-    .replace('{{ALAMAT_TOKO}}', escapeHtml(data.alamat || ''))
-    .replace('{{NO_SJ}}', escapeHtml(data.no_sj || data.no_inv || ''))
-    .replace('{{TGL_KIRIM}}', escapeHtml(tgl))
-    .replace('{{BARIS_ITEM}}', rowsHtml.join('\n'));
+  // nama panjang dan keterangan karton memakan dua baris, jadi baris kosongnya dikurangi supaya tanda tangannya tetap di halaman yang sama
+  const dobel = items.filter((it) => tulisKemasan(it) || (it.produk || '').length > 32).length;
+  while (baris.length + Math.ceil(dobel / 2) < BARIS_SJ) baris.push(`<tr>${'<td></td>'.repeat(6)}</tr>`);
+  return isiTemplate(TPL_SJ, {
+    HURUF: huruf(),
+    LOGO_ALJABAR: fileKeDataUri(LOGO_ALJABAR),
+    NAMA_TOKO: escapeHtml(data.nama_dokumen || data.toko_nama || ''),
+    ALAMAT_TOKO: escapeHtml(data.alamat || ''),
+    NO_SJ: escapeHtml(data.no_sj || data.no_inv || ''),
+    NO_PO: escapeHtml(data.no_po_toko || ''),
+    TGL_KIRIM: tglDMY(data.tanggal),
+    DRIVER: escapeHtml(data.driver_nama || ''),
+    BARIS_ITEM: baris.join('\n'),
+    // BR-08 (ASUMSI): barang titipan ditandai supaya tidak dikira beli putus
+    KETERANGAN: String(data.jenis_toko || '').toUpperCase() === 'KONSINYASI' ? 'PRODUCT CONSIGNMENT FRESH' : '',
+    TOTAL: rupiah(jumlahkan(data)),
+  });
 }
 
 async function getBrowser() {
@@ -165,7 +151,8 @@ async function tutupBrowser() {
   }
 }
 
-async function renderHtmlKePdf(html, outPath) {
+/** kaki: teks kecil di bawah tiap halaman, bersama nomor halamannya. */
+async function renderHtmlKePdf(html, outPath, kaki) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const browser = await getBrowser();
   const page = await browser.newPage();
@@ -173,16 +160,21 @@ async function renderHtmlKePdf(html, outPath) {
     await page.setContent(html, { waitUntil: 'load' });
     await page.pdf({
       path: outPath,
-      format: 'A4',
-      landscape: true,
       printBackground: true,
-      preferCSSPageSize: true,
+      preferCSSPageSize: true, // ukuran dan posisi kertas ada di templatenya
+      ...(kaki && {
+        displayHeaderFooter: true,
+        headerTemplate: '<span></span>',
+        footerTemplate: `<style>${huruf()}</style><div style="width:100%;padding:0 17mm;display:flex;justify-content:space-between;font-family:'Open Sans',sans-serif;font-size:7.5pt;color:#6b7280;"><span>${escapeHtml(kaki)}</span><span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>`,
+      }),
     });
   } finally {
     await page.close();
   }
   return outPath;
 }
+
+const kakiInvoice = (data) => `Sales Invoice #${data.no_inv}`;
 
 /**
  * Buat 2 PDF: Invoice dan Surat Jalan.
@@ -196,30 +188,29 @@ async function buatDokumenPengiriman(data, dirDokumen) {
   const invHtml = renderInvoiceHtml(data);
   const sjHtml = renderSuratJalanHtml(data);
 
-  await renderHtmlKePdf(invHtml, invPath);
+  await renderHtmlKePdf(invHtml, invPath, kakiInvoice(data));
   await renderHtmlKePdf(sjHtml, sjPath);
 
   return { pdf_inv: invPath, pdf_sj: sjPath };
 }
 
-/** Kwitansi per invoice (format mengikuti contoh kwitansi Aljabar). */
+/** Kwitansi per invoice, segaya dengan invoicenya. Tempat tanda tangannya kosong. */
 function renderKwitansiHtml(data) {
-  const tpl = fs.readFileSync(TPL_KW, 'utf8');
   const [y, m, d] = String(data.tanggal).split('-');
-  const jumlahDesimal = `${String(Math.round(data.jumlah)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.00`;
-  return tpl
-    .replace('{{LOGO_ALJABAR}}', fileKeDataUri(LOGO_ALJABAR))
-    .replace('{{LOGO_ELOWRIE}}', fileKeDataUri(LOGO_ELOWRIE))
-    .replace('{{NO_KWITANSI}}', escapeHtml(data.no_kwitansi))
-    .replace('{{TANGGAL}}', escapeHtml(tglDMY(data.tanggal)))
-    .replace('{{NAMA_TOKO}}', escapeHtml(String(data.nama_dokumen || data.toko_nama || '').toUpperCase()))
-    .replace('{{TERBILANG}}', escapeHtml(terbilang(data.jumlah)))
-    .replace('{{NO_INV}}', escapeHtml(data.no_inv))
-    .replace('{{METODE}}', escapeHtml(process.env.KWITANSI_METODE || METODE_KWITANSI_DEFAULT))
-    .replace('{{JUMLAH}}', escapeHtml(jumlahDesimal))
-    .replace('{{KOTA}}', escapeHtml(process.env.KWITANSI_KOTA || 'Depok'))
-    .replace('{{TANGGAL_PANJANG}}', escapeHtml(`${Number(d)} ${BULAN_PANJANG[Number(m) - 1]} ${y}`))
-    .replace('{{PENANDATANGAN}}', escapeHtml(process.env.KWITANSI_PENANDATANGAN || ''));
+  const nama = process.env.KWITANSI_PENANDATANGAN;
+  return isiTemplate(TPL_KW, {
+    HURUF: huruf(),
+    LOGO_ALJABAR: fileKeDataUri(LOGO_ALJABAR),
+    NO_KWITANSI: escapeHtml(data.no_kwitansi),
+    NAMA_TOKO: escapeHtml(data.nama_dokumen || data.toko_nama || ''),
+    TERBILANG: escapeHtml(terbilang(data.jumlah)),
+    NO_INV: escapeHtml(data.no_inv),
+    METODE: escapeHtml(process.env.KWITANSI_METODE || `Transfer ke rekening ${REKENING.bank} ${REKENING.nomor} a.n. ${REKENING.atas_nama}`),
+    JUMLAH: rupiah(data.jumlah),
+    KOTA: escapeHtml(process.env.KWITANSI_KOTA || 'Depok'),
+    TANGGAL_PANJANG: escapeHtml(`${Number(d)} ${BULAN_PANJANG[Number(m) - 1]} ${y}`),
+    PENANDATANGAN: nama ? `<div class="nama">${escapeHtml(nama)}</div>` : '',
+  });
 }
 
 function dirKeluaran(dirDokumen) {
@@ -236,7 +227,7 @@ async function buatPdfSuratJalan(data, dirDokumen) {
 /** Tahap 3: invoice saja (saat barang diterima toko). data.tanggal = tanggal invoice, data.tanggal_kirim = tanggal DO. */
 async function buatPdfInvoice(data, dirDokumen) {
   const invPath = path.join(dirKeluaran(dirDokumen), namaFileAman('INV', data.no_inv));
-  await renderHtmlKePdf(renderInvoiceHtml(data), invPath);
+  await renderHtmlKePdf(renderInvoiceHtml(data), invPath, kakiInvoice(data));
   return invPath;
 }
 

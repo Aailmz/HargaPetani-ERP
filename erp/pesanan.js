@@ -5,7 +5,7 @@ const { getDraft } = require('./po');
 const { getTokoById, lengkapiToko, logPerubahan, cariHarga } = require('./master');
 const { cocokkanProduk } = require('./match');
 const { normalNomor, punyaPeran, kodeSales } = require('./pengguna');
-const { rapikanSatuan, bulatQty, qtySah, tampilQty, hitungTotal, MAKS_QTY } = require('./satuan');
+const { rapikanSatuan, bulatQty, qtySah, tampilQty, tulisJumlah, hitungTotal, MAKS_QTY } = require('./satuan');
 const { rupiah, tglDMY, hariIniWIB, parseTanggalIndo } = require('../utils');
 
 const STATUS = {
@@ -208,7 +208,7 @@ function formatKartuPesanan(p, opts = {}) {
   if (p.no_po_toko) meta.push(`PO toko: ${p.no_po_toko}`);
   lines.push(meta.join(' · '));
   p.items.forEach((it, i) => {
-    lines.push(`${i + 1}. ${it.produk} · ${tampilQty(it.qty)} ${it.satuan || 'Botol'} × ${rupiah(it.harga)} = ${rupiah(it.total)}`);
+    lines.push(`${i + 1}. ${it.produk} · ${tulisJumlah(it)} ${it.harga ? `× ${rupiah(it.harga)} = ${rupiah(it.total)}` : '· gratis'}`);
   });
   lines.push(`*Total: ${rupiah(p.subtotal)}*`);
   if (p.catatan) lines.push(`Catatan: ${p.catatan}`);
@@ -255,7 +255,7 @@ function bolehLihat(p, ctx = {}) {
 
 /**
  * Simpan PO baru dalam satu transaksi. Pelakunya (ctx) operator = langsung terkonfirmasi, selain itu menunggu konfirmasi.
- * d: { toko_id, tanggal, gudang, items: [{ produk_id, qty, satuan, harga }], no_po_toko, catatan, sales_nomor, sales_nama }
+ * d: { toko_id, tanggal, gudang, items: [{ produk_id, qty, satuan, harga, kemasan, isi_kemasan }], no_po_toko, catatan, sales_nomor, sales_nama }
  * sales_* bawaannya si pelaku. sebelum/sesudah ikut dalam transaksi yang sama.
  */
 function simpanPesanan(db, d, ctx = {}, { sebelum, sesudah, afterInsertHook } = {}) {
@@ -309,8 +309,8 @@ function simpanPesanan(db, d, ctx = {}, { sebelum, sesudah, afterInsertHook } = 
 }
 
 function simpanItem(db, pesananId, items) {
-  const stmt = db.prepare('INSERT INTO pesanan_item (pesanan_id, produk_id, qty, satuan, harga, total) VALUES (?, ?, ?, ?, ?, ?)');
-  for (const it of items) stmt.run(pesananId, it.produk_id, it.qty, it.satuan || 'Botol', it.harga, hitungTotal(it.qty, it.harga));
+  const stmt = db.prepare('INSERT INTO pesanan_item (pesanan_id, produk_id, qty, satuan, harga, total, kemasan, isi_kemasan) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  for (const it of items) stmt.run(pesananId, it.produk_id, it.qty, it.satuan || 'Botol', it.harga, hitungTotal(it.qty, it.harga), it.kemasan || null, it.isi_kemasan || null);
 }
 
 // ========== BUAT DARI DRAFT ==========
@@ -459,7 +459,7 @@ function validasiItem(raw, satuan) {
   if (raw.qty != null && !qtySah(raw.qty, satuan)) {
     return `Qty untuk "${raw.produk}" tidak valid (${raw.qty}). Harus lebih dari 0, paling banyak ${MAKS_QTY}, dan bilangan bulat kecuali kg, gram, atau liter.`;
   }
-  if (raw.harga != null && raw.harga !== '' && (!Number.isFinite(Number(raw.harga)) || Number(raw.harga) <= 0)) {
+  if (!raw.gratis && raw.harga != null && raw.harga !== '' && (!Number.isFinite(Number(raw.harga)) || Number(raw.harga) <= 0)) {
     return `Harga untuk "${raw.produk}" harus lebih dari 0.`;
   }
   return null;
@@ -487,7 +487,7 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
   }
   const toko = getTokoById(db, p.toko_id);
 
-  let items = p.items.map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.qty, satuan: it.satuan, harga: it.harga }));
+  let items = p.items.map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.qty, satuan: it.satuan, harga: it.harga, gratis: it.harga === 0, kemasan: it.kemasan, isi_kemasan: it.isi_kemasan }));
   const daftarBaru = (perubahan.item || []).length ? perubahan.item : null;
   const satuanDiPo = (nama) => {
     const m = cocokkanProduk(db, nama).hasil;
@@ -510,7 +510,7 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
     for (const raw of daftarBaru) {
       const m = cocokkanAtauPesan(db, raw.produk);
       if (m.pesan) return { ok: false, pesan: m.pesan };
-      items.push({ produk_id: m.produk.id, produk: m.produk.nama, qty: Number(raw.qty), satuan: rapikanSatuan(raw.satuan) || satuanDiPo(raw.produk) || 'Botol', harga: isiHarga(m.produk, raw.harga) });
+      items.push({ produk_id: m.produk.id, produk: m.produk.nama, qty: Number(raw.qty), satuan: rapikanSatuan(raw.satuan) || satuanDiPo(raw.produk) || 'Botol', harga: raw.gratis ? 0 : isiHarga(m.produk, raw.harga), gratis: raw.gratis, kemasan: raw.kemasan, isi_kemasan: raw.isi_kemasan });
     }
   } else {
     for (const nama of perubahan.hapus_item || []) {
@@ -533,7 +533,7 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
   }
 
   if (!items.length) return { ok: false, pesan: 'PO tidak boleh kosong. Kalau memang tidak jadi, batalkan PO-nya.' };
-  const tanpaHarga = items.filter((it) => !(it.harga > 0));
+  const tanpaHarga = items.filter((it) => !(it.harga > 0) && !it.gratis);
   if (tanpaHarga.length) return { ok: false, pesan: `Harga belum ada untuk: ${tanpaHarga.map((x) => x.produk).join(', ')}. Sebutkan harganya ya.` };
 
   const kolom = {};
@@ -557,11 +557,11 @@ function ubahPesanan(db, input, perubahan = {}, ctx = {}) {
   const baru = new Map(items.map((it) => [it.produk_id, it]));
   for (const it of items) {
     const l = lama.get(it.produk_id);
-    if (!l) ringkas.push(`tambah ${it.produk} ${tampilQty(it.qty)} ${it.satuan} × ${rupiah(it.harga)}`);
+    if (!l) ringkas.push(`tambah ${it.produk} ${tampilQty(it.qty)} ${it.satuan}${it.harga ? ` × ${rupiah(it.harga)}` : ' gratis'}`);
     else {
       if (l.qty !== it.qty) ringkas.push(`${it.produk} qty ${tampilQty(l.qty)} jadi ${tampilQty(it.qty)}`);
       if (l.satuan !== it.satuan) ringkas.push(`${it.produk} satuan ${l.satuan} jadi ${it.satuan}`);
-      if (l.harga !== it.harga) ringkas.push(`${it.produk} harga ${rupiah(l.harga)} jadi ${rupiah(it.harga)}`);
+      if (l.harga !== it.harga) ringkas.push(`${it.produk} harga ${l.harga ? rupiah(l.harga) : 'gratis'} jadi ${it.harga ? rupiah(it.harga) : 'gratis'}`);
     }
   }
   for (const l of p.items) if (!baru.has(l.produk_id)) ringkas.push(`hapus ${l.produk}`);

@@ -15,7 +15,7 @@ const { cocokkanToko } = require('../erp/match');
 const { normalTeks } = require('../erp/normal');
 const { buatTokoBaru, lengkapiToko, getTokoById, logPerubahan } = require('../erp/master');
 const { getGudangDefault } = require('../erp/stok');
-const { rapikanSatuan, qtySah, bulatQty, tampilQty, hitungTotal } = require('../erp/satuan');
+const { NAMA_ONGKIR, rapikanSatuan, qtySah, bulatQty, tampilQty, tulisJumlah, adalahOngkir, hitungTotal } = require('../erp/satuan');
 const { rapikanToko } = require('./urai');
 const { buatBatch } = require('./batch');
 const { buatBayar, KWITANSI } = require('./bayar');
@@ -48,13 +48,17 @@ const DATA_PO = {
     catatan: { type: 'string', description: 'Catatan pengiriman singkat, kalau ada.' },
     item: {
       type: 'array',
+      description: 'Satu entri per baris PO. Ongkir yang ditagihkan ke toko juga satu entri, produk "Ongkir".',
       items: {
         type: 'object',
         properties: {
           produk: { type: 'string', description: 'Nama barang lengkap dengan ukuran dan variannya, tanpa jumlah dan harga.' },
-          qty: { type: 'number', description: 'Jumlah, boleh pecahan untuk kg (0.5).' },
-          satuan: { type: 'string', description: 'botol, karton, pack, kg, pcs, buah, dan seterusnya. Kosongkan kalau tidak disebut.' },
+          qty: { type: 'number', description: 'Jumlah seperti tertulis, boleh pecahan untuk kg (0.5). 5 karton isi 24 = 5, jangan dikalikan.' },
+          satuan: { type: 'string', description: 'Satuan dari qty: botol, karton, pack, kg, pcs, buah, dan seterusnya. Kosongkan kalau tidak disebut.' },
+          isi_kemasan: { type: 'number', description: 'Isi per karton, dus, atau pack, HANYA kalau tertulis di PO, contoh "5 karton isi 24" atau kolom UOM 24 = 24.' },
           harga: { type: 'number', description: 'Harga jual PER SATUAN dalam rupiah. Kosongkan kalau tidak tertulis, yang tertulis cuma total, atau tidak jelas per satuan apa. Jangan membagi, menebak, atau memakai harga dari PO lain.' },
+          harga_per: { type: 'string', enum: ['ISI', 'KEMASAN'], description: 'Hanya kalau isi_kemasan diisi: ISI = harganya per botol atau pcs, KEMASAN = harganya per karton. Kosongkan kalau tidak jelas.' },
+          gratis: { type: 'boolean', description: 'true HANYA kalau tertulis sample, bonus, atau gratis dan memang tidak ditagih. Harganya dikosongkan.' },
           total: { type: 'number', description: 'Total baris ini, hanya kalau tertulis di PO.' },
         },
         required: ['produk'],
@@ -76,7 +80,7 @@ const DATA_TERIMA = {
         type: 'object',
         properties: {
           produk: { type: 'string' },
-          qty: { type: 'number', description: 'Jumlah yang akhirnya diterima toko: 0 kalau ditolak semua, boleh lebih dari surat jalan. "Dikirim 24, pecah 2" berarti 22.' },
+          qty: { type: 'number', description: 'Jumlah yang akhirnya diterima toko: 0 kalau ditolak semua, boleh lebih dari surat jalan. "Dikirim 24, pecah 2" berarti 22. Satuannya sama dengan di surat jalan: 4 karton isi 24 yang tertulis 96 botol berarti 96.' },
           alasan: { type: 'string', enum: Object.keys(kirimLib.ALASAN_SELISIH), description: `Kenapa beda, HANYA kalau disebut. ${Object.entries(kirimLib.ALASAN_SELISIH).map(([k, v]) => `${k} = ${v}`).join('; ')}.` },
           ket: { type: 'string', description: 'Keterangan singkat tambahan kalau ada, contoh "tutupnya bocor".' },
         },
@@ -153,6 +157,37 @@ function pilihDriver(teks, pilihan) {
 const angka = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const sebut = (daftar) => (daftar.length > 6 ? `${daftar.slice(0, 5).join(', ')}, dan ${daftar.length - 5} lainnya` : daftar.join(', '));
 
+const GRATIS = /\b(?:sampel|sample|tester|bonus|gratis)\b/i;
+const BUKAN_KEMASAN = ['Botol', 'Pcs', 'Buah', 'Kg', 'Gram', 'Liter', 'Ton', 'Ons'];
+
+/**
+ * Satu baris PO. "5 karton isi 24 @13.000 per botol" dicatat 120 botol @13.000, supaya barang yang kurang atau pecah
+ * tetap terhitung per botol; kartonnya cuma ikut dicetak. hargaUntuk terisi kalau tidak jelas harganya per botol atau per karton.
+ */
+function bacaItem(db, raw) {
+  const tertulis = String(raw.produk || '').replace(/\s+/g, ' ').trim();
+  const ongkir = adalahOngkir(tertulis);
+  const produk = ongkir ? NAMA_ONGKIR : tertulis;
+  const ketemu = produk ? cariProduk(db, produk) : null;
+  // minuman tanpa satuan selalu dihitung per botol
+  const satuanIsi = /\d\s*ml\b/i.test(produk) ? 'Botol' : null;
+  const total = angka(raw.total) > 0 ? Math.round(raw.total) : null;
+  const harga = angka(raw.harga) > 0 ? Math.round(raw.harga) : ongkir && !(angka(raw.qty) > 1) ? total : null;
+  const qty = angka(raw.qty) ?? (ongkir ? 1 : null);
+  const it = {
+    nama: ketemu?.nama || produk, produk: ketemu, qty: qty === null ? null : bulatQty(qty), satuan: rapikanSatuan(raw.satuan) || (ongkir ? 'Resi' : satuanIsi), harga, total,
+    gratis: raw.gratis === true || (GRATIS.test(produk) && !harga && !total),
+  };
+  const isi = angka(raw.isi_kemasan);
+  if (!(isi > 1 && Number.isInteger(isi)) || !it.satuan || BUKAN_KEMASAN.includes(it.satuan) || !Number.isInteger(it.qty)) return it;
+  // kalau totalnya tertulis, itu yang menentukan; total yang tidak pas tetap ditanyakan cekPo
+  const selisih = (n) => Math.abs(hitungTotal(n, harga) - total);
+  const perIsi = it.gratis || (harga && (total ? selisih(it.qty * isi) < selisih(it.qty) : raw.harga_per === 'ISI'));
+  if (perIsi) return { ...it, qty: it.qty * isi, satuan: satuanIsi || 'Pcs', kemasan: it.satuan, isi_kemasan: isi };
+  if (harga && !total && raw.harga_per !== 'KEMASAN') it.hargaUntuk = `per ${(satuanIsi || 'pcs').toLowerCase()} atau per ${it.satuan.toLowerCase()} isi ${isi}`;
+  return it;
+}
+
 /** Isi PO yang siap dicatat, dan `kurang`: hal yang harus dijawab dulu supaya dokumennya tidak salah. */
 function cekPo(db, po) {
   const kurang = [];
@@ -162,25 +197,21 @@ function cekPo(db, po) {
   if (!namaToko) kurang.push('Ini untuk toko mana?');
   else if (mirip && !po.toko_baru) kurang.push(`Toko "${namaToko}" ini sama dengan ${mirip.join(' / ')} yang sudah tercatat, atau toko baru?`);
 
-  const items = (po.item || []).map((raw) => {
-    const produk = String(raw.produk || '').replace(/\s+/g, ' ').trim();
-    const ketemu = produk ? cariProduk(db, produk) : null;
-    // minuman tanpa satuan selalu dihitung per botol
-    const satuan = rapikanSatuan(raw.satuan) || (/\d\s*ml\b/i.test(produk) ? 'Botol' : null);
-    const qty = angka(raw.qty);
-    const harga = angka(raw.harga) > 0 ? Math.round(raw.harga) : null;
-    return { nama: ketemu?.nama || produk, produk: ketemu, qty: qty === null ? null : bulatQty(qty), satuan, harga, total: angka(raw.total) > 0 ? Math.round(raw.total) : null };
-  }).filter((it) => it.nama);
+  const items = (po.item || []).map((raw) => bacaItem(db, raw)).filter((it) => it.nama);
+  // bonus dari barang yang juga dibeli dicatat dengan nama sendiri, supaya jumlah yang diterima tidak tertukar
+  for (const it of items.filter((x) => x.gratis && items.some((y) => !y.gratis && y.nama === x.nama))) Object.assign(it, { nama: `${it.nama} (gratis)`, produk: cariProduk(db, `${it.nama} (gratis)`) });
   if (!items.length) kurang.push('Barang apa saja yang dipesan, dan berapa jumlahnya?');
 
   const tanpaQty = items.filter((it) => !qtySah(it.qty, it.satuan || 'Kg'));
   const tanpaSatuan = items.filter((it) => !it.satuan);
-  const tanpaHarga = items.filter((it) => !it.harga && !it.total);
+  const tanpaHarga = items.filter((it) => !it.harga && !it.total && !it.gratis);
   if (tanpaQty.length) kurang.push(`Jumlah ${sebut(tanpaQty.map((it) => it.nama))} berapa?`);
   if (tanpaSatuan.length) kurang.push(`Satuan ${sebut(tanpaSatuan.map((it) => it.nama))} apa? (botol, karton, pack, kg, ...)`);
   if (tanpaHarga.length) kurang.push(`Harga satuan ${sebut(tanpaHarga.map((it) => it.nama))} berapa?`);
   for (const it of items) {
-    if (!it.total || !(it.qty > 0)) continue;
+    if (it.gratis && (it.harga || it.total)) kurang.push(`${it.nama} tertulis gratis, tapi ada harganya ${rupiah(it.harga || it.total)}. Ditagih atau gratis?`);
+    if (it.hargaUntuk) kurang.push(`Harga ${it.nama} ${rupiah(it.harga)} itu ${it.hargaUntuk}?`);
+    if (it.gratis || !it.total || !(it.qty > 0)) continue;
     const per = it.satuan ? ` per ${it.satuan.toLowerCase()}` : '';
     if (!it.harga) kurang.push(`${it.nama}: di PO cuma ada total ${rupiah(it.total)}. Harga satuannya berapa? Kalau dibagi rata ${rupiah(it.total / it.qty)}${per}.`);
     // harga yang dibulatkan ke rupiah boleh selisih paling banyak 1 rupiah per satuan
@@ -192,7 +223,9 @@ function cekPo(db, po) {
   return { toko, namaToko: toko?.nama || namaToko, items, tanggal, kurang };
 }
 
-const inti = (items) => items.map((it) => `${it.produk_id ?? it.produk?.id}|${it.qty}|${it.satuan}|${it.harga}`).sort().join(';');
+/** Yang tercatat di database: barang gratis berharga 0. */
+const hargaCatat = (it) => (it.gratis ? 0 : it.harga);
+const inti = (items) => items.map((it) => `${it.produk_id ?? it.produk?.id}|${it.qty}|${it.satuan}|${hargaCatat(it)}`).sort().join(';');
 
 /** PO lain yang masih berjalan dan sepertinya sama dengan ini. */
 function poKembar(db, lap, cek) {
@@ -243,17 +276,18 @@ function bagianPratinjau(db, lap, peran = []) {
   if (lap.jenis === 'PO' && lap.dok?.po) {
     const cek = cekPo(db, lap.dok.po);
     const baris = cek.items.map((it, i) => {
-      const jumlah = `${it.qty > 0 ? tampilQty(it.qty) : '?'} ${it.satuan || '(satuan?)'}`;
+      const jumlah = it.qty > 0 && it.satuan ? tulisJumlah(it) : `${it.qty > 0 ? tampilQty(it.qty) : '?'} ${it.satuan || '(satuan?)'}`;
+      if (it.gratis) return `${i + 1}. ${it.nama}: ${jumlah}, gratis`;
       return `${i + 1}. ${it.nama}: ${jumlah} × ${it.harga ? rupiah(it.harga) : '?'}${it.harga && it.qty > 0 ? ` = ${rupiah(hitungTotal(it.qty, it.harga))}` : ''}`;
     });
-    const lengkap = cek.items.length && cek.items.every((it) => it.harga && it.qty > 0);
+    const lengkap = cek.items.length && cek.items.every((it) => (it.harga || it.gratis) && it.qty > 0);
     const driver = kirimLib.cariDriver(db, lap.dok.po.driver);
     const rincian = [
       '*Untuk surat jalan & invoice*',
       cek.namaToko ? `Toko: ${cek.namaToko}${cek.toko ? '' : ' (baru)'}` : null,
       lap.dok.po.driver ? `Driver: ${driver.ok ? namaDriver(driver.driver) : lap.dok.po.driver}` : null,
       ...baris,
-      lengkap ? `*Total: ${rupiah(cek.items.reduce((a, it) => a + hitungTotal(it.qty, it.harga), 0))}*` : null,
+      lengkap ? `*Total: ${rupiah(cek.items.reduce((a, it) => a + hitungTotal(it.qty, hargaCatat(it)), 0))}*` : null,
       cek.kurang.length ? '_Baru bisa dicatat setelah yang di bawah ini dijawab._' : null,
     ].filter(Boolean).join('\n');
     const kembar = poKembar(db, lap, cek);
@@ -363,7 +397,7 @@ function buatDokumen({ db, wa, riwayat }) {
         produk = buatProduk(db, it.nama, it.satuan, oleh);
         baru.push(produk.nama);
       } else if (!produk.aktif) db.prepare('UPDATE produk SET aktif = 1 WHERE id = ?').run(produk.id);
-      return { produk_id: produk.id, produk: produk.nama, qty: it.qty, satuan: it.satuan, harga: it.harga };
+      return { produk_id: produk.id, produk: produk.nama, qty: it.qty, satuan: it.satuan, harga: hargaCatat(it), gratis: it.gratis, kemasan: it.kemasan, isi_kemasan: it.isi_kemasan };
     });
     return { toko, items, baru };
   }
@@ -467,7 +501,7 @@ function buatDokumen({ db, wa, riwayat }) {
     if (r.pesanan) hasil.pesananIds.push(r.pesanan.id);
     const keuangan = nomorDenganPeran(db, 'KEUANGAN').filter((n) => n !== pelaku.nomor);
     if (r.pdf_inv && !keuangan.length) for (const n of nomorDenganPeran(db, 'OPERATOR').filter((x) => x !== pelaku.nomor)) await notif.kirimFileKeNomor(n, r.pdf_inv);
-    const baris = [r.invoice ? `🧾 Invoice *${r.invoice.no_inv}* terbit${bolehHarga ? `, total ${rupiah(r.invoice.subtotal)}` : ''}${keuangan.length ? ', keuangan sudah kukabari' : ''}.` : `📦 ${pg.no_sj} dicatat, tapi tidak ada barang yang diterima, jadi tidak ada invoice.`];
+    const baris = [r.invoice ? `🧾 Invoice *${r.invoice.no_inv}* terbit${bolehHarga ? `, total ${rupiah(r.invoice.subtotal)}, jatuh tempo ${tglDMY(r.invoice.jatuh_tempo)}` : ''}${keuangan.length ? ', keuangan sudah kukabari' : ''}.` : `📦 ${pg.no_sj} dicatat, tapi ${r.gratis ? 'semua barangnya gratis' : 'tidak ada barang yang diterima'}, jadi tidak ada invoice.`];
     if (r.selisih.length) baris.push(`${kirimLib.kalimatSelisih(r.selisih)}.`);
     if (r.invoice) hasil.kartu = [{ jenis: kartuLib.JENIS.INVOICE, id: r.invoice.id }];
     if (r.invoice && bolehHarga) baris.push('Balas *kwitansi* kalau perlu kwitansinya.');
@@ -640,7 +674,7 @@ function buatDokumen({ db, wa, riwayat }) {
     }
     if (punyaPeran(ctx.peran, 'OPERATOR', 'DRIVER', 'SALES')) {
       const jalan = kirimLib.daftarPengiriman(db, { status_kirim: 'DIKIRIM', limit: 20 });
-      if (jalan.length) bagian.push(`SURAT JALAN YANG MASIH DI JALAN:\n${jalan.map((pg) => `${pg.no_sj} · ${pg.toko_nama} · ${tglDMY(pg.tanggal)} · ${pg.items.map((it) => `${it.produk} ${tampilQty(it.qty)} ${it.satuan}`).join(', ')}`).join('\n')}`);
+      if (jalan.length) bagian.push(`SURAT JALAN YANG MASIH DI JALAN:\n${jalan.map((pg) => `${pg.no_sj} · ${pg.toko_nama} · ${tglDMY(pg.tanggal)} · ${pg.items.map((it) => `${it.produk} ${tulisJumlah(it)}`).join(', ')}`).join('\n')}`);
     }
     bagian.push(...[batch.konteks(ctx.peran), bayar.konteks(ctx.peran, ctx.pesanDikutip)].filter(Boolean));
     return bagian.length ? `\n\n${bagian.join('\n\n')}` : '';

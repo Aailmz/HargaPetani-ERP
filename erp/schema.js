@@ -832,6 +832,13 @@ function init(db) {
   // Jumlah diterima beda dengan surat jalan: PECAH, DITOLAK, KURANG, LEBIH, LAINNYA (lihat ALASAN_SELISIH di erp/pengiriman.js)
   tambahKolomBilaBelum(db, 'pengiriman_item', 'alasan_selisih', 'TEXT');
   tambahKolomBilaBelum(db, 'pengiriman_item', 'ket_selisih', 'TEXT');
+  // Dipesan per karton tapi dihargai per botol: qty, satuan, dan harga per botol, kemasannya cuma untuk dicetak ("5 Karton isi 24")
+  for (const tabel of ['pesanan_item', 'pengiriman_item']) {
+    tambahKolomBilaBelum(db, tabel, 'kemasan', 'TEXT');
+    tambahKolomBilaBelum(db, tabel, 'isi_kemasan', 'INTEGER');
+  }
+  // Yang tercetak di invoicenya. Kosong untuk invoice dari sebelum formatnya memuat jatuh tempo
+  tambahKolomBilaBelum(db, 'invoice', 'jatuh_tempo', 'TEXT');
   // Pembayaran yang dicatat dari laporan PEMBAYARAN (komunikasi/bayar.js)
   tambahKolomBilaBelum(db, 'pembayaran', 'laporan_id', 'INTEGER REFERENCES laporan(id)');
   const ins = db.prepare(

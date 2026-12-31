@@ -9,6 +9,7 @@ const { getTokoById, logPerubahan } = require('./master');
 const { cocokkanProduk } = require('./match');
 const { normalNomor, punyaPeran } = require('./pengguna');
 const { BULAN, labelPeriode } = require('./invoice');
+const { NAMA_ONGKIR } = require('./satuan');
 const { rupiah, tglDMY, hariIniWIB } = require('../utils');
 
 const STATUS_RETUR = { DICATAT: 'DICATAT', DITERIMA: 'DITERIMA', DIBATALKAN: 'DIBATALKAN' };
@@ -97,6 +98,7 @@ function batchTitipan(db, tokoId) {
       JOIN pengiriman pg ON pg.id = pi.pengiriman_id
       JOIN produk pr ON pr.id = pi.produk_id
       WHERE pg.toko_id = ? AND pg.status = 'AKTIF' AND pg.konsinyasi = 1 AND pg.status_kirim = 'DITERIMA' AND pi.qty > 0
+        AND pi.harga > 0 AND pr.nama <> '${NAMA_ONGKIR}' -- sample gratis dan ongkir bukan titipan
       ORDER BY tanggal, pg.id, pi.id
     `)
     .all(tokoId)

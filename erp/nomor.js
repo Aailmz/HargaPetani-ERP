@@ -2,9 +2,12 @@
 
 const { ddmm, parseTanggalIndo } = require('../utils');
 
+/** Jatuh tempo invoice, dihitung dari tanggal invoicenya. */
+const TEMPO_HARI = 7;
+
 /**
- * BR-02: {DDMM}/{KODE_TOKO}/INV{YYYY}, dengan DDMM dari tanggal pengiriman.
- * Contoh: 21 Nov 2026 + GELAELMT -> 2111/GELAELMT/INV2026.
+ * BR-02: {DDMM}/{KODE_TOKO}-INV/{YYYY}, dengan DDMM dari tanggal invoice.
+ * Contoh: 21 Nov 2026 + GELAELMT -> 2111/GELAELMT-INV/2026. Invoice lama tetap bernomor 2111/GELAELMT/INV2026.
  * BR-03 (ASUMSI): nomor kembar pada toko dan tanggal sama memakai akhiran -1, -2, dst.
  * Nomor yang DIBATALKAN tidak dipakai ulang. Cek nomor dari sumber mana pun.
  */
@@ -18,7 +21,7 @@ function buatNomorInvoice(db, kodeToko, tanggal) {
     throw new Error(`Tanggal tidak valid untuk penomoran: ${tanggal}`);
   }
   const tahun = iso.slice(0, 4);
-  const base = `${ddmm(iso)}/${kode}/INV${tahun}`;
+  const base = `${ddmm(iso)}/${kode}-INV/${tahun}`;
 
   return nomorBebas(db, base);
 }
@@ -55,4 +58,4 @@ function buatNomorDo(db, kodeToko, tanggal) {
   return nomorBebas(db, `DO/${ddmm(iso)}/${kode}/${iso.slice(0, 4)}`);
 }
 
-module.exports = { buatNomorInvoice, buatNomorDo };
+module.exports = { TEMPO_HARI, buatNomorInvoice, buatNomorDo };

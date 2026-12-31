@@ -140,7 +140,7 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
       ownerCtx('chat-1', { kirimFile: async (p) => sentFiles.push(p) })
     );
     assert.equal(rTerima.ok, true, rTerima.pesan);
-    assert.equal(rTerima.invoice.no_inv, '2111/GELAELMT/INV2026');
+    assert.equal(rTerima.invoice.no_inv, '2111/GELAELMT-INV/2026');
     assert.equal(rTerima.pesanan.status, 'SELESAI');
     assert.ok(fs.existsSync(rTerima.pdf_inv));
     assert.equal(sentFiles.length, 2);
@@ -199,14 +199,14 @@ describe('T7: Draft, konfirmasi transaksi tunggal, validasi & hak akses (BR-01, 
 
   it('BR-10: batalkan_pengiriman melakukan soft delete dan mencatat log_perubahan', async () => {
     const rBatal = await eks.batalkan_pengiriman(
-      { no_inv: '2111/GELAELMT/INV2026', alasan: 'uji batal' },
+      { no_inv: '2111/GELAELMT-INV/2026', alasan: 'uji batal' },
       ownerCtx('chat-1')
     );
     assert.equal(rBatal.ok, true);
     assert.equal(rBatal.pengiriman.status, 'DIBATALKAN');
     const po = db.prepare('SELECT status FROM pesanan WHERE id = ?').get(rBatal.pengiriman.pesanan_id);
     assert.equal(po.status, 'DISETUJUI', 'PO kembali ke disetujui setelah invoice dibatalkan');
-    const iv = db.prepare("SELECT status FROM invoice WHERE no_inv = '2111/GELAELMT/INV2026'").get();
+    const iv = db.prepare("SELECT status FROM invoice WHERE no_inv = '2111/GELAELMT-INV/2026'").get();
     assert.equal(iv.status, 'DIBATALKAN', 'Invoice ikut dibatalkan');
 
     const log = db

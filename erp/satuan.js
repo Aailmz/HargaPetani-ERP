@@ -37,6 +37,13 @@ function qtySah(qty, satuan = 'Botol') {
 }
 
 const tampilQty = (n) => String(bulatQty(n)).replace('.', ',');
+/** "5 Karton isi 24", untuk barang yang dipesan per karton tapi dihargai per botol. null kalau bukan, atau jumlahnya tidak genap per karton. */
+const tulisKemasan = (it, qty = it.qty) => (it.isi_kemasan > 0 && qty > 0 && qty % it.isi_kemasan === 0 ? `${qty / it.isi_kemasan} ${it.kemasan} isi ${it.isi_kemasan}` : null);
+/** "120 Botol (5 Karton isi 24)" */
+const tulisJumlah = (it, qty = it.qty) => `${tampilQty(qty)} ${it.satuan || 'Botol'}${tulisKemasan(it, qty) ? ` (${tulisKemasan(it, qty)})` : ''}`;
+/** Ongkos kirim ikut ditagih seperti barang, tapi bukan barang yang dititip atau bisa kurang di jalan. */
+const NAMA_ONGKIR = 'Ongkir';
+const adalahOngkir = (nama) => /^(?:ongkir|ongkos\s*kirim|biaya\s*(?:kirim|pengiriman))\b/i.test(String(nama || '').trim());
 const hitungTotal = (qty, harga) => Math.round(Number(qty) * Number(harga));
 
-module.exports = { MAKS_QTY, rapikanSatuan, bulatQty, qtySah, tampilQty, hitungTotal };
+module.exports = { MAKS_QTY, NAMA_ONGKIR, rapikanSatuan, bulatQty, qtySah, tampilQty, tulisKemasan, tulisJumlah, adalahOngkir, hitungTotal };

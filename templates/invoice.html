@@ -3,247 +3,102 @@
 <head>
 <meta charset="UTF-8">
 <style>
-  @page {
-    size: A4 landscape;
-    margin: 12mm 14mm;
-  }
-  * {
-    box-sizing: border-box;
-  }
-  body {
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 11px;
-    color: #111;
-    margin: 0;
-    padding: 0;
-  }
-  .kop {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-  }
-  .kop img.logo-kiri {
-    height: 52px;
-    object-fit: contain;
-  }
-  .kop img.logo-kanan {
-    height: 54px;
-    object-fit: contain;
-  }
-  .kop .judul {
-    font-size: 26px;
-    font-weight: 700;
-    letter-spacing: 1px;
-    text-align: center;
-  }
-  .kontak {
-    display: flex;
-    justify-content: space-between;
-    font-size: 11px;
-    margin-bottom: 6px;
-  }
-  .kontak .email-link {
-    color: #1a56b0;
-    text-decoration: underline;
-    display: block;
-    margin-top: 2px;
-  }
-  .garis-kop {
-    border: 0;
-    border-top: 2px solid #222;
-    margin: 4px 0 14px 0;
-  }
-  .info-baris {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 16px;
-    gap: 20px;
-  }
-  .blok-kiri {
-    width: 55%;
-  }
-  .label-abu {
-    background: #d9d9d9;
-    font-weight: 700;
-    padding: 4px 8px;
-    font-size: 10.5px;
-    margin-bottom: 6px;
-    display: inline-block;
-    min-width: 280px;
-  }
-  .nama-toko {
-    font-weight: 700;
-    font-size: 11.5px;
-    text-transform: uppercase;
-    margin-bottom: 3px;
-  }
-  .alamat-toko {
-    font-size: 11px;
-    line-height: 1.45;
-    white-space: pre-line;
-  }
-  .blok-kanan {
-    width: 40%;
-  }
-  table.meta {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 11px;
-  }
-  table.meta td.lbl {
-    padding: 4px 8px 4px 0;
-    white-space: nowrap;
-    width: 44%;
-  }
-  table.meta td.val {
-    border: 1px solid #333;
-    padding: 4px 8px;
-    text-align: center;
-    font-weight: 600;
-  }
-  table.barang {
-    width: 100%;
-    border-collapse: collapse;
-    margin-bottom: 0;
-    font-size: 11px;
-  }
-  table.barang thead {
-    display: table-header-group;
-  }
-  table.barang tr {
-    page-break-inside: avoid;
-  }
-  table.barang th {
-    background: #d9d9d9;
-    border: 1px solid #333;
-    padding: 6px 8px;
-    font-weight: 700;
-    text-align: center;
-  }
-  table.barang td {
-    border: 1px solid #333;
-    padding: 5px 8px;
-    height: 24px;
-  }
-  td.c { text-align: center; }
-  td.r { text-align: right; }
-  .bawah {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-top: 0;
-    page-break-inside: avoid;
-  }
-  .rekening {
-    width: 40%;
-    padding-top: 28px;
-    font-weight: 700;
-    font-style: italic;
-    font-size: 11px;
-    line-height: 1.7;
-  }
-  .ringkasan-wrap {
-    width: 60%;
-  }
-  table.ringkasan {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 11px;
-  }
-  table.ringkasan td {
-    padding: 5px 8px;
-    border-left: 1px solid #333;
-    border-right: 1px solid #333;
-  }
-  table.ringkasan td.lbl {
-    width: 43%;
-    text-align: center;
-  }
-  table.ringkasan td.val {
-    width: 57%;
-    text-align: right;
-  }
-  table.ringkasan tr.grand td {
-    background: #a6a6a6;
-    border: 1.5px solid #222;
-    font-weight: 700;
-    font-size: 13px;
-    padding: 6px 8px;
-  }
-  .ttd-kanan {
-    text-align: right;
-    margin-top: 46px;
-    padding-right: 40px;
-    font-size: 11px;
-  }
+  {{HURUF}}
+  @page { size: A4 portrait; margin: 20mm 17mm 18mm 17mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Open Sans', Arial, sans-serif; font-size: 10pt; color: #6b7280; }
+  .hijau { color: #23803a; }
+  .garis { border-top: 2px solid #23803a; }
+  .kepala { display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 12px; }
+  .kepala img { display: block; height: 18mm; margin: 0 0 5px -5px; }
+  .kepala .pt { font-size: 15pt; font-weight: 700; color: #23803a; }
+  .kepala .sub { font-size: 9pt; font-weight: 700; color: #6b7280; margin-top: 2px; }
+  .kepala .kanan { text-align: right; font-weight: 700; white-space: nowrap; }
+  .kepala .kanan .judul { font-size: 15pt; }
+  .kepala .kanan .nomor { font-size: 12.5pt; }
+  .tujuan { display: flex; justify-content: space-between; align-items: flex-start; padding-top: 9px; min-height: 118px; }
+  .tujuan .alamat { width: 44%; line-height: 1.6; }
+  .tujuan .alamat .judul { font-weight: 700; color: #1f2937; }
+  .tujuan .alamat .isi { white-space: pre-line; }
+  .kanan-tujuan { width: 52%; }
+  table.tagih { width: 100%; border-collapse: collapse; border: 2px solid #23803a; text-align: center; font-weight: 700; color: #23803a; }
+  table.tagih td { width: 33.33%; background: #e4f2e7; padding: 4px 4px; }
+  table.tagih td.bayar { background: #23803a; color: #fff; }
+  .po { text-align: right; font-size: 9pt; margin-top: 6px; }
+  .barang { min-height: 210px; }
+  table.item { width: 100%; border-collapse: collapse; margin-top: 14px; color: #000; font-weight: 700; }
+  table.item th { background: #23803a; color: #fff; padding: 7px 6px; font-weight: 700; }
+  table.item td { padding: 6px 6px 2px; vertical-align: top; }
+  table.item tr { break-inside: avoid; }
+  table.item .kemasan { font-size: 8.5pt; font-weight: 400; color: #6b7280; }
+  .l { text-align: left; } .c { text-align: center; } .r { text-align: right; }
+  .bawah { display: flex; justify-content: space-between; padding-top: 14px; break-inside: avoid; }
+  .penting { width: 42%; font-size: 9pt; line-height: 1.75; }
+  .penting b { display: block; }
+  .penting .jarak { margin-top: 14px; }
+  .jumlah { width: 52%; }
+  table.total { width: 100%; border-collapse: collapse; font-weight: 700; color: #23803a; }
+  table.total td { padding: 3px 6px; }
+  table.total tr.sisa td { background: #23803a; color: #fff; padding: 5px 6px; }
+  .ttd { width: 62%; margin: 118px auto 0; text-align: center; color: #000; }
+  .ttd .ruang { height: 64px; }
 </style>
 </head>
 <body>
-  <div class="kop">
-    <img class="logo-kiri" src="{{LOGO_ALJABAR}}" alt="Aljabar Sejahtera Asia">
-    <div class="judul">INVOICE</div>
-    <img class="logo-kanan" src="{{LOGO_ELOWRIE}}" alt="Elowrie">
-  </div>
-
-  <div class="kontak">
-    <div>Telp : 0888 0106 1809</div>
+  <div class="kepala">
     <div>
-      Email :
-      <span class="email-link">basyuni.prasetyo@aljabarsejahteraasia.com</span>
+      <img src="{{LOGO_ALJABAR}}" alt="Aljabar Sejahtera Asia">
+      <div class="pt">PT. ALJABAR SEJAHTERA ASIA</div>
+      <div class="sub">FAKTUR PENAGIHAN / SALES INVOICE</div>
     </div>
-    <div style="min-width:140px;">Website :</div>
+    <div class="kanan hijau">
+      <div class="judul">FAKTUR</div>
+      <div class="nomor">{{NO_INV}}</div>
+    </div>
   </div>
-  <hr class="garis-kop">
-
-  <div class="info-baris">
-    <div class="blok-kiri">
-      <div class="label-abu">ALAMAT PENGIRIMAN / ALAMAT PENAGIHAN :</div>
-      <div class="nama-toko">{{NAMA_TOKO}}</div>
-      <div class="alamat-toko">{{ALAMAT_TOKO}}</div>
+  <div class="garis"></div>
+  <div class="tujuan">
+    <div class="alamat">
+      <div class="judul">ALAMAT PENAGIHAN</div>
+      <div>{{NAMA_TOKO}}</div>
+      <div class="isi">{{ALAMAT_TOKO}}</div>
     </div>
-    <div class="blok-kanan">
-      <table class="meta">
-        <tr><td class="lbl">No Invoice #</td><td class="val">{{NO_INV}}</td></tr>
-        <tr><td class="lbl">Tanggal Invoice</td><td class="val">{{TGL_INV}}</td></tr>
-        <tr><td class="lbl">Tanggal Pengiriman</td><td class="val">{{TGL_KIRIM}}</td></tr>
-        <tr><td class="lbl">NO PO #</td><td class="val">{{NO_PO}}</td></tr>
+    <div class="kanan-tujuan">
+      <table class="tagih">
+        <tr><td>TANGGAL</td><td class="bayar">MOHON BAYAR</td><td>JATUH TEMPO</td></tr>
+        <tr><td>{{TANGGAL}}</td><td class="bayar">{{MOHON_BAYAR}}</td><td>{{JATUH_TEMPO}}</td></tr>
       </table>
+      {{NO_PO}}
     </div>
   </div>
-
-  <table class="barang">
-    <thead>
-      <tr>
-        <th style="width:5%;">NO.</th>
-        <th style="width:27%;">NAMA PRODUK</th>
-        <th style="width:6%;">QTY</th>
-        <th style="width:8%;">SATUAN</th>
-        <th style="width:24%;">HARGA SATUAN ( Rp)</th>
-        <th style="width:30%;">JUMLAH ( Rp)</th>
-      </tr>
-    </thead>
-    <tbody>
-      {{BARIS_ITEM}}
-    </tbody>
-  </table>
-
+  <div class="barang">
+    <table class="item">
+      <thead>
+        <tr><th class="l">Keterangan</th><th class="r" style="width:9%;">Qty</th><th class="c" style="width:19%;">Satuan</th><th class="r" style="width:16%;">Harga (Rp.)</th><th class="r" style="width:18%;">Jumlah (Rp.)</th></tr>
+      </thead>
+      <tbody>
+        {{BARIS_ITEM}}
+      </tbody>
+    </table>
+  </div>
+  <div class="garis"></div>
   <div class="bawah">
-    <div class="rekening">
-      Pembayaran Invoice Transfer ke Rekening<br>
-      BNI 2024525461 a.n PT. Aljabar Sejahtera Asia
+    <div class="penting">
+      <b>PENTING:</b>
+      <div class="jarak">Pembayaran hanya dianggap sah dan resmi apabila ditransfer ke rekening berikut:</div>
+      <div class="jarak"><b>Nama Bank : {{BANK}}</b><b>Nomor Rekening : {{NO_REKENING}}</b><b>Atas Nama : {{ATAS_NAMA}}</b></div>
+      <div class="jarak">Kami tidak bertanggung jawab atas pembayaran yang dilakukan selain rekening resmi di atas.</div>
     </div>
-    <div class="ringkasan-wrap">
-      <table class="ringkasan">
-        <tr><td class="lbl">Sub Total</td><td class="val">{{SUBTOTAL}}</td></tr>
-        <tr><td class="lbl">Discount</td><td class="val">-</td></tr>
-        <tr><td class="lbl">PPN</td><td class="val">-</td></tr>
-        <tr class="grand"><td class="lbl">Grand Total</td><td class="val">{{GRAND_TOTAL}}</td></tr>
+    <div class="jumlah">
+      <table class="total">
+        {{BARIS_TOTAL}}
       </table>
+      <div class="ttd">
+        <div>Hormat Kami</div>
+        <div class="ruang"></div>
+        <div>Finance Aljabar Sejahtera Asia</div>
+      </div>
     </div>
   </div>
-
-  <div class="ttd-kanan">Finance Aljabar Sejahtera Asia</div>
 </body>
 </html>

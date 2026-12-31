@@ -194,6 +194,21 @@ describe('Yang ditanyakan dari PO', () => {
   it('yang lengkap tidak ditanya: minuman tanpa satuan berarti botol, kg boleh pecahan', () => {
     assert.equal(kurang([{ ...LEMON, satuan: undefined }, STROBERI, { ...LEMON, produk: 'Pure Lemon 500 ml', total: 300000 }]), '');
   });
+  it('per karton dengan harga per botol dicatat per botol; harga per karton tetap per karton; yang tidak jelas ditanya', () => {
+    const KARTON = { ...LEMON, qty: 5, satuan: 'carton', isi_kemasan: 24, harga: 13000, total: 1560000 };
+    const satu = (item) => { const c = cekPo(db, po([item])); const { qty, satuan, harga, kemasan } = c.items[0]; return [qty, satuan, harga, kemasan, c.kurang.join()]; };
+    assert.deepEqual(satu(KARTON), [120, 'Botol', 13000, 'Karton', '']);
+    assert.deepEqual(satu({ ...KARTON, harga: 312000 }), [5, 'Karton', 312000, undefined, '']);
+    assert.deepEqual(satu({ ...KARTON, total: undefined, harga_per: 'ISI' }), [120, 'Botol', 13000, 'Karton', '']);
+    assert.match(satu({ ...KARTON, total: undefined })[4], /Rp13\.000 itu per botol atau per karton isi 24\?/);
+    assert.match(satu({ ...KARTON, total: 1500000 })[4], /120 × Rp13\.000 = Rp1\.560\.000, tapi totalnya tertulis Rp1\.500\.000/);
+    assert.deepEqual(satu({ ...KARTON, qty: 120, satuan: 'pcs' }), [120, 'Pcs', 13000, undefined, ''], 'jumlahnya sudah per pcs');
+  });
+  it('sample dan ongkir tidak ditanya; gratis tapi ada harganya ditanya', () => {
+    const c = cekPo(db, po([LEMON, { produk: 'Sample RTD 80 ml', qty: 3 }, { ...LEMON, qty: 2, harga: undefined, gratis: true }, { produk: 'ongkos kirim', total: 20000 }]));
+    assert.deepEqual([c.kurang, c.items.map((it) => [it.nama, it.qty, it.satuan, it.harga, it.gratis])], [[], [['Lemon Madu 250 ml', 24, 'Botol', 12500, false], ['Sample RTD 80 ml', 3, 'Botol', null, true], ['Lemon Madu 250 ml (gratis)', 2, 'Botol', null, true], ['Ongkir', 1, 'Resi', 20000, false]]]);
+    assert.match(kurang([{ ...LEMON, gratis: true }]), /tertulis gratis, tapi ada harganya Rp12\.500/);
+  });
   it('kata surat jalan', () => {
     for (const x of ['surat jalan', 'Surat jalannya dong', 'ok, buatin surat jalannya ya', 'bikin SJ', 'gas surat jalan', 'tolong buatkan surat jalan']) assert.ok(SURAT_JALAN.test(x), x);
     for (const x of ['surat jalan toko maju mana?', 'surat jalan salah', 'jangan surat jalan dulu', 'batalin surat jalan', 'surat jalannya belum ada']) assert.ok(!SURAT_JALAN.test(x), x);
@@ -208,7 +223,7 @@ describe('Surat jalan dan invoice', () => {
     assert.equal(satuPo().status, 'DIKIRIM');
     assert.equal(pdfKe(ADMIN).length, 1, 'PDF surat jalan ke operator');
     assert.match(teksKe(ADMIN), /Alamat Toko Maju Bekasi belum ada/);
-    assert.doesNotMatch(teksKe(DRIVER), /Rp/, 'driver tidak melihat harga');
+    assert.doesNotMatch(teksKe(DRIVER), /Rp/, 'harganya cukup di PDF surat jalannya');
 
     // tanpa foto dari driver: laporan masuk, invoice belum
     const terima = { no_do: no_sj, item: [{ produk: 'lemon madu', qty: 22 }], penerima: 'Bu Sri' };
@@ -237,6 +252,66 @@ describe('Surat jalan dan invoice', () => {
     await chat({ dari: ADMIN, teks: 'minta invoice toko maju' }, [['kirim_ulang_dokumen', { no_inv: inv.no_inv, jenis: 'INVOICE' }]], '[SELESAI]');
     assert.deepEqual([ke(ADMIN).length, pdfKe(ADMIN).length], [1, 1]);
     assert.match(pdfKe(ADMIN)[0], /^INV-/);
+  });
+
+  it('karton, sample gratis, dan ongkir: tampil benar dari pratinjau sampai invoice, dan bisa dikoreksi', async () => {
+    const KARTON = { ...LEMON, qty: 5, satuan: 'karton', isi_kemasan: 24, harga: 13000, total: 1560000 };
+    const isi = (karton) => po([karton, { produk: 'Sample RTD 80 ml', qty: 3 }, { produk: 'Ongkir', harga: 20000 }]);
+    await kirimPo(ADMIN, isi({ ...KARTON, qty: 6, total: 1872000 }));
+    assert.match(teksKe(ADMIN), /1\. Lemon Madu 250 ml: 144 Botol \(6 Karton isi 24\) × Rp13\.000 = Rp1\.872\.000\n2\. Sample RTD 80 ml: 3 Botol, gratis\n3\. Ongkir: 1 Resi × Rp20\.000 = Rp20\.000\n\*Total: Rp1\.892\.000/);
+    await chat({ dari: ADMIN, teks: 'eh 5 karton' }, [['ubah_laporan', { id: idLap(), isi: '1. Lemon Madu 250 ml: 5 karton isi 24', po: isi(KARTON) }]], '[SELESAI]');
+    await ok(ADMIN);
+    assert.deepEqual([satuPo().subtotal, satuPo().items.map((it) => it.harga)], [1580000, [13000, 0, 20000]]);
+
+    await ok(ADMIN, 'surat jalan');
+    assert.match(teksKe(DRIVER), /Lemon Madu 250 ml · 120 Botol \(5 Karton isi 24\)/);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM harga WHERE harga = 0').get().n, 0, 'sample bukan riwayat harga jual');
+    await chat({ dari: FIKRI, isi: foto('toko maju terima 4 karton, 1 karton ditolak') }, [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Diterima', isi: 'Diterima 4 karton.', terima: { no_do: sj().no_sj, item: [{ produk: 'lemon madu', qty: 96, alasan: 'DITOLAK' }] } }]], '[SELESAI]');
+    await ok(FIKRI);
+    const inv = db.prepare('SELECT * FROM invoice').get();
+    assert.deepEqual([inv.subtotal, (Date.parse(inv.jatuh_tempo) - Date.parse(inv.tanggal)) / 86400000], [96 * 13000 + 20000, 7]);
+    assert.match(inv.no_inv, /^\d{4}\/[A-Z0-9]+-INV\/\d{4}$/);
+    assert.match(teksKe(FIKRI), /total Rp1\.268\.000, jatuh tempo \d\d\/\d\d\/\d{4}/);
+  });
+
+  it('kirim sebagian: ongkir ikut yang pertama; sample dan ongkir bukan titipan; invoice lama tetap ketemu, yang baru dicetak ulang kalau sudah dicicil', async () => {
+    const kirim = require('../erp/pengiriman');
+    const { getInvoice } = require('../erp/invoice');
+    const p = await kirimPo(ADMIN, po([LEMON, { produk: 'Sample RTD 80 ml', qty: 3 }, { produk: 'Ongkir', harga: 20000 }]));
+    db.prepare("UPDATE toko SET jenis = 'KONSINYASI' WHERE id = ?").run(p.toko_id);
+    const ctx = { peran: ['OPERATOR'], pengirimNama: 'Ani' };
+    const d = await kirim.buatDo(db, p.no_po, { driver: 'Danu', item: [{ produk: 'Lemon Madu 250 ml', qty: 10 }, { produk: 'Sample RTD 80 ml', qty: 3 }] }, ctx, { skipPdf: true });
+    assert.deepEqual(d.items.map((it) => [it.produk, it.qty]), [['Lemon Madu 250 ml', 10], ['Sample RTD 80 ml', 3], ['Ongkir', 1]]);
+    const { invoice } = await kirim.laporTerima(db, d.pengiriman.no_sj, {}, ctx);
+    assert.equal(require('../erp/konsinyasi').sisaTitipanDo(db, d.pengiriman.id), 10);
+
+    const cetak = async () => { const { pdf_inv } = await kirim.ambilDokumenPengiriman(db, invoice.no_inv); return fs.statSync(pdf_inv).mtimeMs; };
+    const pertama = await cetak();
+    assert.equal(await cetak(), pertama, 'belum ada yang berubah: file yang sama');
+    db.prepare('UPDATE invoice SET terbayar = 50000 WHERE id = ?').run(invoice.id);
+    const kedua = await cetak();
+    assert.ok(kedua > pertama, 'sisa tagihannya berubah: dicetak ulang');
+
+    db.prepare("UPDATE invoice SET no_inv = '2111/TOKOMAJU/INV2026', jatuh_tempo = NULL WHERE id = ?").run(invoice.id);
+    assert.equal(getInvoice(db, 'inv 2111/tokomaju/inv2026').id, invoice.id);
+    const { pdf_inv } = await kirim.ambilDokumenPengiriman(db, d.pengiriman.no_sj);
+    assert.equal(fs.statSync(pdf_inv).mtimeMs, kedua, 'invoice format lama tidak dicetak ulang');
+  });
+
+  it('semua barangnya ditolak: ongkirnya tidak ditagih; semuanya sample: tidak ada invoice dan alasannya jelas', async () => {
+    const terima = async (item) => { await chat({ dari: FIKRI, isi: foto('sampai') }, [['siapkan_laporan', { jenis: 'PENGIRIMAN', judul: 'Diterima', isi: 'Sampai.', terima: { no_do: db.prepare('SELECT no_sj FROM pengiriman ORDER BY id DESC').get().no_sj, item } }]], '[SELESAI]'); await ok(FIKRI); };
+    await kirimPo(ADMIN, po([LEMON, { produk: 'Ongkir', harga: 20000 }]));
+    await ok(ADMIN, 'surat jalan');
+    await terima([{ produk: 'lemon madu', qty: 0, alasan: 'DITOLAK' }]);
+    assert.match(teksKe(FIKRI), /tidak ada barang yang diterima, jadi tidak ada invoice/);
+
+    S.kiriman = [];
+    await chat({ dari: ADMIN, teks: 'sample 3 rtd 80 ml ke sinar jaya' }, laporanPo(po([{ produk: 'Sample RTD 80 ml', qty: 3 }], { toko: 'Sinar Jaya Depok' })), '[SELESAI]');
+    await ok(ADMIN);
+    await ok(ADMIN, 'surat jalan');
+    await terima();
+    assert.match(teksKe(FIKRI), /semua barangnya gratis, jadi tidak ada invoice/);
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM invoice').get().n, 0);
   });
 
   it('PO dari operator: sales lain boleh melaporkan barangnya diterima, asal ada fotonya', async () => {

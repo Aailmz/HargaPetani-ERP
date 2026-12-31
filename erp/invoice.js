@@ -1,5 +1,6 @@
 // Tahap 3: invoice (terbit saat barang diterima toko) dan tukar faktur.
-// Tukar faktur dideklarasikan sales/BMA ke bot, lalu dikonfirmasi keuangan. Tidak ada jatuh tempo (pengingat di tahap 4).
+// Tukar faktur dideklarasikan sales/BMA ke bot, lalu dikonfirmasi keuangan. Jatuh tempo (nomor.js) cuma
+// tercetak di invoicenya; pengingat tagihan tetap mingguan untuk semua yang belum lunas (tahap 4).
 
 const { getTokoById, logPerubahan } = require('./master');
 const { catatEvent, LABEL_TUKAR_FAKTUR } = require('./pesanan');
@@ -69,7 +70,7 @@ function formatKartuInvoice(iv, opts = {}) {
   if (opts.judul) lines.push(opts.judul);
   lines.push(`🧾 *${iv.no_inv}* · ${iv.status === 'DIBATALKAN' ? 'Dibatalkan' : LABEL_TUKAR_FAKTUR[iv.tukar_faktur]}`);
   lines.push(`Toko: *${iv.toko_nama}*${iv.no_po ? ` · PO ${iv.no_po}` : ''}${iv.sales_nama ? ` · Sales: ${iv.sales_nama}` : ''}`);
-  lines.push(`Tanggal: ${tglDMY(iv.tanggal)}${iv.no_sj ? ` · ${iv.no_sj}` : ''} · Total: *${rupiah(iv.subtotal)}*`);
+  lines.push(`Tanggal: ${tglDMY(iv.tanggal)}${iv.jatuh_tempo ? ` · Jatuh tempo: ${tglDMY(iv.jatuh_tempo)}` : ''}${iv.no_sj ? ` · ${iv.no_sj}` : ''} · Total: *${rupiah(iv.subtotal)}*`);
   if (iv.retur) lines.push(`Dipotong retur ${rupiah(iv.retur)} → tagihan *${rupiah(iv.tagihan)}*`);
   if (iv.jenis === 'KONSINYASI' && iv.titipan_sisa != null) {
     lines.push(iv.titipan_sisa > 0 ? `Konsinyasi · titipan sisa ${iv.titipan_sisa} botol (tukar faktur setelah habis)` : 'Konsinyasi · titipan sudah habis, siap tukar faktur');

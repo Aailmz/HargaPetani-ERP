@@ -95,6 +95,7 @@ PESAN BOT DI GRUP (pengirim ini operator, jadi boleh):
 
 /** Harga di PO dipakai apa adanya untuk invoice, jadi yang tidak jelas ditanyakan sistem. */
 const ATURAN_HARGA = `- Harga di PO adalah harga jual PER SATUAN, dan dipakai untuk invoice. Salin ke isi laporan dan ke po apa adanya. Yang tertulis cuma total, ada dua versi, atau tidak jelas per satuan apa: kosongkan harganya di po (total diisi kalau tertulis). Ada diskon: kosongkan harganya, lalu tanya harga satuan setelah diskon di pertanyaan. Jangan membagi, menebak, atau memakai harga dari PO lain.
+- Barang per karton yang isinya tertulis ("5 karton isi 24", kolom UOM 24): qty 5, satuan karton, isi_kemasan 24, harga dan total apa adanya; sistem yang mengalikan. Sample, bonus, atau barang gratis: gratis true, tidak perlu tanya harganya. Ongkir yang ditagih ke toko ikut jadi item.
 - Toko, jumlah, satuan, dan harga yang kurang di po ditanyakan otomatis oleh sistem di pratinjau, jadi jangan ditulis lagi di pertanyaan. PO baru tercatat setelah semuanya terjawab. Jawaban pengirim diterapkan dengan ubah_laporan ke draf itu, isi dan po sekaligus.`;
 const TANPA_HARGA = '- JANGAN PERNAH menanyakan atau mempermasalahkan harga barang, total harga, diskon, atau cara bayar pada PO. Kalau pengirim menulis harga, salin apa adanya. Kalau tidak menulis, diam saja.';
 

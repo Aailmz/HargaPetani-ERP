@@ -7,12 +7,12 @@ const fs = require('fs');
 const path = require('path');
 const { getTokoById, logPerubahan } = require('./master');
 const { getPesanan, catatEvent, STATUS, LABEL_STATUS } = require('./pesanan');
-const { buatNomorInvoice, buatNomorDo } = require('./nomor');
+const { TEMPO_HARI, buatNomorInvoice, buatNomorDo } = require('./nomor');
 const { buatDokumenPengiriman, buatPdfSuratJalan, buatPdfInvoice } = require('./dokumen');
 const { cocokkanProduk } = require('./match');
 const { normalNomor, punyaPeran, daftarPengguna } = require('./pengguna');
-const { bulatQty, tampilQty, qtySah, hitungTotal } = require('./satuan');
-const { rupiah, tglDMY, hariIniWIB, parseTanggalIndo } = require('../utils');
+const { bulatQty, tampilQty, tulisJumlah, adalahOngkir, qtySah, hitungTotal } = require('./satuan');
+const { rupiah, tglDMY, hariIniWIB, geserHari, parseTanggalIndo } = require('../utils');
 
 const STATUS_KIRIM = { DIKIRIM: 'DIKIRIM', DITERIMA: 'DITERIMA' };
 /** Kenapa jumlah yang diterima toko beda dengan surat jalan. */
@@ -115,11 +115,11 @@ function formatKartuDo(pg, opts = {}) {
   pg.items.forEach((it, i) => {
     const kirim = it.qty_kirim ?? it.qty;
     const diterima = pg.status_kirim === STATUS_KIRIM.DITERIMA && it.qty !== kirim ? ` → diterima ${tampilQty(it.qty)}${teksAlasan(it.alasan_selisih, it.ket_selisih) ? ` (${teksAlasan(it.alasan_selisih, it.ket_selisih)})` : ''}` : '';
-    lines.push(`${i + 1}. ${it.produk} · ${tampilQty(kirim)} ${it.satuan || 'Botol'}${diterima}`);
+    lines.push(`${i + 1}. ${it.produk} · ${tulisJumlah(it, kirim)}${diterima}`);
   });
   if (pg.status_kirim === STATUS_KIRIM.DITERIMA) {
     lines.push(`Diterima ${tglDMY(pg.tanggal_terima)}${pg.penerima ? ` oleh ${pg.penerima}` : ''}${pg.dilaporkan_oleh ? ` · dilaporkan ${pg.dilaporkan_oleh}` : ''}`);
-    if (pg.invoice) lines.push(`🧾 Invoice *${pg.invoice.no_inv}* · ${rupiah(pg.invoice.subtotal)}`);
+    if (pg.invoice) lines.push(`🧾 Invoice *${pg.invoice.no_inv}* · ${rupiah(pg.invoice.subtotal)}${pg.invoice.jatuh_tempo ? ` · jatuh tempo ${tglDMY(pg.invoice.jatuh_tempo)}` : ''}`);
   }
   if (opts.petunjuk) lines.push(opts.petunjuk);
   return lines.join('\n');
@@ -199,6 +199,7 @@ function dataDokumen(toko, pg, items, extra = {}) {
     no_inv: pg.no_inv,
     no_sj: pg.no_sj,
     no_po_toko: pg.no_po_toko || '',
+    driver_nama: pg.driver_nama,
     subtotal: pg.subtotal,
     items,
     ...extra,
@@ -222,7 +223,7 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
   if (!toko?.kode) return { ok: false, pesan: `Toko ${p.toko_nama} belum punya kode, lengkapi dulu kodenya.` };
 
   // Item yang dikirim: default seluruh sisa
-  const semuaSisa = p.items.filter((it) => it.sisa > 0).map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.sisa, satuan: it.satuan || 'Botol', harga: it.harga, sisa: it.sisa }));
+  const semuaSisa = p.items.filter((it) => it.sisa > 0).map((it) => ({ produk_id: it.produk_id, produk: it.produk, qty: it.sisa, satuan: it.satuan || 'Botol', harga: it.harga, kemasan: it.kemasan, isi_kemasan: it.isi_kemasan, sisa: it.sisa }));
   let kirim = semuaSisa;
   if (Array.isArray(args.item) && args.item.length) {
     const pilih = [];
@@ -235,7 +236,8 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
       if (qty > it.sisa) return { ok: false, pesan: `${it.produk} di PO ${p.no_po} tinggal ${tampilQty(it.sisa)}. Kalau memang mau kirim lebih, ubah PO-nya dulu.` };
       pilih.push({ ...it, qty });
     }
-    kirim = pilih;
+    // ongkir ditagih di pengiriman pertama, bukan ditinggal sebagai sisa PO
+    kirim = [...pilih, ...semuaSisa.filter((it) => adalahOngkir(it.produk) && !pilih.some((x) => x.produk_id === it.produk_id))];
   }
   if (!kirim.length) return { ok: false, pesan: `Tidak ada barang PO ${p.no_po} yang belum dikirim.` };
 
@@ -268,11 +270,11 @@ async function buatDo(db, input, args = {}, ctx = {}, opts = {}) {
     const id = Number(r.lastInsertRowid);
     if (typeof opts.afterInsertHook === 'function') opts.afterInsertHook(id);
 
-    const insItem = db.prepare("INSERT INTO pengiriman_item (pengiriman_id, produk_id, qty, qty_kirim, satuan, harga, total) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    const insItem = db.prepare("INSERT INTO pengiriman_item (pengiriman_id, produk_id, qty, qty_kirim, satuan, harga, total, kemasan, isi_kemasan) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const insHarga = db.prepare("INSERT INTO harga (toko_id, produk_id, harga, tanggal, sumber) VALUES (?, ?, ?, ?, 'PENGIRIMAN')");
     for (const it of kirim) {
-      insItem.run(id, it.produk_id, it.qty, it.qty, it.satuan, it.harga, hitungTotal(it.qty, it.harga));
-      insHarga.run(toko.id, it.produk_id, it.harga, tanggal);
+      insItem.run(id, it.produk_id, it.qty, it.qty, it.satuan, it.harga, hitungTotal(it.qty, it.harga), it.kemasan || null, it.isi_kemasan || null);
+      if (it.harga > 0) insHarga.run(toko.id, it.produk_id, it.harga, tanggal); // sample gratis bukan harga jualnya
     }
     catatEvent(db, p.id, { aksi: 'DO_DIBUAT', dari: p.status, ctx, catatan: `${noDo}${sebagian ? ', sebagian' : ''}${drv.driver ? `, driver ${drv.driver.nama || drv.driver.nomor}` : ''}` });
     const pesanan = sinkronStatusPesanan(db, p.id, ctx);
@@ -351,6 +353,11 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
     else alasan.delete(it.id);
   }
 
+  // semua barangnya ditolak: ongkirnya tidak ditagih sendirian
+  const barang = pg.items.filter((it) => !adalahOngkir(it.produk));
+  const adaDiterima = pg.items.some((it) => terima.get(it.id) > 0) && (!barang.length || barang.some((it) => terima.get(it.id) > 0));
+  if (!adaDiterima) for (const it of pg.items) terima.set(it.id, 0);
+
   const foto = (opts.foto || []).filter(Boolean);
   if (!foto.length && !operator) {
     return { ok: false, perlu_foto: true, no_do: pg.no_sj, pesan: `Kirim foto surat jalan ${pg.no_sj} yang sudah ditandatangani toko ya, sebagai bukti terima.` };
@@ -388,8 +395,8 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
       if (subtotal > 0) {
         const noInv = buatNomorInvoice(db, toko.kode, tanggal);
         const r = db
-          .prepare('INSERT INTO invoice (no_inv, pengiriman_id, pesanan_id, toko_id, tanggal, subtotal, dibuat_oleh_nama, sales_nomor, sales_nama, jenis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(noInv, pg.id, pg.pesanan_id || null, pg.toko_id, tanggal, subtotal, oleh, pg.sales_nomor || null, pg.sales_nama || null, konsinyasi ? 'KONSINYASI' : 'PENGIRIMAN');
+          .prepare('INSERT INTO invoice (no_inv, pengiriman_id, pesanan_id, toko_id, tanggal, subtotal, dibuat_oleh_nama, sales_nomor, sales_nama, jenis, jatuh_tempo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(noInv, pg.id, pg.pesanan_id || null, pg.toko_id, tanggal, subtotal, oleh, pg.sales_nomor || null, pg.sales_nama || null, konsinyasi ? 'KONSINYASI' : 'PENGIRIMAN', geserHari(tanggal, TEMPO_HARI));
         db.prepare('UPDATE pengiriman SET no_inv = ? WHERE id = ?').run(noInv, pg.id);
         invoice = db.prepare('SELECT * FROM invoice WHERE id = ?').get(r.lastInsertRowid);
       }
@@ -404,7 +411,7 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
       }
       const sesudah = getPengiriman(db, pg.id);
       logPerubahan(db, { oleh, aksi: 'LAPOR_TERIMA', tabel: 'pengiriman', rec_id: pg.id, sebelum: { items: pg.items }, sesudah: { items: sesudah.items, invoice } });
-      hasil = { pengiriman: sesudah, invoice, pesanan, selisih, konsinyasi: konsinyasi && subtotal > 0 };
+      hasil = { pengiriman: sesudah, invoice, pesanan, selisih, gratis: adaDiterima && !invoice, konsinyasi: konsinyasi && subtotal > 0 };
     })();
   } catch (err) {
     if (err.message === 'SUDAH_DIPROSES') return { ok: false, sudah: true, pesan: `${pg.no_sj} barusan sudah dilaporkan orang lain.` };
@@ -416,7 +423,7 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
     const itemsInv = hasil.pengiriman.items.filter((it) => it.qty > 0);
     pdf_inv = await cobaPdf(() =>
       buatPdfInvoice(
-        dataDokumen(toko, { ...hasil.pengiriman, tanggal: hasil.invoice.tanggal, no_inv: hasil.invoice.no_inv }, itemsInv, { tanggal_kirim: hasil.pengiriman.tanggal }),
+        dataDokumen(toko, { ...hasil.pengiriman, tanggal: hasil.invoice.tanggal, no_inv: hasil.invoice.no_inv }, itemsInv, { jatuh_tempo: hasil.invoice.jatuh_tempo }),
         opts.dirDokumen,
       ),
     );
@@ -430,7 +437,7 @@ async function laporTerima(db, input, args = {}, ctx = {}, opts = {}) {
   const lines = [formatKartuDo(hasil.pengiriman, { judul: '✅ *BARANG DITERIMA TOKO*' })];
   if (hasil.selisih.length) lines.push(`⚠️ ${kalimatSelisih(hasil.selisih, { kembali: true })}`);
   if (hasil.invoice && !pdf_inv && !opts.skipPdf) lines.push(pesanPdfGagal(hasil.invoice.no_inv));
-  if (!hasil.invoice) lines.push('Tidak ada barang yang diterima, jadi invoice tidak dibuat.');
+  if (!hasil.invoice) lines.push(hasil.gratis ? 'Semua barangnya gratis, jadi invoice tidak dibuat.' : 'Tidak ada barang yang diterima, jadi invoice tidak dibuat.');
   if (hasil.konsinyasi) lines.push('📦 Toko konsinyasi: barang jadi *titipan*. Tukar faktur setelah titipan DO ini habis (terjual/rusak); barang rusak yang diretur memotong invoice ini.');
   if (hasil.pesanan?.ada_sisa && !hasil.pesanan.sisa_ditutup) {
     lines.push(`Sisa PO ${hasil.pesanan.no_po} belum terkirim: ${hasil.pesanan.items.filter((it) => it.sisa > 0).map((it) => `${it.produk} ${tampilQty(it.sisa)}`).join(', ')}`);
@@ -546,9 +553,11 @@ async function ambilDokumenPengiriman(db, noDok, dirDokumen) {
   let pdf_inv = null;
   if (pg.invoice) {
     pdf_inv = pg.invoice.pdf;
-    if (!ada(pdf_inv)) {
+    const { jatuh_tempo, retur, terbayar } = pg.invoice;
+    // format yang memuat sisa tagihan dicetak ulang kalau sisanya sudah berubah
+    if (!ada(pdf_inv) || (jatuh_tempo && (retur || terbayar))) {
       pdf_inv = await buatPdfInvoice(
-        dataDokumen(toko, { ...pg, tanggal: pg.invoice.tanggal, no_inv: pg.invoice.no_inv, subtotal: pg.invoice.subtotal }, pg.items.filter((it) => it.qty > 0), { tanggal_kirim: pg.tanggal }),
+        dataDokumen(toko, { ...pg, tanggal: pg.invoice.tanggal, no_inv: pg.invoice.no_inv, subtotal: pg.invoice.subtotal }, pg.items.filter((it) => it.qty > 0), { jatuh_tempo, retur, terbayar }),
         dirDokumen
       );
       db.prepare('UPDATE invoice SET pdf = ? WHERE id = ?').run(pdf_inv, pg.invoice.id);

@@ -3,213 +3,78 @@
 <head>
 <meta charset="UTF-8">
 <style>
-  @page {
-    size: A4 landscape;
-    margin: 12mm 14mm;
-  }
-  * {
-    box-sizing: border-box;
-  }
-  body {
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 11px;
-    color: #111;
-    margin: 0;
-    padding: 0;
-  }
-  .kop {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-  }
-  .kop img.logo-kiri {
-    height: 52px;
-    object-fit: contain;
-  }
-  .kop img.logo-kanan {
-    height: 54px;
-    object-fit: contain;
-  }
-  .kop .judul {
-    font-size: 24px;
-    font-weight: 700;
-    letter-spacing: 0.5px;
-    text-align: center;
-  }
-  .kontak {
-    display: flex;
-    justify-content: space-between;
-    font-size: 11px;
-    margin-bottom: 6px;
-  }
-  .kontak .email-link {
-    color: #111;
-    text-decoration: underline;
-    display: block;
-    margin-top: 2px;
-  }
-  .garis-kop {
-    border: 0;
-    border-top: 2px solid #222;
-    margin: 4px 0 14px 0;
-  }
-  .info-baris {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 18px;
-    gap: 20px;
-  }
-  .blok-kiri {
-    width: 55%;
-  }
-  .label-abu {
-    background: #d9d9d9;
-    font-weight: 700;
-    padding: 4px 8px;
-    font-size: 10.5px;
-    margin-bottom: 6px;
-    display: inline-block;
-    min-width: 240px;
-  }
-  .nama-toko {
-    font-weight: 700;
-    font-size: 11.5px;
-    text-transform: uppercase;
-    margin-bottom: 3px;
-  }
-  .alamat-toko {
-    font-size: 11px;
-    line-height: 1.45;
-    white-space: pre-line;
-  }
-  .blok-kanan {
-    width: 40%;
-  }
-  table.meta {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 11px;
-  }
-  table.meta td.lbl {
-    padding: 4px 8px 4px 0;
-    white-space: nowrap;
-    width: 38%;
-  }
-  table.meta td.val {
-    border: 1px solid #333;
-    padding: 4px 8px;
-    text-align: center;
-    font-weight: 600;
-    height: 24px;
-  }
-  table.barang {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 11px;
-  }
-  table.barang thead {
-    display: table-header-group;
-  }
-  table.barang tr {
-    page-break-inside: avoid;
-  }
-  table.barang th {
-    background: #d9d9d9;
-    border: 1px solid #333;
-    padding: 6px 8px;
-    font-weight: 700;
-    text-align: center;
-  }
-  table.barang td {
-    border: 1px solid #333;
-    padding: 5px 8px;
-    height: 24px;
-  }
-  td.c { text-align: center; }
-  td.ket {
-    text-align: center;
-    vertical-align: middle;
-    font-weight: 600;
-    font-size: 11.5px;
-  }
-  .ttd-baris {
-    display: flex;
-    justify-content: space-around;
-    margin-top: 46px;
-    page-break-inside: avoid;
-  }
-  .ttd-kolom {
-    width: 24%;
-    text-align: center;
-  }
-  .ttd-garis {
-    border-bottom: 1px solid #222;
-    margin-top: 72px;
-  }
+  {{HURUF}}
+  @page { size: A4 portrait; margin: 10mm 11mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Open Sans', Arial, sans-serif; font-size: 10.5pt; color: #111; }
+  .hijau { color: #23803a; }
+  .kepala { display: flex; justify-content: space-between; align-items: flex-start; }
+  .kiri { width: 54%; }
+  .kop { text-align: center; }
+  .kop img { height: 21mm; display: block; margin: 0 auto 2px; }
+  .kop .pt { font-size: 15.5pt; font-weight: 700; line-height: 1.2; }
+  .kop .alamat { font-size: 9.5pt; line-height: 1.35; }
+  .kepada { margin-top: 5px; }
+  .kepada .baris { border-bottom: 1.6px solid #23803a; min-height: 23px; padding: 2px 4px 1px; }
+  .kepada .baris.label { font-weight: 700; padding-left: 0; }
+  .kanan { width: 41%; }
+  .kanan .judul { font-size: 21pt; font-weight: 700; text-align: center; margin: 14px 0 10px; }
+  table.info { width: 100%; border-collapse: separate; border-spacing: 0 7px; }
+  table.info td { border: 1.6px solid #23803a; height: 38px; padding: 3px 8px; text-align: center; }
+  table.info td.label { width: 43%; background: #23803a; color: #fff; font-size: 9pt; line-height: 1.25; }
+  table.info td.nilai { font-weight: 700; font-size: 10pt; overflow-wrap: anywhere; }
+  table.item { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  table.item th { background: #23803a; color: #fff; border: 1.6px solid #23803a; padding: 9px 4px; font-weight: 600; font-size: 10pt; }
+  table.item td { border: 1.6px solid #23803a; height: 8.1mm; padding: 2px 7px; }
+  table.item tr { break-inside: avoid; }
+  table.item .kemasan { font-size: 8.5pt; color: #444; }
+  table.item td.kosong { border-left: 0; border-bottom: 0; font-size: 9.5pt; font-weight: 600; }
+  table.item td.label { background: #23803a; color: #fff; text-align: center; font-weight: 600; }
+  table.item td.total { font-weight: 700; }
+  .c { text-align: center; } .r { text-align: right; }
+  .ttd { display: flex; justify-content: space-between; margin-top: 12px; break-inside: avoid; }
+  .ttd > div { width: 30%; text-align: center; font-weight: 600; }
+  .ttd .ruang { height: 19mm; }
+  .ttd .nama { display: flex; align-items: flex-end; font-weight: 400; color: #23803a; }
+  .ttd .nama span { flex: 1; border-bottom: 1.6px dotted #23803a; margin: 0 2px 4px; min-height: 1.5em; color: #111; }
 </style>
 </head>
 <body>
-  <div class="kop">
-    <img class="logo-kiri" src="{{LOGO_ALJABAR}}" alt="Aljabar Sejahtera Asia">
-    <div class="judul">SURAT JALAN</div>
-    <img class="logo-kanan" src="{{LOGO_ELOWRIE}}" alt="Elowrie">
-  </div>
-
-  <div class="kontak">
-    <div>Telp : 0888 0106 1809</div>
-    <div>
-      Email :
-      <span class="email-link">basyuni.prasetyo@aljabarsejahteraasia.com</span>
+  <div class="kepala">
+    <div class="kiri">
+      <div class="kop">
+        <img src="{{LOGO_ALJABAR}}" alt="Aljabar Sejahtera Asia">
+        <div class="pt hijau">PT. ALJABAR SEJAHTERA ASIA</div>
+        <div class="alamat hijau">Jl. Palakali Pertokoan Orchid Green Village No. 02<br>Kecamatan Beji Kota Depok</div>
+      </div>
+      <div class="kepada">
+        <div class="baris label hijau">Kepada :</div>
+        <div class="baris"><b>{{NAMA_TOKO}}</b></div>
+        <div class="baris">{{ALAMAT_TOKO}}</div>
+      </div>
     </div>
-    <div style="min-width:140px;">Website :</div>
-  </div>
-  <hr class="garis-kop">
-
-  <div class="info-baris">
-    <div class="blok-kiri">
-      <div class="label-abu">ALAMAT PENGIRIMAN :</div>
-      <div class="nama-toko">{{NAMA_TOKO}}</div>
-      <div class="alamat-toko">{{ALAMAT_TOKO}}</div>
-    </div>
-    <div class="blok-kanan">
-      <table class="meta">
-        <tr><td class="lbl">PENGIRIMAN #</td><td class="val">{{NO_SJ}}</td></tr>
-        <tr><td class="lbl">TANGGAL</td><td class="val">{{TGL_KIRIM}}</td></tr>
-        <tr><td class="lbl">PEMESANAN #</td><td class="val"></td></tr>
+    <div class="kanan">
+      <div class="judul hijau">SURAT JALAN</div>
+      <table class="info">
+        <tr><td class="label">NO NOTA</td><td class="nilai">{{NO_SJ}}</td></tr>
+        <tr><td class="label">NO PO</td><td class="nilai">{{NO_PO}}</td></tr>
+        <tr><td class="label">TANGGAL DIKIRIM</td><td class="nilai">{{TGL_KIRIM}}</td></tr>
       </table>
     </div>
   </div>
-
-  <table class="barang">
+  <table class="item">
     <thead>
-      <tr>
-        <th style="width:5%;">NO.</th>
-        <th style="width:27%;">NAMA PRODUK</th>
-        <th style="width:7%;">QTY</th>
-        <th style="width:9%;">SATUAN</th>
-        <th style="width:52%;">KETERANGAN</th>
-      </tr>
+      <tr><th style="width:6%;">No</th><th>Nama Barang</th><th style="width:17%;">Banyaknya</th><th style="width:7%;">Cek</th><th style="width:16%;">Harga Satuan</th><th style="width:18%;">Jumlah</th></tr>
     </thead>
     <tbody>
       {{BARIS_ITEM}}
+      <tr><td class="kosong hijau" colspan="4">{{KETERANGAN}}</td><td class="label">Total</td><td class="r total">{{TOTAL}}</td></tr>
     </tbody>
   </table>
-
-  <div class="ttd-baris">
-    <div class="ttd-kolom">
-      <div>Diterima Oleh</div>
-      <div class="ttd-garis"></div>
-    </div>
-    <div class="ttd-kolom">
-      <div>Dikirim Oleh</div>
-      <div class="ttd-garis"></div>
-    </div>
-    <div class="ttd-kolom">
-      <div>Gudang</div>
-      <div class="ttd-garis"></div>
-    </div>
+  <div class="ttd hijau">
+    <div>Di Terima Dengan Baik<div class="ruang"></div><div class="nama">(<span></span>)</div></div>
+    <div>Driver<div class="ruang"></div><div class="nama">(<span>{{DRIVER}}</span>)</div></div>
+    <div>Hormat Kami<div class="ruang"></div><div class="nama">(<span></span>)</div></div>
   </div>
 </body>
 </html>

@@ -8,6 +8,7 @@ const { TOOLS_SIARAN, TOOLS_BALAS_SIARAN, buatEksekutorSiaran } = require('./sia
 const { TOOLS_JADWAL, buatEksekutorJadwal } = require('./jadwal-tools');
 const { toolsHapus, buatEksekutorHapus } = require('./hapus-pesan');
 const rutin = require('./rutin');
+const { toolsLampau, buatEksekutorLampau } = require('./lampau');
 const { TANDA_TERUSAN } = require('./pengirim');
 const { DATA_PO, DATA_TERIMA } = require('./dokumen');
 const { DATA_BATCH } = require('./batch');
@@ -100,7 +101,7 @@ function toolsUntuk(ctx) {
   const jadwalCanvassing = rutin.boleh(ctx.peran) ? rutin.TOOLS_RUTIN : [];
   // tugas di grup hanya untuk grup tim, dan hanya untuk orang yang terdaftar
   if (ctx.grup) return [...TOOLS_GRUP, ...(ctx.grup.tim.length && ctx.peran.length ? TOOLS_TUGAS : []), ...(ctx.grup.tim.includes('CANVASSING') ? jadwalCanvassing : []), ...(operator ? toolsHapus(ctx) : [])];
-  return [...(ctx.dok ? [...toolsLaporanDok(ctx.dok.batch.boleh(ctx.peran), ctx.dok.bayar.boleh(ctx.peran)), ...ctx.dok.tools(ctx.peran)] : TOOLS_LAPORAN), ...TOOLS_TUGAS, ...jadwalCanvassing, ...(operator ? [...TOOLS_OPERATOR, ...toolsHapus(ctx)] : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
+  return [...(ctx.dok ? [...toolsLaporanDok(ctx.dok.batch.boleh(ctx.peran), ctx.dok.bayar.boleh(ctx.peran)), ...ctx.dok.tools(ctx.peran)] : TOOLS_LAPORAN), ...TOOLS_TUGAS, ...jadwalCanvassing, ...(operator ? [...TOOLS_OPERATOR, ...toolsHapus(ctx)] : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : []), ...toolsLampau(ctx)];
 }
 
 /** Pesan terakhir bot ke orang ini adalah pertanyaan "ini balasan, laporan, atau tugas?", bukan terusan dari orang lain. */
@@ -317,6 +318,7 @@ function buatEksekutor(ctx) {
     ...buatEksekutorJadwal(ctx),
     ...buatEksekutorHapus(ctx),
     ...rutin.buatEksekutorRutin(ctx),
+    ...buatEksekutorLampau(ctx),
     ...(ctx.dok ? ctx.dok.eksekutor(ctx) : {}),
 
     async atur_pengguna(args) {

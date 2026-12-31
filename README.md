@@ -170,6 +170,15 @@ Pemasangan, sekali saja:
 - Tab tanpa kolom Foto dilewati. Kolomnya harus tepat setelah kolom terakhir yang diisi bot.
 - Laporan yang ditarik tidak menghapus fotonya di Drive.
 
+### Data lampau
+
+Riwayat grup PO dan Payment dari sebelum laporan dicatat lewat bot bisa ditanyakan di chat pribadi: "Toko Maju pernah order apa aja?", "total Lemon Madu bulan Juli", "transfer Toko Maju bulan lalu".
+
+- **Siapa:** PO untuk sales, keuangan, dan operator. Pembayaran dan chat aslinya hanya untuk keuangan dan operator. Di grup tidak dijawab.
+- **Memuat datanya:** `node scripts/muat-lampau.js <file.json>`. Aman dijalankan ulang dan saat bot menyala, karena isinya diganti seluruhnya. Filenya berisi chat asli, jadi jangan masuk git. Selama belum dimuat, bot tidak menawarkan pencarian ini.
+- **Terpisah** dari PO, invoice, dan tagihan yang berjalan (tabel `lampau_*`), jadi tidak mengubah tagihan, stok, atau nomor dokumen. Harganya tidak dipakai untuk PO baru.
+- Yang masih meragukan tetap tercatat dengan alasannya. Kiriman yang sengaja dilewati ada di `lampau_dilewati`.
+
 ---
 
 # Mode ERP dan dump (`MODE_BOT=erp`)

@@ -637,6 +637,77 @@ CREATE TABLE IF NOT EXISTS pesan_rutin (
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Riwayat grup PO dan Payment dari ekspor WhatsApp (erp/lampau.js). Terpisah dari pesanan dan pembayaran yang berjalan.
+-- cari*: teks yang sudah dinormalkan untuk pencarian. sudah_ada: nomor DUMP/LAP kalau kejadian yang sama juga sudah tercatat di sana.
+CREATE TABLE IF NOT EXISTS lampau_pesan (
+  sumber TEXT PRIMARY KEY, -- WAPO-YYMMDD-HHMM atau WAPAY-YYMMDD-HHMM, dari jam pesannya
+  grup TEXT NOT NULL,
+  waktu TEXT NOT NULL,
+  pengirim TEXT,
+  teks TEXT,
+  file TEXT,
+  cari TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lampau_po (
+  sumber TEXT PRIMARY KEY,
+  pesan TEXT NOT NULL REFERENCES lampau_pesan(sumber),
+  no_po TEXT,
+  tanggal TEXT NOT NULL,
+  toko TEXT,
+  toko_chat TEXT,
+  sales TEXT,
+  kirim TEXT,
+  total INTEGER, -- total yang tertulis di PO
+  cek TEXT, -- alasan kalau masih perlu dicek
+  catatan TEXT,
+  cara TEXT,
+  tautan TEXT, -- file di Drive
+  sudah_ada TEXT,
+  cari_toko TEXT NOT NULL,
+  cari TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lampau_po ON lampau_po(tanggal);
+CREATE TABLE IF NOT EXISTS lampau_po_item (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  po TEXT NOT NULL REFERENCES lampau_po(sumber),
+  produk TEXT NOT NULL,
+  kategori TEXT NOT NULL,
+  qty REAL,
+  satuan TEXT,
+  harga REAL,
+  asli TEXT,
+  catatan TEXT,
+  cari TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lampau_po_item ON lampau_po_item(po);
+CREATE TABLE IF NOT EXISTS lampau_pembayaran (
+  sumber TEXT PRIMARY KEY,
+  pesan TEXT NOT NULL REFERENCES lampau_pesan(sumber),
+  tanggal TEXT NOT NULL,
+  toko TEXT,
+  toko_chat TEXT,
+  jenis TEXT NOT NULL,
+  bank TEXT,
+  nominal INTEGER,
+  untuk TEXT,
+  nama TEXT,
+  ref TEXT,
+  cek TEXT,
+  catatan TEXT,
+  oleh TEXT,
+  tautan TEXT,
+  sudah_ada TEXT,
+  cari_toko TEXT NOT NULL,
+  cari TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lampau_pembayaran ON lampau_pembayaran(tanggal);
+-- Kiriman yang sengaja tidak dicatat (bukti yang dikirim dua kali, lampiran bukan pembayaran), dengan alasannya
+CREATE TABLE IF NOT EXISTS lampau_dilewati (
+  sumber TEXT PRIMARY KEY,
+  alasan TEXT NOT NULL,
+  isi TEXT
+);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

@@ -7,6 +7,7 @@ const T = require('./tugas');
 const SR = require('./siaran');
 const { kartuJadwal } = require('./atur-jadwal');
 const rutin = require('./rutin');
+const lampau = require('./lampau');
 const { JENIS, TIM, GRUP, labelTujuan } = require('./konfig');
 const { LABEL_PERAN, punyaPeran } = require('../erp/pengguna');
 const { formatWaktu, formatWaktuDb, potong, hariIniWIB, geserHari } = require('../utils');
@@ -161,7 +162,7 @@ ${ctx.dok ? `${aturanDokumen(ctx)}\n` : ''}${aturanTugas(ctx)}
 - Selesai dengan foto atau file bukti: cukup selesaikan_tugas, filenya ikut ke pemberi tugas. Kalau hasilnya berupa laporan untuk tim (hasil kunjungan, penjualan, angka): selesaikan_tugas DAN siapkan_laporan.
 ${aturanHapus(ctx)}
 ${rutin.aturan(ctx)}
-${ctx.isOwner ? `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n` : ''}
+${ctx.isOwner ? `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n` : ''}${lampau.aturan(ctx)}
 YANG TIDAK KAMU PUNYA:
 - ${ctx.dok ? 'Kamu belum punya data stok' : 'Kamu belum punya data stok, harga, tagihan, atau status PO'}. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.${ctx.dok ? '\n- Kamu tidak punya daftar harga. Harga selalu dari PO masing-masing.' : '\n- Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.'}
 ${ctx.isOwner ? '' : `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n`}

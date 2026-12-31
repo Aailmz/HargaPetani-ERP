@@ -7,6 +7,7 @@ const { geserHari } = require('../utils');
 
 const SETERUSNYA = 'SETERUSNYA';
 const PESAN = { type: 'array', items: { type: 'string', enum: Object.keys(A.PESAN) }, description: Object.entries(A.PESAN).map(([k, p]) => `${k} = ${p.nama}`).join('; ') + '.' };
+const BERJAM = Object.keys(A.PESAN).filter((k) => !A.PESAN[k].tanpaJam);
 const GRUP_TIM = { type: 'array', items: { type: 'string', enum: Object.keys(TIM) }, description: 'Isi kalau cuma untuk grup tim tertentu. Kosong = semua tim.' };
 const DARI = { type: 'string', description: 'Tanggal mulai YYYY-MM-DD. Kosong = hari ini.' };
 const SAMPAI = { type: 'string', description: `Tanggal terakhir YYYY-MM-DD, ikut dihitung (sama dengan tanggal mulai kalau cuma sehari). "${SETERUSNYA}" = berlaku terus sampai diubah lagi.` };
@@ -20,7 +21,7 @@ const TOOLS_JADWAL = [
     dari: { type: 'string', description: 'Isi (YYYY-MM-DD) hanya kalau yang dinyalakan tanggal tertentu, misalnya libur Jumat batal. Kosong = akhiri stop yang sedang berjalan mulai sekarang.' },
     sampai: { type: 'string', description: 'Tanggal terakhir YYYY-MM-DD. Kosong = sama dengan dari.' },
   }),
-  tool('ubah_jam_pesan', 'Ganti jam kirim pesan otomatis, untuk seterusnya atau tanggal tertentu saja. Langsung berlaku.', { pesan: PESAN, tim: GRUP_TIM, jam: { type: 'string', description: 'Jam baru HH:MM (WIB, 24 jam).' }, dari: DARI, sampai: SAMPAI }, ['pesan', 'jam', 'sampai']),
+  tool('ubah_jam_pesan', 'Ganti jam kirim pesan otomatis, untuk seterusnya atau tanggal tertentu saja. Langsung berlaku.', { pesan: { ...PESAN, items: { type: 'string', enum: BERJAM } }, tim: GRUP_TIM, jam: { type: 'string', description: 'Jam baru HH:MM (WIB, 24 jam).' }, dari: DARI, sampai: SAMPAI }, ['pesan', 'jam', 'sampai']),
 ];
 
 /** Kunci jadwal yang dimaksud. Menyebut tim saja berarti pesan di grup tim itu, bukan pesan ke chat pribadi. */
@@ -87,6 +88,7 @@ function buatEksekutorJadwal(ctx) {
 
     async ubah_jam_pesan({ pesan, tim, jam, dari, sampai }) {
       if (!pesan?.length) return { error: 'Belum jelas pesan yang mana. Tanyakan.' };
+      if ([].concat(pesan).some((p) => A.PESAN[String(p).trim().toUpperCase()]?.tanpaJam)) return { error: 'Jam jadwal canvassing diatur per jadwal, pakai atur_jadwal_canvassing.' };
       const j = A.bacaJam(jam);
       if (!j) return { error: 'Jamnya tidak terbaca, pakai HH:MM.' };
       const { kunci, error } = pilihKunci(pesan, tim);

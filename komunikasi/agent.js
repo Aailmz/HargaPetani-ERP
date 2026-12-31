@@ -6,6 +6,7 @@ const lapLib = require('./laporan');
 const T = require('./tugas');
 const SR = require('./siaran');
 const { kartuJadwal } = require('./atur-jadwal');
+const rutin = require('./rutin');
 const { JENIS, TIM, GRUP, labelTujuan } = require('./konfig');
 const { LABEL_PERAN, punyaPeran } = require('../erp/pengguna');
 const { formatWaktu, formatWaktuDb, potong, hariIniWIB, geserHari } = require('../utils');
@@ -49,7 +50,7 @@ function aturanTugas(ctx) {
 - Orang yang ditugasi bilang selesai: selesaikan_tugas, beberapa nomor cukup sekali panggil. "Semua selesai" atau "udah semua" tanpa nomor: selesaikan_tugas dengan semua true. Balasan ke daftar tugas tim berarti soal tugas milik pengirim sendiri; tugas orang lain cuma ditandai kalau nomornya dia sebut. Terhambat saat mengerjakan tapi tidak minta tenggat lain: kendala_tugas. Minta diingatkan lagi nanti: ubah_tugas dengan ingatkan. Kalau tugas terbukanya lebih dari satu dan tidak jelas yang mana, tanya sambil menyebut nomornya.
 - Pengirim bilang tugasnya seharusnya di tim atau grup lain ("harusnya di grup Growth", "pindahin ke Growth"): pindah_tim dengan nomor tugas yang dia maksud, juga kalau tugasnya sudah selesai. Tugas orang lain tidak ikut dipindah kecuali dia sebut. Dia cuma minta pesannya dihapus: jangan pindahkan apa pun. Kamu BISA melakukannya, walaupun di obrolan sebelumnya kamu bilang tidak bisa. Jangan buat tugas baru. Rekap di grupnya dibetulkan otomatis, jadi tidak perlu hapus_pesan atau kirim_ulang_rekap lagi. Nomornya tidak disebut: cari dengan daftar_tugas (lingkup TIM, dengan_selesai true).
 - File apa pun (foto, PDF, voice note, video) BISA ikut: lampiran di pesan ini otomatis terkirim ke lawan bicaranya lewat buat_tugas (dikirim lagi saat pengingat), balas_tugas, kendala_tugas, selesaikan_tugas, dan jawab_tenggat. Pemberi tugas mau menambah file: ubah_tugas dengan tambah_lampiran.${ctx.grup ? '' : ' File dari pesan sebelumnya ada di draf laporannya: isi lampiran_dari dengan nomornya, lalu batal_laporan kalau draf itu ternyata bukan laporan.'}
-- Tugas berulang ("tiap Senin") belum bisa. Bilang terus terang dan tawarkan membuat untuk yang terdekat dulu.`;
+- Tugas berulang untuk diri sendiri atau orang tertentu ("ingatin Budi tiap Senin") belum bisa. Bilang terus terang dan tawarkan membuat untuk yang terdekat dulu.${rutin.boleh(ctx.peran) ? ' Yang berulang untuk seluruh tim canvassing bisa, lihat JADWAL CANVASSING.' : ''}`;
 }
 
 function aturanSiaran(ctx) {
@@ -159,6 +160,7 @@ ${ctx.dok ? ATURAN_HARGA : TANPA_HARGA}
 ${ctx.dok ? `${aturanDokumen(ctx)}\n` : ''}${aturanTugas(ctx)}
 - Selesai dengan foto atau file bukti: cukup selesaikan_tugas, filenya ikut ke pemberi tugas. Kalau hasilnya berupa laporan untuk tim (hasil kunjungan, penjualan, angka): selesaikan_tugas DAN siapkan_laporan.
 ${aturanHapus(ctx)}
+${rutin.aturan(ctx)}
 ${ctx.isOwner ? `${aturanSiaran(ctx)}\n${aturanJadwal(ctx)}\n` : ''}
 YANG TIDAK KAMU PUNYA:
 - ${ctx.dok ? 'Kamu belum punya data stok' : 'Kamu belum punya data stok, harga, tagihan, atau status PO'}. Ditanya stok: siapkan laporan STOK supaya tim produksi yang menjawab. Jangan pernah mengarang angkanya.${ctx.dok ? '\n- Kamu tidak punya daftar harga. Harga selalu dari PO masing-masing.' : '\n- Kamu belum bisa membuat dokumen PO, surat jalan, atau invoice.'}
@@ -173,10 +175,10 @@ function promptGrup(ctx) {
   return `Kamu asisten komunikasi tim PT Aljabar Sejahtera Asia di grup WhatsApp "${ctx.grup.nama || '?'}". Kamu baru saja di-tag oleh ${ctx.pengirim.nama}. Sekarang: ${formatWaktu()} (WIB).
 
 ${ctx.grup.tim.length ? `${ctx.peran.length ? aturanTugas(ctx) : 'Orang ini belum terdaftar, jadi kamu belum bisa mencatat tugasnya. Minta dia menghubungi operator untuk didaftarkan.'}
-- Kabar tugas ditampilkan otomatis oleh sistem. Setelah memanggil tool tugas yang berhasil, jawab persis ${SELESAI}. Kalau pesannya cuma basa-basi dan tidak meminta apa-apa, jawab persis ${SELESAI} juga.
+- Kabar tugas dan jadwal ditampilkan otomatis oleh sistem. Setelah memanggil tool tugas atau jadwal yang berhasil, jawab persis ${SELESAI}. Kalau pesannya cuma basa-basi dan tidak meminta apa-apa, jawab persis ${SELESAI} juga.
 - Kamu tidak ingat obrolan sebelumnya di grup. Kalau harus bertanya (misalnya tenggatnya kapan), sebutkan lagi nama orang dan isi tugasnya, lalu minta dia membalas (reply) pesanmu itu.
 - Tugas pribadi tidak dibicarakan di grup.
-${aturanJadwal({ ...ctx, isOwner: false })}
+${ctx.grup.tim.includes('CANVASSING') ? `${rutin.aturan(ctx)}\n` : ''}${aturanJadwal({ ...ctx, isOwner: false })}
 
 LAPORAN:
 ` : ''}${aturanHapus(ctx)}

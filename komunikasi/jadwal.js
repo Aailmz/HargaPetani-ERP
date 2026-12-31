@@ -1,8 +1,10 @@
 // Semua yang berjalan berdasarkan jam di mode komunikasi, dicek tiap menit: pengingat tugas (kapan saja), daftar tugas pagi
-// (grup dan chat pribadi), rekap sore, ringkasan operator, dan pengingat expired. Jam dan liburnya di atur-jadwal.js.
+// (grup dan chat pribadi), rekap sore, ringkasan operator, pengingat expired, dan jadwal canvassing (rutin.js).
+// Jam dan liburnya di atur-jadwal.js.
 
 const T = require('./tugas');
 const A = require('./atur-jadwal');
+const rutin = require('./rutin');
 const { susunPagiPribadi } = require('./rekap-tugas');
 const { kirimRekap, sejakTerakhir } = require('./kirim-rekap');
 const { kirimRingkasan } = require('./ringkasan');
@@ -65,17 +67,21 @@ function buatJadwal({ db, wa }) {
     try {
       const { tanggal } = waktuWib(refDate);
       const kini = T.sekarang(refDate).slice(11);
-      /** Jalankan sekali di hari itu kalau jamnya sudah tiba. Kalau gagal, dicoba lagi menit berikutnya. */
-      const kalauWaktunya = async (kunci, fn) => {
-        const jam = A.jamPada(db, kunci, tanggal);
-        if (!jam || kini < jam || A.sudahJalan(db, kunci, tanggal)) return;
-        if (/^TUGAS_(PAGI|PRIBADI)/.test(kunci) && jam < SIANG && kini >= SIANG) return;
+      /** Jalankan sekali di hari itu. Kalau gagal, dicoba lagi menit berikutnya. */
+      const sekali = async (kunci, fn) => {
+        if (A.sudahJalan(db, kunci, tanggal)) return;
         try {
           await fn();
           db.prepare("INSERT OR IGNORE INTO pengingat_log (jenis, periode, nomor, waktu) VALUES (?, ?, 'jadwal', ?)").run(kunci, tanggal, keUtc(refDate));
         } catch (err) {
           console.error(`❌ Jadwal ${kunci} gagal, dicoba lagi:`, err.message);
         }
+      };
+      const kalauWaktunya = async (kunci, fn) => {
+        const jam = A.jamPada(db, kunci, tanggal);
+        if (!jam || kini < jam) return;
+        if (/^TUGAS_(PAGI|PRIBADI)/.test(kunci) && jam < SIANG && kini >= SIANG) return;
+        await sekali(kunci, fn);
       };
 
       await kalauWaktunya('TUGAS_PRIBADI', () => kirimPagiPribadi(refDate));
@@ -84,6 +90,7 @@ function buatJadwal({ db, wa }) {
         if (!grupUntuk(tim)) continue;
         for (const pesan of ['TUGAS_PAGI', 'TUGAS_SORE']) await kalauWaktunya(`${pesan}:${tim}`, () => kirimRekap(db, wa, { tim, pesan, tanggal, refDate }));
       }
+      for (const r of rutin.jatuhTempo(db, tanggal, kini)) await sekali(`RUTIN:${r.id}`, () => rutin.kirim(db, wa, r, tanggal));
       if (dokumenAktif()) await kalauWaktunya('EXPIRED', () => kirimExpired(db, wa, tanggal, A.hariKerjaBerikut(tanggal)));
       await kalauWaktunya('RINGKASAN', () => kirimRingkasan(db, wa, sejakTerakhir(db, 'RINGKASAN', tanggal, refDate), refDate));
     } catch (err) {

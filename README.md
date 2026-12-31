@@ -100,9 +100,21 @@ Anggota tim = orang dengan peran sales (Canvassing) atau growth (Growth). Perint
 - **Sore 17:00, Senin sampai Jumat, Growth:** per orang, tugas yang belum selesai (tenggatnya sudah lewat atau hari ini), yang selesai sejak rekap sebelumnya, dan jumlah laporan masuknya. Yang ditag cuma yang masih punya tugas belum selesai. Di akhir bot bertanya mana yang sebenarnya sudah selesai.
 - Yang belum selesai muncul lagi di hari kerja berikutnya. Libur nasional tidak dikenali otomatis; owner yang bilang ke bot (lihat Jadwal pesan otomatis).
 - **File:** foto, PDF, voice note, video, atau file apa pun di pesan yang sama ikut ke orangnya saat memberi tugas, membalas, melapor kendala, atau selesai. File tugas dikirim lagi saat pengingat dan bisa diminta ("mana foto des-02?"). File yang dikirim lebih dulu, sebelum bilang itu tugas, tetap bisa dipakai. Di grup, file ikut kalau menempel di pesan yang men-tag bot atau kalau men-tag bot sambil membalas file itu.
-- Tugas berulang ("tiap Senin") belum ada. Pengingat yang gagal terkirim dicoba 5 kali, lalu pemberi tugas diberi tahu.
+- Tugas berulang untuk satu orang ("ingatin Budi tiap Senin") belum ada. Yang berulang untuk tim Canvassing ada di [Jadwal canvassing](#jadwal-canvassing). Pengingat yang gagal terkirim dicoba 5 kali, lalu pemberi tugas diberi tahu.
 
 Datanya di tabel `tugas`, `tugas_pesan`, `tugas_file` (filenya di `data/laporan/`), dan `pesan_grup` (semua pesan bot di grup). Jam bawaannya dari `JAM_TUGAS_PAGI` dan `JAM_TUGAS_SORE`.
+
+### Jadwal canvassing
+
+Pesan berulang ke grup Canvassing. Yang mengatur: operator dan tim canvassing, lewat chat pribadi atau tag bot di grup Canvassing. Langsung berlaku, dan bot menampilkan hari, jam, isi, dan tanggal kirim berikutnya.
+
+- **Buat:** "tiap Senin jam 8 ingetin tim canvassing kirim rute mingguan", "jadwal canvassing: Senin Bekasi, Selasa Depok, jam 7.30", "tiap tanggal 1 dan 15 jam 9 cek display". Bisa dibatasi sampai tanggal tertentu.
+- **Ubah:** "yang Depok pindah ke Kamis", "J-3 jam 9 aja", "J-3 berhenti dulu", "hapus J-3". Daftarnya: "jadwal canvassing apa aja?".
+- **Sabtu dan Minggu** cuma dikirim kalau memang diminta. Tanggal 31 di bulan yang lebih pendek jatuh di hari terakhirnya.
+- **Libur dari owner** berlaku juga di sini. Yang terlewat saat libur tidak disusulkan.
+- **Bot sempat mati:** masih dikirim kalau telatnya maksimal 3 jam.
+
+Datanya di tabel `pesan_rutin`.
 
 ### Siaran (khusus owner)
 
@@ -118,13 +130,13 @@ Datanya di tabel `siaran` dan `siaran_pesan`.
 
 ### Jadwal pesan otomatis (khusus owner)
 
-Lewat chat pribadi, langsung berlaku tanpa restart. Setelah tiap perubahan bot menampilkan jadwal lengkapnya. Yang diatur: daftar tugas pagi di grup, daftar tugas pagi ke chat pribadi, rekap sore di grup, ringkasan ke operator, dan pengingat expired.
+Lewat chat pribadi, langsung berlaku tanpa restart. Setelah tiap perubahan bot menampilkan jadwal lengkapnya. Yang diatur: daftar tugas pagi di grup, daftar tugas pagi ke chat pribadi, rekap sore di grup, ringkasan ke operator, pengingat expired, dan jadwal canvassing (cuma jalan atau berhenti; hari dan jamnya diatur di [Jadwal canvassing](#jadwal-canvassing)).
 
 - **Libur:** "besok libur", "libur 25 Des sampai 1 Jan". Semua pesan di atas berhenti di tanggal itu lalu jalan lagi sendiri. "Besok tetap masuk" membatalkannya.
 - **Stop:** "stop pesan di grup sampai aku bilang lagi", "grup Growth jangan dikirimi rekap sore". "Nyalakan lagi" mengembalikan jam yang terakhir dipakai.
 - **Ganti jam:** "daftar pagi jam 9 aja", "rekap sore Senin depan jam 4", "mulai Senin rekapnya jam 4". Bisa per grup, untuk seterusnya atau tanggal tertentu.
 - **Jam yang sudah lewat** hari itu tidak langsung memicu kiriman; perubahannya mulai hari kerja berikutnya.
-- **Yang tetap jalan saat libur:** pengingat tenggat tugas ke chat pribadi, sama seperti di akhir pekan. Sabtu dan Minggu tidak pernah ada pesan otomatis lain.
+- **Yang tetap jalan saat libur:** pengingat tenggat tugas ke chat pribadi, sama seperti di akhir pekan. Sabtu dan Minggu tidak pernah ada pesan otomatis lain, kecuali jadwal canvassing yang memang diminta di hari itu.
 - Rekap sore dan ringkasan pertama setelah libur mencakup semua yang masuk sejak rekap sebelumnya (paling lama 14 hari).
 
 Datanya di tabel `jadwal_tetap` dan `jadwal_khusus`, mengalahkan nilai di `.env`.

@@ -274,6 +274,12 @@ function buatPengirim({ db, getSock, riwayat }) {
     }
   }
 
+  /** Teks biasa ke grup, tercatat supaya bisa dihapus lewat chat. */
+  async function kirimGrup(grupJid, teks) {
+    const r = await getSock().sendMessage(grupJid, { text: teks });
+    PG.catat(db, grupJid, r?.key?.id, teks);
+  }
+
   /** rekap: kode rekapnya, supaya nanti bisa diganti (lihat kirim-rekap.js). */
   async function kirimDaftarTugas(grupJid, { teks, mentions, ids }, rekap) {
     const r = await getSock().sendMessage(grupJid, { text: teks, mentions });
@@ -281,7 +287,7 @@ function buatPengirim({ db, getSock, riwayat }) {
     tugasLib.catatPesan(db, grupJid, r?.key?.id, ids);
   }
 
-  return { terakhir, kirimTugas, kirimSiaran, tarikSiaran, anggotaGrup, kirimDaftarTugas, hapusPesan, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
+  return { terakhir, kirimTugas, kirimSiaran, tarikSiaran, anggotaGrup, kirimGrup, kirimDaftarTugas, hapusPesan, kirimPribadi, kirimLaporan, tarikLaporan, teruskanBalasan, balas, muatanFile };
 }
 
 module.exports = { buatPengirim, TANDA_TERUSAN };

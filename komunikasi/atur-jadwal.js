@@ -1,6 +1,7 @@
 // Pengaturan pesan otomatis: jam tiap pesan dan kapan berhenti. Bawaannya dari .env, owner mengubahnya lewat chat.
 // Yang berlaku di satu tanggal: jadwal_khusus (tanggal itu saja), lalu jadwal_tetap (mulai tanggal tertentu), lalu .env.
-// Jam ditulis "HH:MM" WIB, null = tidak dikirim. Sabtu dan Minggu tidak pernah ada pesan otomatis.
+// Jam ditulis "HH:MM" WIB, null = tidak dikirim. Sabtu dan Minggu tidak pernah ada pesan otomatis, kecuali jadwal canvassing
+// (rutin.js) yang memang diminta di hari itu. Jamnya sendiri-sendiri, jadi di sini cuma jalan atau berhenti.
 
 const T = require('./tugas');
 const { TIM } = require('./konfig');
@@ -13,9 +14,11 @@ const PESAN = {
   TUGAS_SORE: { nama: 'rekap sore di grup', env: 'JAM_TUGAS_SORE', bawaan: '17:00', perTim: true },
   RINGKASAN: { nama: 'ringkasan laporan ke operator', env: 'RINGKASAN_OPERATOR', bawaan: '17:00' },
   EXPIRED: { nama: 'pengingat expired ke produksi dan operator', env: 'JAM_EXPIRED', bawaan: '08:00' },
+  RUTIN: { nama: 'jadwal canvassing di grup', tanpaJam: true, tim: 'CANVASSING' },
 };
+const JALAN = '24:00'; // pengganti jam untuk yang tanpaJam
 // Grup tiap tim diatur sendiri-sendiri: "TUGAS_PAGI:GROWTH"
-const DAFTAR = Object.entries(PESAN).flatMap(([pesan, p]) => (p.perTim ? Object.keys(TIM).map((tim) => ({ kunci: `${pesan}:${tim}`, pesan, tim })) : [{ kunci: pesan, pesan, tim: null }]));
+const DAFTAR = Object.entries(PESAN).flatMap(([pesan, p]) => (p.perTim ? Object.keys(TIM).map((tim) => ({ kunci: `${pesan}:${tim}`, pesan, tim })) : [{ kunci: pesan, pesan, tim: p.tim || null }]));
 const SEMUA = DAFTAR.map((x) => x.kunci);
 const MAKS_HARI = 100;
 
@@ -27,6 +30,7 @@ function bacaJam(teks) {
 
 const dariEnv = new Map();
 function jamEnv(pesan) {
+  if (PESAN[pesan].tanpaJam) return JALAN;
   if (!dariEnv.has(pesan)) {
     const { env, bawaan } = PESAN[pesan];
     const s = String(process.env[env] || bawaan).trim().toLowerCase();
@@ -64,6 +68,14 @@ function jamPada(db, kunci, tanggal) {
   if (!hariKerja(tanggal)) return null;
   const k = khusus(db, kunci, tanggal);
   return k ? k.jam : jamTetap(db, kunci, tanggal);
+}
+
+/** Jadwal canvassing jalan di tanggal itu? Sabtu dan Minggu ikut libur kalau hari kerja sebelum dan sesudahnya libur. */
+function rutinJalan(db, tanggal) {
+  if (hariKerja(tanggal)) return !!jamPada(db, 'RUTIN', tanggal);
+  let sebelum = geserHari(tanggal, -1);
+  while (!hariKerja(sebelum)) sebelum = geserHari(sebelum, -1);
+  return !!jamTetap(db, 'RUTIN', tanggal) && [sebelum, hariKerjaBerikut(tanggal)].some((t) => jamPada(db, 'RUTIN', t));
 }
 
 /** Jam terakhir yang pernah diatur, untuk menyalakan lagi yang sedang mati. */
@@ -182,19 +194,20 @@ const rentang = (dari, sampai) => (dari === sampai ? T.tampilWaktu(dari) : `${T.
 function uraikan(rows) {
   const perJam = new Map();
   for (const r of rows) perJam.set(r.jam, [...(perJam.get(r.jam) || []), r.kunci]);
-  return [...perJam].map(([jam, kunci]) => `${namaPesan(kunci)} ${jam ? `jam ${jam}` : 'stop'}`).join('; ');
+  return [...perJam].map(([jam, kunci]) => `${namaPesan(kunci)} ${jam === JALAN ? 'jalan' : jam ? `jam ${jam}` : 'stop'}`).join('; ');
 }
 
 /** Jadwal yang berlaku sekarang dan semua perubahan yang akan datang. */
 function kartuJadwal(db, refDate) {
   const hariIni = T.sekarang(refDate).slice(0, 10);
-  const baris = Object.keys(PESAN).flatMap((pesan) => {
+  const rutin = db.prepare('SELECT COUNT(*) AS n FROM pesan_rutin WHERE aktif = 1').get().n;
+  const baris = Object.keys(PESAN).filter((pesan) => pesan !== 'RUTIN' || rutin).flatMap((pesan) => {
     const perJam = new Map();
     for (const { kunci } of DAFTAR.filter((x) => x.pesan === pesan)) {
       const jam = jamTetap(db, kunci, hariIni);
       perJam.set(jam, [...(perJam.get(jam) || []), kunci]);
     }
-    return [...perJam].map(([jam, kunci]) => `• ${namaPesan(kunci).replace(/^./, (c) => c.toUpperCase())}: ${jam || 'mati'}`);
+    return [...perJam].map(([jam, kunci]) => `• ${namaPesan(kunci).replace(/^./, (c) => c.toUpperCase())}: ${jam === JALAN ? `jalan (${rutin} jadwal)` : jam || 'mati'}`);
   });
 
   const nanti = new Map();
@@ -215,4 +228,4 @@ function kartuJadwal(db, refDate) {
   return bagian.join('\n\n');
 }
 
-module.exports = { PESAN, DAFTAR, MAKS_HARI, bacaJam, hariKerja, hariKerjaBerikut, tanggalKerja, jamPada, sudahJalan, stop, ubahJam, nyalakan, namaPesan, rentang, kartuJadwal };
+module.exports = { PESAN, DAFTAR, MAKS_HARI, bacaJam, hariKerja, hariKerjaBerikut, tanggalKerja, jamPada, rutinJalan, sudahJalan, stop, ubahJam, nyalakan, namaPesan, rentang, kartuJadwal };

@@ -7,6 +7,7 @@ const { TOOLS_TUGAS, FILE_DARI, ambilFile, buatEksekutorTugas } = require('./tug
 const { TOOLS_SIARAN, TOOLS_BALAS_SIARAN, buatEksekutorSiaran } = require('./siaran-tools');
 const { TOOLS_JADWAL, buatEksekutorJadwal } = require('./jadwal-tools');
 const { toolsHapus, buatEksekutorHapus } = require('./hapus-pesan');
+const rutin = require('./rutin');
 const { TANDA_TERUSAN } = require('./pengirim');
 const { DATA_PO, DATA_TERIMA } = require('./dokumen');
 const { DATA_BATCH } = require('./batch');
@@ -96,9 +97,10 @@ const TOOLS_GRUP = TOOLS_LAPORAN.filter((t) => ['daftar_laporan', 'detail_lapora
 
 function toolsUntuk(ctx) {
   const operator = punyaPeran(ctx.peran, 'OPERATOR');
+  const jadwalCanvassing = rutin.boleh(ctx.peran) ? rutin.TOOLS_RUTIN : [];
   // tugas di grup hanya untuk grup tim, dan hanya untuk orang yang terdaftar
-  if (ctx.grup) return [...TOOLS_GRUP, ...(ctx.grup.tim.length && ctx.peran.length ? TOOLS_TUGAS : []), ...(operator ? toolsHapus(ctx) : [])];
-  return [...(ctx.dok ? [...toolsLaporanDok(ctx.dok.batch.boleh(ctx.peran), ctx.dok.bayar.boleh(ctx.peran)), ...ctx.dok.tools(ctx.peran)] : TOOLS_LAPORAN), ...TOOLS_TUGAS, ...(operator ? [...TOOLS_OPERATOR, ...toolsHapus(ctx)] : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
+  if (ctx.grup) return [...TOOLS_GRUP, ...(ctx.grup.tim.length && ctx.peran.length ? TOOLS_TUGAS : []), ...(ctx.grup.tim.includes('CANVASSING') ? jadwalCanvassing : []), ...(operator ? toolsHapus(ctx) : [])];
+  return [...(ctx.dok ? [...toolsLaporanDok(ctx.dok.batch.boleh(ctx.peran), ctx.dok.bayar.boleh(ctx.peran)), ...ctx.dok.tools(ctx.peran)] : TOOLS_LAPORAN), ...TOOLS_TUGAS, ...jadwalCanvassing, ...(operator ? [...TOOLS_OPERATOR, ...toolsHapus(ctx)] : []), ...(ctx.isOwner ? [...TOOLS_SIARAN, ...TOOLS_JADWAL] : []), ...(ctx.siaranMasuk.length ? TOOLS_BALAS_SIARAN : [])];
 }
 
 /** Pesan terakhir bot ke orang ini adalah pertanyaan "ini balasan, laporan, atau tugas?", bukan terusan dari orang lain. */
@@ -314,6 +316,7 @@ function buatEksekutor(ctx) {
     ...buatEksekutorSiaran(ctx),
     ...buatEksekutorJadwal(ctx),
     ...buatEksekutorHapus(ctx),
+    ...rutin.buatEksekutorRutin(ctx),
     ...(ctx.dok ? ctx.dok.eksekutor(ctx) : {}),
 
     async atur_pengguna(args) {

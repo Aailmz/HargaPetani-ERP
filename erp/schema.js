@@ -621,6 +621,22 @@ CREATE TABLE IF NOT EXISTS produksi_hasil (
   satuan TEXT NOT NULL
 );
 
+-- Pesan berulang ke grup Canvassing yang diatur operator atau tim canvassing (komunikasi/rutin.js)
+CREATE TABLE IF NOT EXISTS pesan_rutin (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  isi TEXT NOT NULL,
+  hari TEXT, -- "1,4" = Senin dan Kamis (0 = Minggu)
+  tanggal TEXT, -- "1,15" = tiap tanggal 1 dan 15; dipakai kalau hari NULL
+  jam TEXT NOT NULL,
+  mulai TEXT NOT NULL,
+  sampai TEXT,
+  aktif INTEGER NOT NULL DEFAULT 1,
+  dibuat_nomor TEXT,
+  dibuat_nama TEXT,
+  diubah_nama TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS log_perubahan (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   waktu TEXT DEFAULT CURRENT_TIMESTAMP,

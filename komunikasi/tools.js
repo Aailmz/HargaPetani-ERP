@@ -221,6 +221,7 @@ function buatEksekutor(ctx) {
         ctx.kabar.push(...d.kabar);
         ctx.fileDiminta.push(...d.files);
         ctx.pesananTerkait.push(...d.pesananIds);
+        if (d.tanya) ctx.tanyaDriver = d.tanya;
       }
       return r.ok ? { ok: true, pesan: 'Terkirim. Kabarnya sudah ditampilkan otomatis.' } : { ok: false, pesan: 'Gagal. Alasannya sudah ditampilkan otomatis.' };
     },

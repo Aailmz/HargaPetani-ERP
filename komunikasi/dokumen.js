@@ -1,6 +1,6 @@
 // Surat jalan dan invoice di mode komunikasi. Orang tetap mengirim laporan seperti biasa, dan laporannya yang memicu dokumen:
 // - laporan PO terkirim -> PO tercatat, operator cukup membalas "ok" (PO dari operator langsung jadi)
-// - operator minta surat jalan -> PDF dibuat, driver dan sales dikabari
+// - operator memilih driver -> surat jalan dibuat, hanya driver itu dan sales yang dikabari
 // - laporan barang diterima terkirim -> invoice terbit dari jumlah yang diterima
 // Harga selalu dari PO-nya sendiri, tidak pernah dari daftar harga atau PO lama. Matikan dengan DOKUMEN_ERP=off.
 
@@ -10,7 +10,7 @@ const PO = require('../erp/pesanan');
 const kirimLib = require('../erp/pengiriman');
 const { TOOLS_ERP, bolehPakai, buatEksekutorErp } = require('../erp/tools');
 const { jidDariNomor } = require('../erp/notif');
-const { punyaPeran, nomorDenganPeran, normalNomor } = require('../erp/pengguna');
+const { punyaPeran, nomorDenganPeran, normalNomor, daftarPengguna } = require('../erp/pengguna');
 const { cocokkanToko } = require('../erp/match');
 const { normalTeks } = require('../erp/normal');
 const { buatTokoBaru, lengkapiToko, getTokoById, logPerubahan } = require('../erp/master');
@@ -26,7 +26,6 @@ const NAMA_TOOL = [
   'setujui_pesanan', 'tolak_pesanan', 'status_pesanan', 'daftar_pesanan', 'buat_do', 'tutup_sisa_pesanan', 'daftar_pengiriman', 'batalkan_pengiriman',
   'kirim_ulang_dokumen', 'daftar_invoice', 'ajukan_tukar_faktur', 'konfirmasi_tukar_faktur', 'lengkapi_master_toko',
 ];
-const AJAKAN_SJ = 'Balas *surat jalan* kalau mau langsung dibuatkan.';
 /** "surat jalan", "ok buatin surat jalannya", "bikin SJ dong". */
 const SURAT_JALAN = /^(?:(?:ok|oke|okay|sip|gas|ya|iya|siap|lanjut)[\s,]+)*(?:(?:tolong|langsung|coba|sekalian)\s+)*(?:(?:buat|bikin|terbit)(?:in|kan)?\s+)?(?:surat\s*jalan|sj)(?:nya)?(?:[\s,]+(?:ya|aja|saja|dong|deh|sekarang|sekalian|pak|bu|mas|mbak|kak))*[\s.!🙏👍]*$/iu;
 const JEDA_MS = Number(process.env.JEDA_KIRIM_MS ?? 400);
@@ -41,6 +40,7 @@ const DATA_PO = {
     alamat: { type: 'string', description: 'Alamat toko, hanya kalau tertulis.' },
     no_po_toko: { type: 'string', description: 'Nomor PO dari tokonya, kalau ada.' },
     tanggal_kirim: { type: 'string', description: 'YYYY-MM-DD, hanya kalau disebut.' },
+    driver: { type: 'string', description: 'Nama driver yang mengantar, hanya kalau disebut.' },
     catatan: { type: 'string', description: 'Catatan pengiriman singkat, kalau ada.' },
     item: {
       type: 'array',
@@ -120,6 +120,19 @@ function cariDiItem(items, nama) {
   const kata = kunci.split(' ').filter(Boolean);
   const memuat = items.filter((it) => { const ada = kunciProduk(it.produk).split(' '); return kata.every((k) => ada.includes(k)); });
   return kata.length && memuat.length === 1 ? memuat[0] : null;
+}
+
+// ========== DRIVER ==========
+
+const namaDriver = (d) => d.nama || d.nomor;
+const daftarDriver = (db) => daftarPengguna(db, { peran: 'DRIVER' }).sort((a, b) => namaDriver(a).localeCompare(namaDriver(b)));
+
+/** "2", "Danu", "driver danu aja ya" -> driver yang dimaksud dari pilihan yang ditampilkan. null kalau tidak pasti. */
+function pilihDriver(teks, pilihan) {
+  const inti = String(teks || '').toLowerCase().replace(/[.!,]/g, ' ').replace(/\b(?:driver(?:nya)?|sopir(?:nya)?|nomor|no|sama|pakai|pake|oleh|si|aja|saja|ya|dong|deh|ok|oke)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^\d{1,2}$/.test(inti)) return pilihan[Number(inti) - 1] || null;
+  const cocok = pilihan.filter((d) => { const nama = String(d.nama || '').toLowerCase(); return inti && (nama === inti || nama.split(' ')[0] === inti); });
+  return cocok.length === 1 ? cocok[0] : null;
 }
 
 // ========== PERIKSA ==========
@@ -208,15 +221,17 @@ function bagianPratinjau(db, lap, peran = []) {
       return `${i + 1}. ${it.nama}: ${jumlah} × ${it.harga ? rupiah(it.harga) : '?'}${it.harga && it.qty > 0 ? ` = ${rupiah(hitungTotal(it.qty, it.harga))}` : ''}`;
     });
     const lengkap = cek.items.length && cek.items.every((it) => it.harga && it.qty > 0);
+    const driver = kirimLib.cariDriver(db, lap.dok.po.driver);
     const rincian = [
       '*Untuk surat jalan & invoice*',
       cek.namaToko ? `Toko: ${cek.namaToko}${cek.toko ? '' : ' (baru)'}` : null,
+      lap.dok.po.driver ? `Driver: ${driver.ok ? namaDriver(driver.driver) : lap.dok.po.driver}` : null,
       ...baris,
       lengkap ? `*Total: ${rupiah(cek.items.reduce((a, it) => a + hitungTotal(it.qty, it.harga), 0))}*` : null,
       cek.kurang.length ? '_Baru bisa dicatat setelah yang di bawah ini dijawab._' : null,
     ].filter(Boolean).join('\n');
     const kembar = poKembar(db, lap, cek);
-    return { rincian, peringatan: [...cek.kurang, ...(kembar ? [`Mirip PO ${kembar.no_po} (${kembar.toko_nama}) yang sudah tercatat. Pastikan ini bukan PO yang sama.`] : [])], menahan: cek.kurang.length > 0 };
+    return { rincian, peringatan: [...cek.kurang, ...(kembar ? [`Mirip PO ${kembar.no_po} (${kembar.toko_nama}) yang sudah tercatat. Pastikan ini bukan PO yang sama.`] : []), ...(driver.ok ? [] : [`Driver "${lap.dok.po.driver}" belum bisa kupastikan. Nanti kutanya lagi saat membuat surat jalannya.`])], menahan: cek.kurang.length > 0 };
   }
   if (lap.jenis === 'PENGIRIMAN' && lap.dok?.terima) {
     const { pg, item, error } = cekTerima(db, lap.dok.terima);
@@ -272,7 +287,27 @@ function buatDokumen({ db, wa, riwayat }) {
   /** pelaku: { nomor, nama, peran } */
   const ctxErp = (pelaku, tambahan = {}) => ({ peran: pelaku.peran, pengirimJid: jidDariNomor(pelaku.nomor), pengirimNama: pelaku.nama, ...tambahan });
   const sebagaiOperator = (pelaku) => ({ ...pelaku, peran: [...new Set([...pelaku.peran, 'OPERATOR'])] });
-  const ingat = (jid, pesanId, pesananIds) => { for (const id of new Set(pesananIds)) PO.catatPesanPesanan(db, id, jid, [pesanId]); };
+  const pilihan = new Map(); // id pesan yang menampilkan pilihan driver -> { args, drivers }; hilang saat restart, model yang meneruskan
+  const ingat = (jid, pesanId, pesananIds, tanya) => {
+    for (const id of new Set(pesananIds)) PO.catatPesanPesanan(db, id, jid, [pesanId]);
+    if (tanya && pesanId) pilihan.set(pesanId, tanya);
+  };
+
+  /** Driver yang sudah pasti: disebut di PO-nya, atau memang cuma ada satu. */
+  function driverPasti(p, drivers) {
+    const disebut = laporanPo(p.id)?.dok?.po?.driver;
+    const r = disebut ? kirimLib.cariDriver(db, disebut) : null;
+    return (r?.ok && r.driver) || (drivers.length === 1 ? drivers[0] : null);
+  }
+
+  /** Langkah sesudah PO dikonfirmasi: surat jalan baru dibuat kalau drivernya jelas. args: isi buat_do yang sudah diketahui. */
+  function ajakanSj(p, args = {}) {
+    const drivers = daftarDriver(db);
+    if (!drivers.length) return { teks: '🚚 Belum ada driver terdaftar, jadi surat jalannya belum bisa dibuat. Daftarkan dulu, contoh: "daftarkan 0812xxxxxxx Budi sebagai driver".' };
+    const pasti = driverPasti(p, drivers);
+    if (pasti) return { teks: `Driver: *${namaDriver(pasti)}*. Balas *surat jalan* kalau mau langsung dibuatkan.` };
+    return { teks: `🚚 *Siapa yang antar?* Balas angka atau namanya, surat jalannya langsung kubuatkan.\n${drivers.map((d, i) => `${i + 1}. ${namaDriver(d)}`).join('\n')}`, tanya: { args: { ...args, no_po: p.no_po }, drivers } };
+  }
 
   async function kabariPo(tujuan, teks, p, kecuali = []) {
     const hasil = tujuan === 'OPERATOR' ? await notif.kirimKePeran(db, 'OPERATOR', teks, { kecuali }) : [await notif.kirimKeNomor(tujuan, teks)].filter(Boolean);
@@ -329,7 +364,9 @@ function buatDokumen({ db, wa, riwayat }) {
     })();
     hasil.pesananIds.push(p.id);
     if (otomatis) {
-      hasil.kabar.push(`📋 PO *${p.no_po}* tercatat, total ${rupiah(p.subtotal)}. ${AJAKAN_SJ}`);
+      const a = ajakanSj(p);
+      hasil.kabar.push(`📋 PO *${p.no_po}* tercatat, total ${rupiah(p.subtotal)}.\n${a.teks}`);
+      hasil.tanya = a.tanya;
       return;
     }
     const sampai = await kabariPo('OPERATOR', kartuUntukOperator(p, `🆕 *PO dari ${pelaku.nama}*`, lap, { baru }), p, [pelaku.nomor]);
@@ -359,7 +396,9 @@ function buatDokumen({ db, wa, riwayat }) {
     const p = r.pesanan;
     hasil.pesananIds.push(p.id);
     if (operator) {
-      hasil.kabar.push(`📋 PO *${p.no_po}* sudah ikut berubah, total ${rupiah(p.subtotal)}. ${AJAKAN_SJ}`);
+      const a = ajakanSj(p);
+      hasil.kabar.push(`📋 PO *${p.no_po}* sudah ikut berubah, total ${rupiah(p.subtotal)}.\n${a.teks}`);
+      hasil.tanya = a.tanya;
       if (p.sales_nomor && p.sales_nomor !== pelaku.nomor) await kabariPo(p.sales_nomor, PO.formatKartuPesanan(p, { judul: `✅ *PO kamu dibetulkan dan dikonfirmasi* ${pelaku.nama}`, perubahan: r.perubahan }), p);
       return;
     }
@@ -427,7 +466,28 @@ function buatDokumen({ db, wa, riwayat }) {
 
   // ========== AKSI ==========
 
+  /** Surat jalan tidak dibuat tanpa driver. Mengembalikan hasil berisi pilihan driver, atau { args } yang sudah lengkap. */
+  async function pastikanDriver(args, pelaku) {
+    const p = PO.getPesanan(db, args.no_po);
+    const menunggu = p?.status === STATUS.MENUNGGU_APPROVAL && punyaPeran(pelaku.peran, 'OPERATOR');
+    if (!p || !(menunggu || p.status === STATUS.DISETUJUI || (p.status === STATUS.DIKIRIM && p.ada_sisa && !p.sisa_ditutup))) return { args }; // alasannya dari buat_do
+    const cari = kirimLib.cariDriver(db, args.driver);
+    if (cari.ok && cari.driver) return { args };
+    const { driver, ...lain } = args;
+    const pasti = driver ? null : driverPasti(p, daftarDriver(db));
+    if (pasti) return { args: { ...lain, driver: pasti.nomor } };
+    const h = menunggu ? await jalankanAksi('setujui_pesanan', { no_po: p.no_po }, pelaku) : { r: { ok: true, pesanan: p }, kabar: [ajakanSj(p).teks], files: [], pesananIds: [p.id], tanya: ajakanSj(p).tanya };
+    if (h.tanya) h.tanya.args = { ...lain, no_po: p.no_po };
+    if (driver) h.kabar.unshift(cari.pesan.split(' Driver terdaftar:')[0]);
+    return { hasil: h };
+  }
+
   async function jalankanAksi(nama, args, pelaku, lampiran = []) {
+    if (nama === 'buat_do') {
+      const d = await pastikanDriver(args, pelaku);
+      if (d.hasil) return d.hasil;
+      args = d.args;
+    }
     const files = [];
     const r = await eks[nama](args, ctxErp(pelaku, { lampiran, kirimFile: async (f) => files.push(f) }));
     const hasil = { r, kabar: [], pesananIds: [r.pesanan?.id].filter(Boolean), files: files.filter((f) => f !== r.pdf_inv || lihatHarga(pelaku.peran)).map(filePdf) };
@@ -436,7 +496,9 @@ function buatDokumen({ db, wa, riwayat }) {
     let utama = r.kartu || (r.hasil ? null : r.pesan);
     if (nama === 'setujui_pesanan') {
       utama = `✅ PO *${r.pesanan.no_po}* (${r.pesanan.toko_nama}) dikonfirmasi, total ${rupiah(r.pesanan.subtotal)}.`; // isinya baru saja dia baca di kartunya
-      catatan.push(AJAKAN_SJ);
+      const a = ajakanSj(r.pesanan);
+      hasil.tanya = a.tanya;
+      catatan.push(a.teks);
       const lain = PO.daftarPesanan(db, { status: STATUS.MENUNGGU_APPROVAL });
       if (lain.length) catatan.push(`Masih menunggu konfirmasi: ${sebut(lain.map((p) => `${p.no_po} (${p.toko_nama})`))}.`);
     }
@@ -461,8 +523,11 @@ function buatDokumen({ db, wa, riwayat }) {
     return hasil;
   }
 
-  /** "ok" atau "surat jalan" yang jelas menunjuk satu kartu PO. null kalau bukan itu maksudnya. */
+  /** "ok", "surat jalan", atau pilihan driver yang jelas menunjuk satu kartu PO. null kalau bukan itu maksudnya. */
   async function cepat({ teks, setuju, pesanId, pelaku }) {
+    const tanya = pilihan.get(pesanId);
+    const dipilih = tanya && bolehPakai('buat_do', pelaku.peran) ? pilihDriver(teks, tanya.drivers) : null;
+    if (dipilih) return jalankanAksi('buat_do', { ...tanya.args, driver: dipilih.nomor }, pelaku);
     const [p, lain] = PO.cariPesananByPesan(db, [pesanId]);
     if (!p || lain) return null;
     const menunggu = p.status === STATUS.MENUNGGU_APPROVAL;
@@ -478,7 +543,12 @@ function buatDokumen({ db, wa, riwayat }) {
     return (await jalankanAksi('setujui_pesanan', { no_po: p.no_po }, pelaku)).r.ok;
   }
 
-  const tools = (peran) => TOOLS_ERP.filter((t) => NAMA_TOOL.includes(t.function.name) && bolehPakai(t.function.name, peran));
+  const tools = (peran) => TOOLS_ERP.filter((t) => NAMA_TOOL.includes(t.function.name) && bolehPakai(t.function.name, peran)).map((t) => {
+    if (t.function.name !== 'buat_do') return t;
+    const salin = structuredClone(t);
+    salin.function.parameters.properties.driver.description = 'Nama driver. Kosongkan kalau tidak disebut: sistem yang menampilkan pilihannya, dan surat jalan baru dibuat setelah dipilih.';
+    return salin;
+  });
 
   /** Eksekutor tool untuk satu giliran agent; kabar dan filenya ditampilkan otomatis. */
   function eksekutor(ctx) {
@@ -489,6 +559,10 @@ function buatDokumen({ db, wa, riwayat }) {
       ctx.kabar.push(...h.kabar);
       ctx.fileDiminta.push(...h.files);
       ctx.pesananTerkait.push(...h.pesananIds);
+      if (h.tanya) {
+        ctx.tanyaDriver = h.tanya;
+        if (nama === 'buat_do') return { ok: true, pesan: 'Surat jalan BELUM dibuat. Pilihan drivernya sudah ditampilkan otomatis, jangan ditulis ulang.' };
+      }
       if (h.kabar.length) return { ok: true, pesan: 'Kabarnya sudah ditampilkan otomatis, jangan ditulis ulang.' };
       if (nama === 'kirim_ulang_dokumen' && h.r.ok) return { ok: true, pesan: h.files.length ? 'File dikirim otomatis setelah balasanmu.' : 'Tidak ada file yang bisa dikirim ke orang ini.' };
       return h.r;
@@ -522,7 +596,7 @@ function buatDokumen({ db, wa, riwayat }) {
 
   const daftarToko = () => db.prepare('SELECT nama FROM toko WHERE aktif = 1 ORDER BY id DESC LIMIT 80').all().map((t) => t.nama);
 
-  return { setelahKirim, setelahTarik, cepat, setujuiDariGrup, tools, eksekutor, blokKonteks, daftarToko, ingat, bagianPratinjau: (lap, peran) => bagianPratinjau(db, lap, peran), cekTerima: (t) => cekTerima(db, t) };
+  return { setelahKirim, setelahTarik, cepat, bisaDriver: (pesanId, teks) => pilihan.has(pesanId) && !!pilihDriver(teks, pilihan.get(pesanId).drivers), setujuiDariGrup, tools, eksekutor, blokKonteks, daftarToko, ingat, bagianPratinjau: (lap, peran) => bagianPratinjau(db, lap, peran), cekTerima: (t) => cekTerima(db, t) };
 }
 
-module.exports = { buatDokumen, DATA_PO, DATA_TERIMA, SURAT_JALAN, cekPo, kunciProduk };
+module.exports = { pilihDriver, buatDokumen, DATA_PO, DATA_TERIMA, SURAT_JALAN, cekPo, kunciProduk };

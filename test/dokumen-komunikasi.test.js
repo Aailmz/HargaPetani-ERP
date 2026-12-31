@@ -4,7 +4,7 @@ const { describe, it, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const PO = require('../erp/pesanan');
-const { cekPo, SURAT_JALAN } = require('../komunikasi/dokumen');
+const { cekPo, pilihDriver, SURAT_JALAN } = require('../komunikasi/dokumen');
 const { tutupBrowser } = require('../erp/dokumen');
 
 const DRIVER = '6284444444444';
@@ -50,7 +50,7 @@ describe('PO dari laporan', () => {
     await ok(ADMIN, 'gas');
     assert.equal(satuPo().status, 'DISETUJUI');
     assert.match(teksKe(FIKRI), /dikonfirmasi/i);
-    assert.match(teksKe(ADMIN), /dikonfirmasi, total Rp330\.000\.\nBalas \*surat jalan\* kalau mau langsung dibuatkan/);
+    assert.match(teksKe(ADMIN), /dikonfirmasi, total Rp330\.000\.\nDriver: \*Danu\*\. Balas \*surat jalan\* kalau mau langsung dibuatkan/);
 
     // model keliru mengirim ulang laporannya: ditolak tanpa membingungkan operator
     S.kiriman = [];
@@ -298,6 +298,68 @@ describe('Surat jalan dan invoice', () => {
     assert.match(teksKe(ADMIN), /Masih menunggu konfirmasi: .*Sinar Jaya/);
     await ok(ADMIN, 'surat jalan');
     assert.deepEqual(semuaPo().map((p) => p.status), ['DIKIRIM', 'MENUNGGU_APPROVAL']);
+  });
+});
+
+describe('Memilih driver', () => {
+  const BUDI = '6289999999991';
+  const pilihan = /Siapa yang antar\?\* Balas angka atau namanya.*\n1\. Budi Santoso\n2\. Danu/;
+  beforeEach(() => aturPengguna(db, { nomor: BUDI, nama: 'Budi Santoso', tambah_peran: ['DRIVER'] }));
+
+  it('pilihannya muncul begitu PO dikonfirmasi; balas angka, dan hanya driver itu yang dikabari', async () => {
+    await kirimPo(ADMIN);
+    assert.match(teksKe(ADMIN), pilihan);
+    await ok(ADMIN, '2');
+    assert.equal(sj().driver_nomor, DRIVER);
+    assert.match(teksKe(DRIVER), /ANTAR BARANG/);
+    assert.equal(ke(BUDI).length, 0, 'driver lain tidak dikabari');
+    assert.equal(ke(ADMIN).filter((k) => /ANTAR BARANG/.test(k.isi.text || '')).length, 0);
+  });
+
+  it('"surat jalan" tanpa driver: PO sales terkonfirmasi, surat jalan menunggu pilihan; balas nama juga bisa', async () => {
+    await kirimPo();
+    await ok(ADMIN, 'surat jalan');
+    assert.equal(satuPo().status, 'DISETUJUI');
+    assert.equal(sj(), undefined);
+    assert.match(teksKe(ADMIN), pilihan);
+    await ok(ADMIN, 'budi aja ya');
+    assert.equal(sj().driver_nomor, BUDI);
+    assert.equal(ke(DRIVER).length, 0);
+  });
+
+  it('kirim sebagian lewat model: jumlahnya tetap diingat sampai driver dipilih', async () => {
+    const p = await kirimPo(ADMIN);
+    await chat({ dari: ADMIN, teks: 'surat jalannya 10 dulu' }, [['buat_do', { no_po: p.no_po, item: [{ produk: 'Lemon Madu 250 ml', qty: 10 }] }]], '[SELESAI]');
+    assert.match(hasilTool(), /Surat jalan BELUM dibuat/);
+    assert.equal(sj(), undefined);
+    await ok(ADMIN, '1');
+    assert.equal(db.prepare('SELECT qty FROM pengiriman_item').get().qty, 10);
+    assert.equal(sj().driver_nomor, BUDI);
+  });
+
+  it('driver sudah disebut di PO: tidak ditanya lagi', async () => {
+    await kirimPo(ADMIN, po([LEMON], { driver: 'danu' }));
+    assert.match(teksKe(ADMIN), /Driver: Danu[\s\S]*Driver: \*Danu\*\. Balas \*surat jalan\*/);
+    await ok(ADMIN, 'surat jalan');
+    assert.equal(sj().driver_nomor, DRIVER);
+  });
+
+  it('nama driver tidak dikenal, atau belum ada driver sama sekali: surat jalan tidak dibuat', async () => {
+    const p = await kirimPo(ADMIN, po([LEMON], { driver: 'Joko' }));
+    assert.match(teksKe(ADMIN), /Driver "Joko" belum bisa kupastikan/);
+    await chat({ dari: ADMIN, teks: 'surat jalan pakai joko' }, [['buat_do', { no_po: p.no_po, driver: 'Joko' }]], '[SELESAI]');
+    assert.match(teksKe(ADMIN), /Driver "Joko" tidak ketemu\.\n\n🚚 \*Siapa yang antar/);
+    db.prepare("DELETE FROM pengguna_peran WHERE peran = 'DRIVER'").run();
+    await ok(ADMIN, 'surat jalan');
+    assert.match(teksKe(ADMIN), /Belum ada driver terdaftar/);
+    assert.equal(sj(), undefined);
+  });
+
+  it('angka atau nama yang bukan pilihan tidak ditebak', () => {
+    const d = [{ nama: 'Budi Santoso', nomor: '1' }, { nama: 'Budi Hartono', nomor: '2' }, { nama: 'Danu', nomor: '3' }];
+    assert.equal(pilihDriver('driver danu dong', d).nomor, '3');
+    assert.equal(pilihDriver('no 2', d).nomor, '2');
+    for (const x of ['4', '0', 'budi', 'siapa aja', 'danu lagi libur', '']) assert.equal(pilihDriver(x, d), null, x);
   });
 });
 

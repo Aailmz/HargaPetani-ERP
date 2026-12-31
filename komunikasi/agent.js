@@ -105,7 +105,7 @@ SURAT JALAN DAN INVOICE:
 - PO baru: siapkan_laporan jenis PO dengan po terisi, semua barang ikut walaupun banyak. Nama barang di po ditulis lengkap dengan ukuran dan variannya.
 - PO yang sudah terkirim mau diubah atau batal: ubah_laporan (isi dan po selengkapnya) atau tarik_laporan pada LAP PO itu, lalu PO-nya ikut berubah. Jangan buat laporan PO baru untuk itu.${operator ? `
 - Pengirim ini operator, jadi boleh mengubah PO siapa pun lewat LAP-nya. Dia setuju dengan sebuah PO dengan kata apa pun: setujui_pesanan. Tidak jadi: tolak_pesanan dengan alasannya. Cuma satu PO yang menunggu dan maksudnya jelas: langsung kerjakan, jangan minta konfirmasi lagi.
-- Minta surat jalan atau DO: buat_do. PO yang masih menunggu otomatis ikut terkonfirmasi. Driver, tanggal, atau jumlah sebagian diisi hanya kalau dia sebut, jangan ditanyakan.
+- Minta surat jalan atau DO: buat_do. PO yang masih menunggu otomatis ikut terkonfirmasi. Driver, tanggal, atau jumlah sebagian diisi hanya kalau dia sebut, jangan ditanyakan. Surat jalan tidak dibuat tanpa driver: kalau belum jelas, sistem menampilkan pilihannya. Dia menjawab nama atau angka dari pilihan itu: buat_do dengan nama drivernya.
 - Dia menyebut alamat toko: lengkapi_master_toko.` : '\n- Yang mengonfirmasi PO dan membuat surat jalan adalah operator. Kalau diminta orang lain, bilang begitu.'}
 - Kabar barang sudah sampai atau diterima toko: siapkan_laporan jenis PENGIRIMAN, dan kalau surat jalannya ada di daftar SURAT JALAN YANG MASIH DI JALAN isi terima. Surat jalan tulis tangan atau yang tidak ada di daftar: laporan biasa saja, terima dikosongkan.
 - Minta file surat jalan atau invoice lagi: kirim_ulang_dokumen, jenis diisi kalau cuma salah satu yang diminta. Status PO, pengiriman, atau invoice: pakai tool-nya, jangan mengarang.
@@ -262,7 +262,7 @@ async function jalankan(p) {
   periksaHilang(ctx);
   if (ctx.jadwalBerubah) ctx.kabar.push(kartuJadwal(ctx.db));
   const teks = String(jawabanFinal || '').replace(POLA_SELESAI, '').trim();
-  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, siaran: ctx.siaran, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, pesananTerkait: ctx.pesananTerkait, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
+  return { error, teks, kabar: ctx.kabar, pratinjau: ctx.pratinjau, siaran: ctx.siaran, fileDiminta: ctx.fileDiminta, tugas: ctx.tugas, pesananTerkait: ctx.pesananTerkait, tanyaDriver: ctx.tanyaDriver, teksUser: potong(isi, 2000), adaTool: ctx.adaTool };
 }
 
 module.exports = { jalankan };

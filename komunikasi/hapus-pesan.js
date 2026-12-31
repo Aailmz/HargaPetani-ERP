@@ -25,7 +25,8 @@ const ULANG = tool('kirim_ulang_rekap', 'Kirim ulang daftar tugas pagi atau reka
 const toolsHapus = (ctx) => (!ctx.grup ? [HAPUS, CARI, ULANG] : ctx.grup.tim.length ? [HAPUS, ULANG] : [HAPUS]);
 
 /** Hapus satu pesan bot di grup. Mengembalikan { ok, pesan }: kabar kalau berhasil, alasannya kalau tidak. */
-async function hapusDiGrup({ db, wa, nama }, { chatJid, pesanId }) {
+/** dok dan pelaku ({ nomor, nama, peran }): supaya PO atau catatan batch dari laporan yang dihapus ikut dibatalkan. susulan: kabarnya. */
+async function hapusDiGrup({ db, wa, nama, dok, pelaku }, { chatJid, pesanId }) {
   const tercatat = PG.cari(db, pesanId);
   if (tercatat?.dihapus_at) return { ok: false, pesan: 'Pesan itu sudah dihapus.' };
   const p = lapLib.cariPesan(db, pesanId);
@@ -33,7 +34,8 @@ async function hapusDiGrup({ db, wa, nama }, { chatJid, pesanId }) {
     // laporan yang dihapus juga harus tercatat ditarik, supaya hilang dari daftar dan Sheets
     const r = await wa.tarikLaporan(p.laporan_id, nama);
     if (!r.ok) return r;
-    return { ok: true, pesan: r.dihapus ? `🗑️ ${lapLib.formatId(p.laporan_id)} sudah ditarik.` : `🚫 ${lapLib.formatId(p.laporan_id)} tidak bisa dihapus lagi, jadi kukirim pemberitahuan batal.` };
+    const susulan = await dok?.setelahTarik(lapLib.getLaporan(db, p.laporan_id), pelaku);
+    return { ok: true, susulan, pesan: r.dihapus ? `🗑️ ${lapLib.formatId(p.laporan_id)} sudah ditarik.` : `🚫 ${lapLib.formatId(p.laporan_id)} tidak bisa dihapus lagi, jadi kukirim pemberitahuan batal.` };
   }
   if (tercatat && PG.kedaluwarsa(tercatat)) return { ok: false, pesan: `Pesannya sudah lebih dari ${PG.HAPUS_MAKS_JAM} jam, WhatsApp tidak bisa menghapusnya lagi.` };
   if (!(await wa.hapusPesan(chatJid, pesanId))) return { ok: false, pesan: 'Gagal menghapus pesannya, coba lagi sebentar lagi ya.' };
@@ -54,8 +56,8 @@ function buatEksekutorHapus(ctx) {
       const gagal = [];
       const kabar = new Set();
       for (const s of sasaran) {
-        const r = await hapusDiGrup({ db, wa, nama: pengirim.nama }, s);
-        if (r.ok) kabar.add(r.pesan);
+        const r = await hapusDiGrup({ db, wa, nama: pengirim.nama, dok: ctx.dokHapus, pelaku: { ...pengirim, peran: ctx.peran } }, s);
+        if (r.ok) kabar.add([r.pesan, r.susulan].filter(Boolean).join('\n'));
         else gagal.push(r.pesan);
       }
       ctx.kabar.push(...kabar);

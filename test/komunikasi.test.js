@@ -277,7 +277,8 @@ describe('Orang dan akses', () => {
   });
 
   it('operator mendaftarkan tim growth; selain operator tidak ditawari tool itu', async () => {
-    await chat({ dari: OWNER, teks: 'daftarkan 0855-5555-5555 Rani growth' }, [['atur_pengguna', { nomor: '0855-5555-5555', nama: 'Rani', tambah_peran: ['GROWTH'] }]], 'Rani sudah terdaftar.');
+    await chat({ dari: OWNER, teks: 'daftarkan 0855-5555-5555 Rani growth' }, [['atur_pengguna', { nomor: '0855-5555-5555', nama: 'Rani', tambah_peran: ['GROWTH'] }]], '[SELESAI]');
+    assert.match(teksKe(OWNER), /Rani \(6285555555555\): growth/);
     assert.deepEqual(db.prepare("SELECT peran FROM pengguna_peran pp JOIN pengguna p ON p.id = pp.pengguna_id WHERE nomor = '6285555555555'").all().map((r) => r.peran), ['GROWTH']);
     assert.equal(ke('6285555555555').length, 0);
     await chat({ dari: FIKRI, teks: 'daftarkan 0812' }, [['atur_pengguna', { nomor: '081234567890', tambah_peran: ['OPERATOR'] }]], 'Maaf, tidak bisa.');

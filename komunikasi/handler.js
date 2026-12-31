@@ -251,6 +251,7 @@ function buatHandler(dep) {
       wa,
       dirLaporan,
       dok: dokNyala(),
+      dokHapus: dokNyala(),
       pesanDikutip: dikutip,
       isOwner: owner,
       peran,
@@ -398,6 +399,7 @@ function buatHandler(dep) {
       isOwner: false,
       peran,
       grup: { jid: p.chatJid, nama: namaG, jenis, tim },
+      dokHapus: dokNyala(), // di grup cuma dipakai kalau ada laporan yang dihapus
       pengirim: { nomor, nama: getPengguna(db, nomor)?.nama || p.nama, jid: senderJid },
       konten: { teks: (await namaiSebutan(p.teks, p.ci)) || '(cuma men-tag)', lampiran },
       riwayat: [],
@@ -427,10 +429,13 @@ function buatHandler(dep) {
     const senderJid = await nomorAsli(p.senderJid);
     const nomor = normalNomor(senderJid);
     const pemilik = dibalas?.peran === 'LAPORAN' ? lapLib.getLaporan(db, dibalas.laporan_id)?.pengirim_nomor : null;
-    if (!punyaPeran(peranPengguna(db, senderJid, { isOwner: isOwner(senderJid) }), 'OPERATOR') && (!nomor || nomor !== pemilik)) return false;
-    const r = await hapusDiGrup({ db, wa, nama: getPengguna(db, nomor)?.nama || p.nama }, { chatJid: p.chatJid, pesanId: p.ci.stanzaId });
+    const peran = peranPengguna(db, senderJid, { isOwner: isOwner(senderJid) });
+    if (!punyaPeran(peran, 'OPERATOR') && (!nomor || nomor !== pemilik)) return false;
+    const nama = getPengguna(db, nomor)?.nama || p.nama;
+    const r = await hapusDiGrup({ db, wa, nama, dok: dokNyala(), pelaku: { nomor, nama, peran } }, { chatJid: p.chatJid, pesanId: p.ci.stanzaId });
     // kalau berhasil, pesannya hilang sendiri; grup tidak perlu dikabari lagi
     if (!r.ok) await getSock().sendMessage(p.chatJid, { text: r.pesan }, { quoted: p.m });
+    else if (r.susulan && nomor) await wa.kirimPribadi(nomor, `${r.pesan}\n${r.susulan}`);
     return true;
   }
 

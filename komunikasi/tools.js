@@ -41,7 +41,7 @@ const TOOLS_LAPORAN = [
     {
       id: ID,
       jenis: { type: 'string', enum: Object.keys(JENIS), description: 'Isi kalau tujuannya berubah. Tidak bisa diubah setelah terkirim.' },
-      judul: { type: 'string' },
+      judul: { type: 'string', description: 'Isi juga kalau judul lamanya memuat hal yang berubah, misalnya jumlah atau tanggal.' },
       isi: { type: 'string', description: 'Isi lengkap yang baru, bukan cuma bagian yang berubah.' },
       pertanyaan: { ...PERTANYAAN, description: 'Pertanyaan yang MASIH belum terjawab. [] kalau semuanya sudah jelas.' },
       tambah_lampiran: { type: 'boolean', description: 'true kalau lampiran di pesan ini harus ikut ke laporan itu.' },
@@ -294,7 +294,12 @@ function buatEksekutor(ctx) {
     ...buatEksekutorHapus(ctx),
     ...(ctx.dok ? ctx.dok.eksekutor(ctx) : {}),
 
-    atur_pengguna: async (args) => erp.atur_pengguna(args, ctxErp),
+    async atur_pengguna(args) {
+      const r = await erp.atur_pengguna(args, ctxErp);
+      if (!r.ok) return r;
+      ctx.kabar.push(`👤 ${r.pesan}`);
+      return { ok: true, pesan: 'Sudah disimpan. Kabarnya sudah ditampilkan otomatis.' };
+    },
     daftar_pengguna: async (args) => erp.daftar_pengguna(args, ctxErp),
   };
 }

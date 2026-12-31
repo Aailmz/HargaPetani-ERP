@@ -59,6 +59,13 @@ describe('PO dari laporan', () => {
     assert.equal(satuPo().status, 'DIKIRIM');
   });
 
+  it('laporan PO dihapus dari grup: PO-nya ikut batal', async () => {
+    const p = await kirimPo();
+    await chat({ dari: ADMIN, grup: G.PO, teks: 'hapus', balas: kutip(ke(G.PO).at(-1)) });
+    assert.equal(PO.getPesanan(db, p.id).status, 'DIBATALKAN');
+    assert.match(teksKe(ADMIN), new RegExp(`PO ${p.no_po} ikut dibatalkan`));
+  });
+
   it('operator: satu ok saja, langsung terkonfirmasi', async () => {
     aturPengguna(db, { nomor: MEGAN2, nama: 'Dewi', tambah_peran: ['OPERATOR'] });
     const p = await kirimPo(ADMIN);

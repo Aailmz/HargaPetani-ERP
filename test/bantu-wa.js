@@ -4,6 +4,10 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 
+// Node 22 salah membaca hasil tes kalau log berawalan emoji menempel di belakangnya ("Unable to deserialize cloned data").
+// Lewat stderr tidak tercampur.
+console.log = console.error;
+
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'komunikasi-'));
 const G = { PO: '1@g.us', PRODUKSI: '2@g.us', DELIVERY: '3@g.us', KEUANGAN: '4@g.us', CANVASSING: '5@g.us', GROWTH: '6@g.us', ADMIN: '9@g.us' };
 Object.assign(process.env, {
